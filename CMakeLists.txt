@@ -111,6 +111,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/drawable_mgr.h
 	src/dynrpg_easyrpg.cpp
 	src/dynrpg_easyrpg.h
+	src/dynrpg_params.cpp
+	src/dynrpg_params.h
 	src/dynrpg_particle_v1.cpp
 	src/dynrpg_particle_v1.h
 	src/dynrpg_particle_v2.cpp
