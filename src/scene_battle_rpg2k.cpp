@@ -42,6 +42,7 @@
 #include "enemyai.h"
 #include "game_message_terms.h"
 #include "feature.h"
+#include "game_dynrpg.h"
 
 Scene_Battle_Rpg2k::Scene_Battle_Rpg2k(const BattleArgs& args) :
 	Scene_Battle(args)
@@ -57,6 +58,10 @@ void Scene_Battle_Rpg2k::Start() {
 		// Invalid troop, battle was already ended
 		return;
 	}
+	    // Trigger the DynRPG plugin logic to read variables and apply transforms/repositions
+    if (Main_Data::game_dynrpg) {
+        Main_Data::game_dynrpg->OnBattleStart();
+    }
 	CreateEnemySprites();
 }
 

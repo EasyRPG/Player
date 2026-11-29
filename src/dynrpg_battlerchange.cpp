@@ -70,6 +70,7 @@ void BattlerChange::LoadConfig() {
 	}
 
 	const std::string sec = "DynBattlerChange";
+    max_enemy_party_size = ini.GetInteger(sec, "MaxEnemyPartySize", 8);
 	first_enemy_id_var = ini.GetInteger(sec, "FirstEnemyIdVar", 0);
 	first_party_member_pos_var = ini.GetInteger(sec, "FirstPartyMemberPosVar", 0);
 	first_actor_pos_var = ini.GetInteger(sec, "FirstActorPosVar", 0);
@@ -103,20 +104,21 @@ void BattlerChange::OnBattleStart() {
 		return;
 	}
 
-	if (transform_at_battle_start && first_enemy_id_var > 0) {
-		int count = Main_Data::game_enemyparty->GetBattlerCount();
-		for (int i = 0; i < count; ++i) {
-			TransformEnemy(i, flash_at_battle_start, adjust_mana_at_battle_start);
-		}
-	}
+    int limit = std::min(max_enemy_party_size, Main_Data::game_enemyparty->GetBattlerCount());
 
-	if (reposition_party_members_at_battle_start && first_party_member_pos_var > 0) {
+    if (transform_at_battle_start && first_enemy_id_var > 0) {
+        for (int i = 0; i < limit; ++i) {
+            TransformEnemy(i, flash_at_battle_start, adjust_mana_at_battle_start);
+        }
+    }
+
+	if (!Player::IsRPG2k() && reposition_party_members_at_battle_start && first_party_member_pos_var > 0) {
 		for (int i = 0; i < 4; ++i) {
 			if (Main_Data::game_party->GetActor(i)) {
 				RepositionPartyMember(i);
 			}
 		}
-	} else if (reposition_actors_at_battle_start && first_actor_pos_var > 0) {
+	} else if (!Player::IsRPG2k() && reposition_actors_at_battle_start && first_actor_pos_var > 0) {
 		for (int i = 0; i < 4; ++i) {
 			auto* actor = Main_Data::game_party->GetActor(i);
 			if (actor) {
@@ -124,19 +126,30 @@ void BattlerChange::OnBattleStart() {
 			}
 		}
 	}
+    if (reposition_enemies_at_battle_start && first_enemy_pos_var > 0) {
+        // We use the count from game_enemyparty, which works for both 2k and 2k3
+        int count = Main_Data::game_enemyparty->GetBattlerCount();
+        for (int i = 0; i < count; ++i) {
+            auto* enemy = Main_Data::game_enemyparty->GetEnemy(i);
+            if (enemy) {
+                RepositionEnemy(i);
 
-	if (reposition_enemies_at_battle_start && first_enemy_pos_var > 0) {
-		int count = Main_Data::game_enemyparty->GetBattlerCount();
-		for (int i = 0; i < count; ++i) {
-			RepositionEnemy(i);
-		}
+                // IMPORTANT: For front-view, we must inform the Sprite_Enemy
+                // that the underlying game data (x, y) has changed.
+                auto* sprite = enemy->GetBattleSprite();
+                if (sprite) {
+                    sprite->SetX(enemy->GetDisplayX());
+                    sprite->SetY(enemy->GetDisplayY());
+                }
+            }
+        }
 	}
 }
 
 void BattlerChange::TransformEnemy(int enemy_idx, bool flash, bool adjust_mana) {
-	if (!instance_ptr || instance_ptr->first_enemy_id_var <= 0) {
-		return;
-	}
+    if (!instance_ptr || instance_ptr->first_enemy_id_var <= 0 || enemy_idx >= instance_ptr->max_enemy_party_size) {
+        return;
+    }
 
 	auto* enemy = Main_Data::game_enemyparty->GetEnemy(enemy_idx);
 	if (!enemy) {
@@ -238,16 +251,19 @@ void BattlerChange::RepositionActor(int actor_id) {
 }
 
 void BattlerChange::RepositionEnemy(int enemy_idx) {
-	if (!instance_ptr || instance_ptr->first_enemy_pos_var <= 0) {
-		return;
-	}
+    if (!instance_ptr || instance_ptr->first_enemy_pos_var <= 0 || enemy_idx >= instance_ptr->max_enemy_party_size) {
+        return;
+    }
+
+    // Logic: Each enemy takes 2 variables (X, Y).
+    // The starting index is firstEnemyPosVar + (2 * enemy_idx).
+    int base_var = instance_ptr->first_enemy_pos_var + (2 * enemy_idx);
 
 	auto* enemy = Main_Data::game_enemyparty->GetEnemy(enemy_idx);
 	if (!enemy) {
 		return;
 	}
 
-	int base_var = instance_ptr->first_enemy_pos_var + (2 * enemy_idx);
 	int var_x = Main_Data::game_variables->Get(base_var);
 	int var_y = Main_Data::game_variables->Get(base_var + 1);
 

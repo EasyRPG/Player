@@ -48,6 +48,8 @@ public:
 private:
 	void LoadConfig();
 
+    int max_enemy_party_size = 8;
+
 	int first_enemy_id_var = 0;
 	int first_party_member_pos_var = 0;
 	int first_actor_pos_var = 0;
