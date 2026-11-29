@@ -577,6 +577,20 @@ void Game_Event::MoveTypeAwayFromPlayer() {
 	MoveTypeTowardsOrAwayPlayer(false);
 }
 
+Game_Vehicle::Type Game_Event::GetVehicleType() const {
+	std::string_view name = GetName();
+	if (name.find("[BOAT]") != std::string_view::npos) {
+		return Game_Vehicle::Boat;
+	}
+	if (name.find("[SHIP]") != std::string_view::npos) {
+		return Game_Vehicle::Ship;
+	}
+	if (name.find("[AIRSHIP]") != std::string_view::npos) {
+		return Game_Vehicle::Airship;
+	}
+	return Game_Vehicle::None;
+}
+
 AsyncOp Game_Event::Update(bool resume_async) {
 	if (!data()->active || (!resume_async && page == NULL)) {
 		return {};

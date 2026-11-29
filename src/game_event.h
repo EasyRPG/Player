@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include "game_character.h"
+#include "game_vehicle.h"
 #include <lcf/rpg/event.h>
 #include <lcf/rpg/savemapevent.h>
 #include "game_interpreter_debug.h"
@@ -80,6 +81,14 @@ public:
 	 * @return event name.
 	 */
 	std::string_view GetName() const;
+
+/**
+	 * Gets the vehicle type override based on the event's name tag
+	 * ([BOAT], [SHIP], or [AIRSHIP]).
+	 *
+	 * @return vehicle type, or Game_Vehicle::None for normal walking.
+	 */
+	Game_Vehicle::Type GetVehicleType() const;
 
 	/** Clears waiting_execution flag */
 	void ClearWaitingForegroundExecution();

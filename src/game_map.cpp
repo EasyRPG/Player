@@ -789,8 +789,16 @@ static bool MakeWayCollideEvent(int x, int y, const Game_Character& self, T& oth
 }
 
 static Game_Vehicle::Type GetCollisionVehicleType(const Game_Character* ch) {
-	if (ch && ch->GetType() == Game_Character::Vehicle) {
-		return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+	if (ch) {
+		if (ch->GetType() == Game_Character::Vehicle) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+		}
+		if (ch->GetType() == Game_Character::Player) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleType());
+		}
+		if (ch->GetType() == Game_Character::Event) {
+			return static_cast<const Game_Event*>(ch)->GetVehicleType();
+		}
 	}
 	return Game_Vehicle::None;
 }
@@ -1052,8 +1060,7 @@ bool Game_Map::IsPassableTile(
 	if (!IsValid(x, y)) return false;
 
 	const auto vehicle_type = GetCollisionVehicleType(self);
-	if (check_events_and_vehicles) {
-		if (vehicle_type != Game_Vehicle::None) {
+		if (check_map_geometry && vehicle_type != Game_Vehicle::None) {
 			const auto* terrain = lcf::ReaderUtil::GetElement(lcf::Data::terrains, GetTerrainTag(x, y));
 			if (!terrain) {
 				Output::Warning("IsPassableTile: Invalid terrain at ({}, {})", x, y);
@@ -1069,7 +1076,7 @@ bool Game_Map::IsPassableTile(
 				return terrain->airship_pass;
 			}
 		}
-
+	if (check_events_and_vehicles) {
 		// Highest ID event with layer=below, not through, and a tile graphic wins.
 		int event_tile_id = 0;
 		for (auto& ev: events) {
