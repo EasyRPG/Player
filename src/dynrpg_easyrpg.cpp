@@ -95,6 +95,28 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		return EasyOput(args);
 	} else if (func == "easyrpg_add") {
 		return EasyAdd(args);
+	} else if (func == "easyrpg_event_airship_move") {
+		auto func_name = "easyrpg_event_airship_move";
+		bool okay = false;
+		int char_id, allow;
+
+		std::tie(char_id, allow) = DynRpg::ParseArgs<int, int>(func_name, args, &okay);
+		if (!okay) {
+			return true;
+		}
+
+		if (char_id == 0) {
+			char_id = Game_Character::CharThisEvent;
+		} else if (char_id == -1) {
+			char_id = Game_Character::CharPlayer;
+		}
+
+		// GetCharacter handles: 10001/-1 = Player, 10002 = Boat, 10003 = Ship, 10004 = Airship, 10005/0 = This Event, >0 = Event ID
+		Game_Character* target = interpreter ? interpreter->GetCharacter(char_id, func_name) : Game_Character::GetCharacter(char_id, 0);
+		if (target) {
+			target->SetAllowAirshipMove(allow != 0);
+		}
+		return true;
 	}
 	return false;
 }

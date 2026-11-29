@@ -283,8 +283,13 @@ bool Game_Player::UpdateAirship() {
 }
 
 void Game_Player::UpdateNextMovementAction() {
+	auto* vehicle = GetVehicle();
+	bool airship_move_allowed = GetAllowAirshipMove() || (vehicle && vehicle->GetAllowAirshipMove());
+
 	if (UpdateAirship()) {
-		return;
+		if (!airship_move_allowed || !IsAboard()) {
+			return;
+		}
 	}
 
 	UpdateMoveRoute(data()->move_route_index, data()->move_route, true);

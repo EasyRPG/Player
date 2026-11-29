@@ -78,6 +78,7 @@ public:
 	void StartDescent();
 	void SetDefaultDirection();
 	void ForceLand();
+	int GetRemainingDescent() const { return data()->remaining_descent; }
 
 	/**
 	 * Sets default sprite name. Usually the name of the graphic file.

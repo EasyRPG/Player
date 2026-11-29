@@ -515,6 +515,9 @@ public:
 	 */
 	void SetFlying(bool val);
 
+	bool GetAllowAirshipMove() const { return allow_airship_move; }
+	void SetAllowAirshipMove(bool allow) { allow_airship_move = allow; }
+
 	/**
 	 * @return whether the RPG_RT processed flag is set.
 	 */
@@ -943,6 +946,8 @@ protected:
 	void IncAnimFrame();
 	void UpdateFlash();
 	bool BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::MoveRoute& current_route);
+
+	bool allow_airship_move = false;
 
 	lcf::rpg::SaveMapEventBase* data();
 	const lcf::rpg::SaveMapEventBase* data() const;
