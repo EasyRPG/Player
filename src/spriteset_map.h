@@ -35,6 +35,8 @@ class FileRequestAsync;
 class DrawableList;
 struct FileRequestResult;
 
+class Game_Event;
+
 /**
  * Spriteset_Map class.
  */
@@ -114,8 +116,7 @@ protected:
 	std::unique_ptr<Frame> frame;
 
 	void CreateSprite(Game_Character* character, bool create_x_clone, bool create_y_clone);
-	void CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone);
-
+	void CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone, Game_Event* event = nullptr);
 	void OnTilemapSpriteReady(FileRequestResult*);
 	void OnPanoramaSpriteReady(FileRequestResult* result);
 
