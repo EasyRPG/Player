@@ -789,8 +789,16 @@ static bool MakeWayCollideEvent(int x, int y, const Game_Character& self, T& oth
 }
 
 static Game_Vehicle::Type GetCollisionVehicleType(const Game_Character* ch) {
-	if (ch && ch->GetType() == Game_Character::Vehicle) {
-		return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+	if (ch) {
+		if (ch->GetType() == Game_Character::Vehicle) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+		}
+		if (ch->GetType() == Game_Character::Player) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleType());
+		}
+		if (ch->GetType() == Game_Character::Event) {
+			return static_cast<const Game_Event*>(ch)->GetVehicleType();
+		}
 	}
 	return Game_Vehicle::None;
 }
@@ -944,7 +952,7 @@ bool Game_Map::MakeWay(const Game_Character& self,
 }
 
 
-bool Game_Map::CanLandAirship(int x, int y) {
+bool Game_Map::CanLandAirship(int x, int y, const Game_Event* ignore_event) {
 	if (!Game_Map::IsValid(x, y)) return false;
 
 	const auto* terrain = lcf::ReaderUtil::GetElement(lcf::Data::terrains, GetTerrainTag(x, y));
@@ -957,9 +965,23 @@ bool Game_Map::CanLandAirship(int x, int y) {
 	}
 
 	for (auto& ev: events) {
+		if (&ev == ignore_event) {
+			continue;
+		}
 		if (ev.IsInPosition(x, y)
 				&& ev.IsActive()
 				&& ev.GetActivePage() != nullptr) {
+			return false;
+		}
+	}
+	if (ignore_event) {
+		if (ignore_event->GetLayer() == lcf::rpg::EventPage::Layers_same
+				&& !ignore_event->GetThrough()
+				&& Main_Data::game_player->IsInPosition(x, y)) {
+			return false;
+		}
+		auto& airship = vehicles[Game_Vehicle::Airship - 1];
+		if (airship.IsInCurrentMap() && airship.IsInPosition(x, y)) {
 			return false;
 		}
 	}
@@ -969,19 +991,6 @@ bool Game_Map::CanLandAirship(int x, int y) {
 			return false;
 		}
 	}
-
-	const int bit = Passable::Down | Passable::Right | Passable::Left | Passable::Up;
-
-	int tile_index = x + y * GetTilesX();
-
-	if (!IsPassableLowerTile(bit, tile_index)) {
-		return false;
-	}
-
-	int tile_id = map->upper_layer[tile_index] - BLOCK_F;
-	tile_id = map_info.upper_tiles[tile_id];
-
-	return (passages_up[tile_id] & bit) != 0;
 }
 
 bool Game_Map::CanEmbarkShip(Game_Player& player, int x, int y) {
@@ -1052,8 +1061,7 @@ bool Game_Map::IsPassableTile(
 	if (!IsValid(x, y)) return false;
 
 	const auto vehicle_type = GetCollisionVehicleType(self);
-	if (check_events_and_vehicles) {
-		if (vehicle_type != Game_Vehicle::None) {
+		if (check_map_geometry && vehicle_type != Game_Vehicle::None) {
 			const auto* terrain = lcf::ReaderUtil::GetElement(lcf::Data::terrains, GetTerrainTag(x, y));
 			if (!terrain) {
 				Output::Warning("IsPassableTile: Invalid terrain at ({}, {})", x, y);
@@ -1069,7 +1077,7 @@ bool Game_Map::IsPassableTile(
 				return terrain->airship_pass;
 			}
 		}
-
+	if (check_events_and_vehicles) {
 		// Highest ID event with layer=below, not through, and a tile graphic wins.
 		int event_tile_id = 0;
 		for (auto& ev: events) {

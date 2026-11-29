@@ -18,6 +18,7 @@
 // Headers
 #include "cache.h"
 #include "bitmap.h"
+#include "game_event.h"
 #include "game_map.h"
 #include "game_player.h"
 #include "game_system.h"
@@ -25,8 +26,8 @@
 #include "sprite_airshipshadow.h"
 #include <string>
 
-Sprite_AirshipShadow::Sprite_AirshipShadow(int x_offset, int y_offset) :
-	x_offset(x_offset), y_offset(y_offset) {
+Sprite_AirshipShadow::Sprite_AirshipShadow(int x_offset, int y_offset, Game_Event* event) :
+	x_offset(x_offset), y_offset(y_offset), event(event) {
 	SetBitmap(Bitmap::Create(16,16));
 	GetBitmap()->SetId("AirshipShadow");
 
@@ -56,6 +57,20 @@ void Sprite_AirshipShadow::RecreateShadow() {
 }
 
 void Sprite_AirshipShadow::Draw(Bitmap &dst) {
+
+	if (event) {
+		const int altitude = event->GetAltitude();
+		const int max_altitude = TILE_SIZE;
+		const double opacity = static_cast<double>(altitude) / max_altitude;
+		SetOpacity(static_cast<int>(opacity * event->GetOpacity()));
+
+		SetX(event->GetScreenX() + x_offset);
+		SetY(event->GetScreenY(false) + y_offset);
+
+		Sprite::Draw(dst);
+		return;
+	}
+
 	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
 	const int altitude = airship->GetAltitude();
 	const int max_altitude = TILE_SIZE;
@@ -69,6 +84,19 @@ void Sprite_AirshipShadow::Draw(Bitmap &dst) {
 }
 
 void Sprite_AirshipShadow::Update() {
+
+	if (event) {
+		if (!event->IsVisible() || !event->IsFlying()) {
+			SetVisible(false);
+			return;
+		}
+		SetVisible(true);
+
+		// Synchronized with flying event priority
+		SetZ(event->GetScreenZ(x_offset, y_offset) - 1);
+		return;
+	}
+
 	if (!Main_Data::game_player->InAirship()) {
 		SetVisible(false);
 		return;

@@ -71,6 +71,9 @@ void Spriteset_Map::Refresh() {
 
 	for (Game_Event& ev : Game_Map::GetEvents()) {
 		CreateSprite(&ev, need_x_clone, need_y_clone);
+		if (ev.IsAirshipEvent()) {
+			CreateAirshipShadowSprite(need_x_clone, need_y_clone, &ev);
+		}
 	}
 
 	CreateAirshipShadowSprite(need_x_clone, need_y_clone);
@@ -247,27 +250,27 @@ void Spriteset_Map::CreateSprite(Game_Character* character, bool create_x_clone,
 	}
 }
 
-void Spriteset_Map::CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone) {
+void Spriteset_Map::CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone, Game_Event* event) {
 	auto add_sprite = [&](auto&& chara) {
 		chara->SetRenderOx(map_render_ox);
 		chara->SetRenderOy(map_render_oy);
 		airship_shadows.push_back(std::forward<decltype(chara)>(chara));
 	};
 
-	add_sprite(std::make_unique<Sprite_AirshipShadow>());
+	add_sprite(std::make_unique<Sprite_AirshipShadow>(0, 0, event));
 	if (create_x_clone) {
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, 0));
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, 0));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, 0, event));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, 0, event));
 	}
 	if (create_y_clone) {
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(0, -map_tiles_y));
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(0, map_tiles_y));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(0, -map_tiles_y, event));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(0, map_tiles_y, event));
 	}
 	if (create_x_clone && create_y_clone) {
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, map_tiles_y));
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, map_tiles_y));
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, -map_tiles_y));
-		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, -map_tiles_y));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, map_tiles_y, event));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, map_tiles_y, event));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(map_tiles_x, -map_tiles_y, event));
+		add_sprite(std::make_unique<Sprite_AirshipShadow>(-map_tiles_x, -map_tiles_y, event));
 	}
 }
 
