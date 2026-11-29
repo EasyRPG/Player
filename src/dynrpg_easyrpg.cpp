@@ -21,6 +21,8 @@
 #include "dynrpg_easyrpg.h"
 #include "main_data.h"
 #include "game_variables.h"
+#include "game_event.h"
+#include "game_interpreter.h"
 #include "utils.h"
 #include "version.h"
 
@@ -95,6 +97,37 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		return EasyOput(args);
 	} else if (func == "easyrpg_add") {
 		return EasyAdd(args);
+	} else if (func == "easyrpg_event_fly" || func == "easyrpg_event_land") {
+		bool okay = false;
+		int char_id = Game_Character::CharThisEvent;
+
+		if (args.empty()) {
+			okay = true;
+		} else {
+			std::tie(char_id) = DynRpg::ParseArgs<int>(func, args, &okay);
+		}
+		if (!okay || !interpreter) {
+			return true;
+		}
+
+		if (char_id == 0) {
+			char_id = Game_Character::CharThisEvent;
+		}
+
+		Game_Character* target = interpreter->GetCharacter(char_id, func);
+		if (target && target->GetType() == Game_Character::Event) {
+			auto* ev = static_cast<Game_Event*>(target);
+			if (!ev->IsAirshipEvent()) {
+				Output::Warning("{}: Event {} does not have [Airship] in its name", func, ev->GetId());
+				return true;
+			}
+			if (func == "easyrpg_event_fly") {
+				ev->StartAscent();
+			} else {
+				ev->StartDescent();
+			}
+		}
+		return true;
 	}
 	return false;
 }

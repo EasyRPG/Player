@@ -291,7 +291,7 @@ namespace Game_Map {
 	 * @param y tile y.
 	 * @return whether is posible to land airship
 	 */
-	bool CanLandAirship(int x, int y);
+	bool CanLandAirship(int x, int y, const Game_Event* ignore_event = nullptr);
 
 	/**
 	 * Gets if possible to embark the boat or ship at (x,y)

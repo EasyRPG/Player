@@ -62,6 +62,9 @@ void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save)
 	auto map_id = GetMapId();
 	*data() = std::move(save);
 
+	remaining_ascent = 0;
+	remaining_descent = 0;
+
 	data()->ID = event->ID;
 	SetMapId(map_id);
 
@@ -578,17 +581,83 @@ void Game_Event::MoveTypeAwayFromPlayer() {
 }
 
 Game_Vehicle::Type Game_Event::GetVehicleType() const {
-	std::string_view name = GetName();
-	if (name.find("[BOAT]") != std::string_view::npos) {
+	std::string lower_name = Utils::LowerCase(GetName());
+	if (lower_name.find("[boat]") != std::string::npos) {
 		return Game_Vehicle::Boat;
 	}
-	if (name.find("[SHIP]") != std::string_view::npos) {
+	if (lower_name.find("[ship]") != std::string::npos) {
 		return Game_Vehicle::Ship;
 	}
-	if (name.find("[AIRSHIP]") != std::string_view::npos) {
+	if (lower_name.find("[airship]") != std::string::npos && IsFlying()) {
 		return Game_Vehicle::Airship;
 	}
 	return Game_Vehicle::None;
+}
+
+bool Game_Event::IsAirshipEvent() const {
+	std::string lower_name = Utils::LowerCase(GetName());
+	return lower_name.find("[airship]") != std::string::npos;
+}
+
+void Game_Event::StartAscent() {
+	if (!IsAirshipEvent() || IsFlying() || IsAscendingOrDescending()) {
+		return;
+	}
+	remaining_ascent = SCREEN_TILE_SIZE;
+	SetFlying(true);
+}
+
+void Game_Event::StartDescent() {
+	if (!IsAirshipEvent() || !IsFlying() || IsAscendingOrDescending()) {
+		return;
+	}
+	remaining_descent = SCREEN_TILE_SIZE;
+}
+
+int Game_Event::GetAltitude() const {
+	if (!IsFlying()) {
+		return 0;
+	} else if (IsAscending()) {
+		return (SCREEN_TILE_SIZE - remaining_ascent) / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else if (IsDescending()) {
+		return remaining_descent / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else {
+		return TILE_SIZE;
+	}
+}
+
+int Game_Event::GetScreenY(bool apply_jump) const {
+	if (apply_jump) {
+		return Game_Character::GetScreenY(apply_jump) - GetAltitude();
+	}
+	return Game_Character::GetScreenY(apply_jump);
+}
+
+bool Game_Event::CanLand() const {
+	return Game_Map::CanLandAirship(GetX(), GetY(), this);
+}
+
+bool Game_Event::AnimateAscentDescent() {
+	if (!IsAirshipEvent()) {
+		remaining_ascent = 0;
+		remaining_descent = 0;
+		return false;
+	}
+
+	if (IsAscending()) {
+		remaining_ascent -= 8;
+		return true;
+	} else if (IsDescending()) {
+		remaining_descent -= 8;
+		if (!IsDescending()) {
+			SetFlying(false);
+			if (!CanLand()) {
+				StartAscent();
+			}
+		}
+		return true;
+	}
+	return false;
 }
 
 AsyncOp Game_Event::Update(bool resume_async) {
@@ -619,7 +688,15 @@ AsyncOp Game_Event::Update(bool resume_async) {
 		}
 	}
 
-	Game_Character::Update();
+	if (AnimateAscentDescent()) {
+		if (IsActive() && !IsProcessed()) {
+			SetProcessed(true);
+			UpdateFlash();
+			UpdateAnimation();
+		}
+	} else {
+		Game_Character::Update();
+	}
 
 	return {};
 }

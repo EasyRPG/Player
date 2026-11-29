@@ -952,7 +952,7 @@ bool Game_Map::MakeWay(const Game_Character& self,
 }
 
 
-bool Game_Map::CanLandAirship(int x, int y) {
+bool Game_Map::CanLandAirship(int x, int y, const Game_Event* ignore_event) {
 	if (!Game_Map::IsValid(x, y)) return false;
 
 	const auto* terrain = lcf::ReaderUtil::GetElement(lcf::Data::terrains, GetTerrainTag(x, y));
@@ -965,9 +965,23 @@ bool Game_Map::CanLandAirship(int x, int y) {
 	}
 
 	for (auto& ev: events) {
+		if (&ev == ignore_event) {
+			continue;
+		}
 		if (ev.IsInPosition(x, y)
 				&& ev.IsActive()
 				&& ev.GetActivePage() != nullptr) {
+			return false;
+		}
+	}
+	if (ignore_event) {
+		if (ignore_event->GetLayer() == lcf::rpg::EventPage::Layers_same
+				&& !ignore_event->GetThrough()
+				&& Main_Data::game_player->IsInPosition(x, y)) {
+			return false;
+		}
+		auto& airship = vehicles[Game_Vehicle::Airship - 1];
+		if (airship.IsInCurrentMap() && airship.IsInPosition(x, y)) {
 			return false;
 		}
 	}
@@ -977,19 +991,6 @@ bool Game_Map::CanLandAirship(int x, int y) {
 			return false;
 		}
 	}
-
-	const int bit = Passable::Down | Passable::Right | Passable::Left | Passable::Up;
-
-	int tile_index = x + y * GetTilesX();
-
-	if (!IsPassableLowerTile(bit, tile_index)) {
-		return false;
-	}
-
-	int tile_id = map->upper_layer[tile_index] - BLOCK_F;
-	tile_id = map_info.upper_tiles[tile_id];
-
-	return (passages_up[tile_id] & bit) != 0;
 }
 
 bool Game_Map::CanEmbarkShip(Game_Player& player, int x, int y) {

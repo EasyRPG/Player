@@ -58,6 +58,7 @@ public:
 	 */
 	/** @{ */
 	Drawable::Z_t GetScreenZ(int x_offset, int y_offset) const override;
+	int GetScreenY(bool apply_jump = true) const override;
 	bool Move(int dir) override;
 	void UpdateNextMovementAction() override;
 	bool IsVisible() const override;
@@ -89,6 +90,36 @@ public:
 	 * @return vehicle type, or Game_Vehicle::None for normal walking.
 	 */
 	Game_Vehicle::Type GetVehicleType() const;
+
+	/**
+	 * Checks if the event has [Airship] in its name.
+	 *
+	 * @return true if event has [Airship] tag.
+	 */
+	bool IsAirshipEvent() const;
+
+	/** Starts airship ascent animation and sets flying state. */
+	void StartAscent();
+
+	/** Starts airship descent animation. */
+	void StartDescent();
+
+	/** @return true if event is currently ascending. */
+	bool IsAscending() const;
+
+	/** @return true if event is currently descending. */
+	bool IsDescending() const;
+
+	/** @return true if event is ascending or descending. */
+	bool IsAscendingOrDescending() const;
+
+	/** @return vertical pixel altitude while flying. */
+	int GetAltitude() const;
+
+	/** @return true if the event can land at its current coordinates. */
+	bool CanLand() const;
+
+/**
 
 	/** Clears waiting_execution flag */
 	void ClearWaitingForegroundExecution();
@@ -225,6 +256,10 @@ private:
 
 	void CheckCollisonOnMoveFailure();
 
+	bool AnimateAscentDescent();
+	int remaining_ascent = 0;
+	int remaining_descent = 0;
+
 	const lcf::rpg::Event* event = nullptr;
 	const lcf::rpg::EventPage* page = nullptr;
 	std::unique_ptr<Game_Interpreter_Map> interpreter;
@@ -238,6 +273,18 @@ inline int Game_Event::GetNumPages() const {
 
 inline bool Game_Event::IsVisible() const {
 	return GetActivePage() != nullptr && Game_Character::IsVisible();
+}
+
+inline bool Game_Event::IsAscending() const {
+	return remaining_ascent > 0;
+}
+
+inline bool Game_Event::IsDescending() const {
+	return remaining_descent > 0;
+}
+
+inline bool Game_Event::IsAscendingOrDescending() const {
+	return IsAscending() || IsDescending();
 }
 
 #endif
