@@ -37,6 +37,8 @@
 #include "utils.h"
 #include "rand.h"
 
+#include "game_dynrpg.h"
+
 namespace Game_Battle {
 	const lcf::rpg::Troop* troop = nullptr;
 
@@ -72,6 +74,8 @@ void Game_Battle::Init(int troop_id) {
 
 	interpreter.reset(new Game_Interpreter_Battle(troop->pages));
 	spriteset.reset(new Spriteset_Battle(background_name, terrain_id));
+	Main_Data::game_dynrpg->OnBattleStart();
+
 	spriteset->Update();
 	animation_actors.reset();
 	animation_enemies.reset();
@@ -93,6 +97,8 @@ void Game_Battle::Quit() {
 	animation_enemies.reset();
 
 	Game_Battle::battle_running = false;
+	Main_Data::game_dynrpg->OnBattleEnd();
+
 	terrain_id = 0;
 
 	std::vector<Game_Battler*> allies;
@@ -102,6 +108,10 @@ void Game_Battle::Quit() {
 	for (std::vector<Game_Battler*>::iterator it = allies.begin(); it != allies.end(); it++) {
 		(*it)->RemoveBattleStates();
 		(*it)->SetBattleAlgorithm(BattleAlgorithmRef());
+	}
+
+	if (Main_Data::game_dynrpg) {
+		Main_Data::game_dynrpg->Update();
 	}
 
 	Main_Data::game_actors->ResetBattle();
