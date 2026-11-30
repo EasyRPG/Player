@@ -22,6 +22,7 @@
 #include "sprite.h"
 #include <string>
 #include "async_handler.h"
+#include "sprite_airshipshadow.h"
 
 class Game_Character;
 class FileRequestAsync;
@@ -47,6 +48,9 @@ public:
 	 * Updates sprite state.
 	 */
 	void Update();
+
+	void SystemGraphicUpdated();
+
 
 	/**
 	 * Gets game character.
@@ -94,6 +98,8 @@ private:
 	int x_offset = 0;
 	int y_offset = 0;
 	bool refresh_bitmap = false;
+
+	std::unique_ptr<Sprite_AirshipShadow> shadow;
 
 	void OnTileSpriteReady(FileRequestResult*);
 	void OnCharSpriteReady(FileRequestResult*);

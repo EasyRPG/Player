@@ -74,6 +74,27 @@ Drawable::Z_t Game_Player::GetScreenZ(int x_offset, int y_offset) const {
 	return Game_Character::GetScreenZ(x_offset, y_offset) | (0xFFFFu << 16u);
 }
 
+int Game_Player::GetAltitude() const {
+	if (InAirship()) {
+		auto* vehicle = GetVehicle();
+		if (vehicle) {
+			return vehicle->GetAltitude();
+		}
+	}
+	return Game_Character::GetAltitude();
+}
+
+void Game_Player::SetAltitude(int altitude) {
+	if (InAirship()) {
+		auto* vehicle = GetVehicle();
+		if (vehicle) {
+			vehicle->SetAltitude(altitude);
+			return;
+		}
+	}
+	Game_Character::SetAltitude(altitude);
+}
+
 void Game_Player::ReserveTeleport(int map_id, int x, int y, int direction, TeleportTarget::Type tt) {
 	teleport_target = TeleportTarget(map_id, x, y, direction, tt);
 
@@ -283,8 +304,13 @@ bool Game_Player::UpdateAirship() {
 }
 
 void Game_Player::UpdateNextMovementAction() {
+	auto* vehicle = GetVehicle();
+	bool airship_move_allowed = GetAllowAirshipMove() || (vehicle && vehicle->GetAllowAirshipMove());
+
 	if (UpdateAirship()) {
-		return;
+		if (!airship_move_allowed || !IsAboard()) {
+			return;
+		}
 	}
 
 	UpdateMoveRoute(data()->move_route_index, data()->move_route, true);
@@ -523,7 +549,9 @@ bool Game_Player::GetOnVehicle() {
 		data()->aboard = true;
 
 		// Note: RPG_RT ignores the lock_facing flag here!
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !vehicle->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
 
 		data()->preboard_move_speed = GetMoveSpeed();
 		SetMoveSpeed(vehicle->GetMoveSpeed());
@@ -575,7 +603,9 @@ bool Game_Player::GetOffVehicle() {
 		}
 
 		// Note: RPG_RT ignores the lock_facing flag here!
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !vehicle->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
 		vehicle->StartDescent();
 		return true;
 	}

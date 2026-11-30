@@ -515,6 +515,12 @@ public:
 	 */
 	void SetFlying(bool val);
 
+	bool GetAllowAirshipMove() const { return allow_airship_move; }
+	void SetAllowAirshipMove(bool allow) { allow_airship_move = allow; }
+
+	virtual int GetAltitude() const { return custom_altitude; }
+	virtual void SetAltitude(int altitude) { custom_altitude = altitude; }
+
 	/**
 	 * @return whether the RPG_RT processed flag is set.
 	 */
@@ -943,6 +949,9 @@ protected:
 	void IncAnimFrame();
 	void UpdateFlash();
 	bool BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::MoveRoute& current_route);
+
+	bool allow_airship_move = false;
+	int custom_altitude = 0;
 
 	lcf::rpg::SaveMapEventBase* data();
 	const lcf::rpg::SaveMapEventBase* data() const;

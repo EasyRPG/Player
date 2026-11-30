@@ -19,6 +19,9 @@
 #include "sprite_character.h"
 #include "cache.h"
 #include "game_map.h"
+#include "game_screen.h"
+#include "game_vehicle.h"
+#include "main_data.h"
 #include "bitmap.h"
 #include "output.h"
 #include "player.h"
@@ -56,6 +59,12 @@ void Sprite_Character::Draw(Bitmap &dst) {
 	Sprite::Draw(dst);
 }
 
+void Sprite_Character::SystemGraphicUpdated() {
+	if (shadow) {
+		shadow->RecreateShadow();
+	}
+}
+
 void Sprite_Character::Update() {
 	if (tile_id != character->GetTileId() ||
 		character_name != character->GetSpriteName() ||
@@ -87,6 +96,24 @@ void Sprite_Character::Update() {
 
 	SetVisible(character->IsVisible());
 	SetZ(character->GetScreenZ(x_offset, y_offset));
+
+	bool is_airship = character->GetType() == Game_Character::Vehicle
+		&& static_cast<Game_Vehicle*>(character)->GetVehicleType() == Game_Vehicle::Airship;
+
+	if (!is_airship) {
+		if (character->GetAltitude() > 0 && !shadow) {
+			shadow = std::make_unique<Sprite_AirshipShadow>(character, x_offset, y_offset);
+		}
+		if (shadow) {
+			shadow->SetRenderOx(GetRenderOx());
+			shadow->SetRenderOy(GetRenderOy());
+			if (Main_Data::game_screen) {
+				shadow->SetTone(Main_Data::game_screen->GetTone());
+			}
+			shadow->Update();
+		}
+	}
+
 }
 
 Game_Character* Sprite_Character::GetCharacter() {
