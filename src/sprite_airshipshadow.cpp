@@ -59,11 +59,11 @@ void Sprite_AirshipShadow::Draw(Bitmap &dst) {
 	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
 	const int altitude = airship->GetAltitude();
 	const int max_altitude = TILE_SIZE;
-	const double opacity = (double)altitude / max_altitude;
+	const double opacity = Utils::Clamp((double)altitude / max_altitude, 0.0, 1.0);
 	SetOpacity(opacity * 255);
 
 	SetX(Main_Data::game_player->GetScreenX() + x_offset);
-	SetY(Main_Data::game_player->GetScreenY() + y_offset + Main_Data::game_player->GetJumpHeight());
+	SetY(Main_Data::game_player->GetScreenY(false) + y_offset);
 
 	Sprite::Draw(dst);
 }

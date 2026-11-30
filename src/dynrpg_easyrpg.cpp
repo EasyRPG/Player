@@ -117,6 +117,49 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			target->SetAllowAirshipMove(allow != 0);
 		}
 		return true;
+	} else if (func == "easyrpg_event_set_z") {
+		auto func_name = "easyrpg_event_set_z";
+		bool okay = false;
+		int char_id, z_value;
+
+		std::tie(char_id, z_value) = DynRpg::ParseArgs<int, int>(func_name, args, &okay);
+		if (!okay) {
+			return true;
+		}
+
+		if (char_id == 0) {
+			char_id = Game_Character::CharThisEvent;
+		} else if (char_id == -1) {
+			char_id = Game_Character::CharPlayer;
+		}
+
+		Game_Character* target = interpreter ? interpreter->GetCharacter(char_id, func_name) : Game_Character::GetCharacter(char_id, 0);
+		if (target) {
+			target->SetAltitude(z_value);
+		}
+		return true;
+	} else if (func == "easyrpg_event_get_z") {
+		auto func_name = "easyrpg_event_get_z";
+		bool okay = false;
+		int char_id, variable_id;
+
+		std::tie(char_id, variable_id) = DynRpg::ParseArgs<int, int>(func_name, args, &okay);
+		if (!okay) {
+			return true;
+		}
+
+		if (char_id == 0) {
+			char_id = Game_Character::CharThisEvent;
+		} else if (char_id == -1) {
+			char_id = Game_Character::CharPlayer;
+		}
+
+		Game_Character* target = interpreter ? interpreter->GetCharacter(char_id, func_name) : Game_Character::GetCharacter(char_id, 0);
+		if (target) {
+			Main_Data::game_variables->Set(variable_id, target->GetAltitude());
+			Game_Map::SetNeedRefreshForVarChange(variable_id);
+		}
+		return true;
 	}
 	return false;
 }
