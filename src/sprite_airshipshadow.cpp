@@ -18,19 +18,27 @@
 // Headers
 #include "cache.h"
 #include "bitmap.h"
+#include "game_character.h"
 #include "game_map.h"
 #include "game_player.h"
 #include "game_system.h"
+#include "game_vehicle.h"
 #include "main_data.h"
+#include "player.h"
 #include "sprite_airshipshadow.h"
+#include "utils.h"
 #include <string>
 
 Sprite_AirshipShadow::Sprite_AirshipShadow(int x_offset, int y_offset) :
-	x_offset(x_offset), y_offset(y_offset) {
-	SetBitmap(Bitmap::Create(16,16));
+	Sprite_AirshipShadow(nullptr, x_offset, y_offset) {
+}
+
+Sprite_AirshipShadow::Sprite_AirshipShadow(Game_Character* character, int x_offset, int y_offset) :
+	target_character(character), x_offset(x_offset), y_offset(y_offset) {
+	SetBitmap(Bitmap::Create(16, 16));
 	GetBitmap()->SetId("AirshipShadow");
 
-	SetOx(TILE_SIZE/2);
+	SetOx(TILE_SIZE / 2);
 	SetOy(TILE_SIZE);
 
 	RecreateShadow();
@@ -56,8 +64,11 @@ void Sprite_AirshipShadow::RecreateShadow() {
 }
 
 void Sprite_AirshipShadow::Draw(Bitmap &dst) {
-	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
-	const int altitude = airship->GetAltitude();
+	Game_Character* target = target_character ? target_character : Game_Map::GetVehicle(Game_Vehicle::Airship);
+	if (!target) {
+		return;
+	}
+	const int altitude = target->GetAltitude();
 	const int max_altitude = TILE_SIZE;
 	const double opacity = Utils::Clamp((double)altitude / max_altitude, 0.0, 1.0);
 	SetOpacity(opacity * 255);
@@ -69,14 +80,27 @@ void Sprite_AirshipShadow::Draw(Bitmap &dst) {
 }
 
 void Sprite_AirshipShadow::Update() {
-	if (!Main_Data::game_player->InAirship()) {
+	Game_Character* target = target_character ? target_character : Game_Map::GetVehicle(Game_Vehicle::Airship);
+	if (!target) {
+		SetVisible(false);
+		return;
+	}
+
+	const int altitude = target->GetAltitude();
+	bool show = false;
+	if (target_character) {
+		show = target->IsVisible() && altitude > 0;
+	} else {
+		auto* airship = static_cast<Game_Vehicle*>(target);
+		show = Main_Data::game_player->InAirship() || (airship->IsInCurrentMap() && altitude > 0);
+	}
+
+	if (!show) {
 		SetVisible(false);
 		return;
 	}
 	SetVisible(true);
 
-	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
-
-	// Synchronized with airship priority
-	SetZ(airship->GetScreenZ(x_offset, y_offset) - 1);
+	// Synchronized with target priority (drawn directly underneath the character)
+	SetZ(target->GetScreenZ(x_offset, y_offset) - 1);
 }

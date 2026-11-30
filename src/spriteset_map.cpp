@@ -158,6 +158,9 @@ void Spriteset_Map::SystemGraphicUpdated() {
 	for (auto& shadow : airship_shadows) {
 		shadow->RecreateShadow();
 	}
+	for (auto& sprite : character_sprites) {
+		sprite->SystemGraphicUpdated();
+	}
 }
 
 void Spriteset_Map::SubstituteDown(int old_id, int new_id) {
