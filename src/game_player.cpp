@@ -528,7 +528,9 @@ bool Game_Player::GetOnVehicle() {
 		data()->aboard = true;
 
 		// Note: RPG_RT ignores the lock_facing flag here!
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !vehicle->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
 
 		data()->preboard_move_speed = GetMoveSpeed();
 		SetMoveSpeed(vehicle->GetMoveSpeed());
@@ -580,7 +582,9 @@ bool Game_Player::GetOffVehicle() {
 		}
 
 		// Note: RPG_RT ignores the lock_facing flag here!
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !vehicle->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
 		vehicle->StartDescent();
 		return true;
 	}

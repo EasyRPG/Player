@@ -101,7 +101,9 @@ const lcf::rpg::Music& Game_Vehicle::GetBGM() {
 
 void Game_Vehicle::StartDescent() {
 	if (IsFlying()) {
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !Main_Data::game_player->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
 		data()->remaining_descent = SCREEN_TILE_SIZE;
 	}
 }
