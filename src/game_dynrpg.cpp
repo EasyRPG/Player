@@ -28,6 +28,7 @@
 #include <cstring>
 #include <fstream>
 
+#include "dynrpg_darkness.h"
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_textplugin.h"
 
@@ -185,6 +186,10 @@ void Game_DynRpg::InitPlugins() {
 
 	if (Player::IsPatchDynRpg()) {
 		plugins.emplace_back(new DynRpg::TextPlugin(*this));
+	}
+
+	if (Player::IsPatchDynRpg()) {
+		plugins.emplace_back(new DynRpg::Darkness(*this));
 	}
 
 	plugins_loaded = true;
