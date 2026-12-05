@@ -236,14 +236,15 @@ void DarknessOverlay::CutLight8Bit(const Bitmap& src_bmp, int dst_x, int dst_y, 
 			uint8_t r, g, b, a;
 			Bitmap::pixel_format.uint32_to_rgba(srow[sx], r, g, b, a);
 
-			if (a == 0) {
-				if (opacity >= 255) {
+			if (a < 255) {
+				int cut = (255 - a) * opacity / 255;
+				if (cut >= 255) {
 					drow[col] = 0;
-				} else if (opacity > 0) {
+				} else if (cut > 0) {
 					uint8_t dr, dg, db, da;
 					Bitmap::pixel_format.uint32_to_rgba(drow[col], dr, dg, db, da);
-					uint8_t new_a = static_cast<uint8_t>(da * (255 - opacity) / 255);
-					drow[col] = Bitmap::pixel_format.rgba_to_uint32_t(dr * new_a / 255, dg * new_a / 255, db * new_a / 255, new_a);
+					int factor = 255 - cut;
+					drow[col] = Bitmap::pixel_format.rgba_to_uint32_t(dr * factor / 255, dg * factor / 255, db * factor / 255, da * factor / 255);
 				}
 			} else if (r != corner.red || g != corner.green || b != corner.blue) {
 				drow[col] = srow[sx];
@@ -372,8 +373,32 @@ void DarknessOverlay::Draw(Bitmap& dst) {
 
 		Rect dst_rect(x, y, draw_w, draw_h);
 
-		// Use Additive blending so intersecting light rays accumulate brightness smoothly
-		black_bmp->StretchBlit(dst_rect, *light_bmp, light_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::Additive);
+		const std::string& effective_tex = l.texture_name.empty() ? cfg.default_light_texture : l.texture_name;
+		bool has_custom_black_tex = !cfg.use_solid_color && black_src_bmp && cfg.black_texture != "black";
+		bool has_custom_light_tex = !effective_tex.empty() && effective_tex != "lightB";
+		bool has_light_tint = (l.tint_r != 255 || l.tint_g != 255 || l.tint_b != 255);
+		bool use_additive = has_custom_black_tex || has_custom_light_tex || has_light_tint;
+
+		if (use_additive) {
+			// Enhanced texture/tint mode: accumulate light rays additively
+			black_bmp->StretchBlit(dst_rect, *light_bmp, light_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::Additive);
+		} else if (light_bmp->GetColorAt(0, 0).alpha > 0) {
+			// Default 8-bit mask (opaque corners, transparent a == 0 center hole like lightB)
+			int clip_left = std::max(0, -x);
+			int clip_top = std::max(0, -y);
+			int dst_x = std::max(0, x);
+			int dst_y = std::max(0, y);
+			int dst_right = std::min(w, x + draw_w);
+			int dst_bottom = std::min(h, y + draw_h);
+			int wi = dst_right - dst_x;
+			int hi = dst_bottom - dst_y;
+			if (wi > 0 && hi > 0) {
+				CutLight8Bit(*light_bmp, dst_x, dst_y, clip_left, clip_top, wi, hi, draw_w, draw_h, l.opacity);
+			}
+		} else {
+			// Standard alpha mask (transparent corners, opaque center)
+			black_bmp->StretchBlit(dst_rect, *light_bmp, light_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::DstOut);
+		}
 	}
 
 	int final_alpha = cfg.ambient_alpha;
