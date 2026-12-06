@@ -36,6 +36,8 @@
 #include "game_map.h"
 #include "game_pictures.h"
 #include "game_player.h"
+#include "game_strings.h"
+#include "game_switches.h"
 #include "game_system.h"
 #include "game_variables.h"
 #include "main_data.h"
@@ -53,8 +55,10 @@ struct Light {
 	int width = 0;
 	int height = 0;
 	int opacity = 255;
+	int texture_opacity = 255;
 	int flicker_amp = 0;
 	int flicker_speed = 4;
+	std::string mask_name;
 	std::string texture_name;
 	int tint_r = 255;
 	int tint_g = 255;
@@ -108,26 +112,13 @@ public:
 	void RequestBlackTexture(std::string_view name);
 	void RequestLightTexture(std::string_view name);
 	BitmapRef GetLightBitmap(const std::string& name);
+	BitmapRef GetTintedLightBitmap(const std::string& name, int r, int g, int b);
 
 	DarknessConfig cfg;
 	std::map<std::string, Light> lights;
 
-	BitmapRef GetTintedLightBitmap(DarknessOverlay* overlay, const std::string& name, int r, int g, int b) {
-	BitmapRef base_bmp = overlay->GetLightBitmap(name);
-	if (!base_bmp) {
-		return nullptr;
-	}
-
-	if (r == 255 && g == 255 && b == 255) {
-		return base_bmp;
-	}
-
-	Tone tint_tone(r * 128 / 128, g * 128 / 128, b * 128 / 128, 128);
-
-	return Cache::SpriteEffect(base_bmp, base_bmp->GetRect(), false, false, tint_tone, Color(0, 0, 0, 0));
-}
-
 private:
+	Rect CalcLightRect(const Light& l, int bmp_w, int bmp_h, int cam_x, int cam_y, int frames) const;
 	void CutLight8Bit(const Bitmap& src_bmp, int dst_x, int dst_y, int clip_left, int clip_top, int wi, int hi, int draw_w, int draw_h, int opacity);
 
 	BitmapRef black_src_bmp;
@@ -183,7 +174,7 @@ void DarknessOverlay::RequestBlackTexture(std::string_view name) {
 }
 
 void DarknessOverlay::RequestLightTexture(std::string_view name) {
-	if (name.empty()) {
+	if (name.empty() || Utils::StrICmp(name, "none") == 0) {
 		return;
 	}
 
@@ -202,7 +193,7 @@ void DarknessOverlay::RequestLightTexture(std::string_view name) {
 
 BitmapRef DarknessOverlay::GetLightBitmap(const std::string& name) {
 	const std::string& target = name.empty() ? cfg.default_light_texture : name;
-	if (target.empty()) {
+	if (target.empty() || Utils::StrICmp(target, "none") == 0) {
 		return nullptr;
 	}
 
@@ -214,6 +205,54 @@ BitmapRef DarknessOverlay::GetLightBitmap(const std::string& name) {
 	RequestLightTexture(target);
 	it = light_cache.find(target);
 	return (it != light_cache.end()) ? it->second : nullptr;
+}
+
+BitmapRef DarknessOverlay::GetTintedLightBitmap(const std::string& name, int r, int g, int b) {
+	BitmapRef base_bmp = GetLightBitmap(name);
+	if (!base_bmp) {
+		return nullptr;
+	}
+
+	if (r == 255 && g == 255 && b == 255) {
+		return base_bmp;
+	}
+
+	Tone tint_tone(
+		Utils::Clamp(r * 128 / 255, 0, 128),
+		Utils::Clamp(g * 128 / 255, 0, 128),
+		Utils::Clamp(b * 128 / 255, 0, 128),
+		128
+	);
+
+	return Cache::SpriteEffect(base_bmp, base_bmp->GetRect(), false, false, tint_tone, Color(0, 0, 0, 0));
+}
+
+Rect DarknessOverlay::CalcLightRect(const Light& l, int bmp_w, int bmp_h, int cam_x, int cam_y, int frames) const {
+	int draw_w = (l.width > 0) ? l.width : bmp_w;
+	int draw_h = (l.height > 0) ? l.height : bmp_h;
+
+	if (l.flicker_amp > 0) {
+		float phase = static_cast<float>(frames) * (0.05f * std::max(1, l.flicker_speed));
+		int delta = static_cast<int>(std::sin(phase) * l.flicker_amp);
+		draw_w = std::max(1, draw_w + delta);
+		draw_h = std::max(1, draw_h + delta);
+	}
+
+	int x = 0;
+	int y = 0;
+
+	if (l.fixed == 1) {
+		x = l.x - cam_x;
+		y = l.y - cam_y;
+	} else if (l.fixed == 2) {
+		x = l.x * TILE_SIZE + (TILE_SIZE / 2) - (draw_w / 2) - cam_x;
+		y = l.y * TILE_SIZE + (TILE_SIZE / 2) - (draw_h / 2) - cam_y;
+	} else {
+		x = Main_Data::game_variables->Get(l.x) - (draw_w / 2) - cfg.var_offset_x;
+		y = Main_Data::game_variables->Get(l.y) - (draw_h / 2) - cfg.var_offset_y;
+	}
+
+	return Rect(x, y, draw_w, draw_h);
 }
 
 void DarknessOverlay::CutLight8Bit(const Bitmap& src_bmp, int dst_x, int dst_y, int clip_left, int clip_top, int wi, int hi, int draw_w, int draw_h, int opacity) {
@@ -313,93 +352,9 @@ void DarknessOverlay::Draw(Bitmap& dst) {
 		toned_bmp = Bitmap::Create(w, h, true);
 	}
 
-	// 1. Initialize canvas with the ambient darkness color or texture
-	if (!cfg.use_solid_color && black_src_bmp) {
-		black_bmp->TiledBlit(0, 0, black_src_bmp->GetRect(), *black_src_bmp, black_bmp->GetRect(), Opacity::Opaque(), Bitmap::BlendMode::NormalWithoutAlpha);
-	} else {
-		black_bmp->Fill(cfg.ambient_color);
-	}
-
 	const int cam_x = Game_Map::GetDisplayX() / TILE_SIZE;
 	const int cam_y = Game_Map::GetDisplayY() / TILE_SIZE;
 	const int frames = Main_Data::game_system ? Main_Data::game_system->GetFrameCounter() : 0;
-
-	// 2. Loop through lights and draw them additively for smooth blending intersections
-	for (const auto& [tag, l] : lights) {
-		if (!l.enabled || l.opacity <= 0) {
-			continue;
-		}
-
-		BitmapRef light_bmp = GetLightBitmap(l.texture_name);
-		if (!light_bmp || light_bmp->GetWidth() <= 0 || light_bmp->GetHeight() <= 0) {
-			continue;
-		}
-
-		if (l.tint_r != 255 || l.tint_g != 255 || l.tint_b != 255) {
-			Tone tint_tone(l.tint_r * 128 / 128, l.tint_g * 128 / 128, l.tint_b * 128 / 128, 128);
-			BitmapRef tinted = Cache::SpriteEffect(light_bmp, light_bmp->GetRect(), false, false, tint_tone, Color(0, 0, 0, 0));
-			if (tinted) {
-				light_bmp = tinted;
-			}
-		}
-
-		int draw_w = (l.width > 0) ? l.width : light_bmp->GetWidth();
-		int draw_h = (l.height > 0) ? l.height : light_bmp->GetHeight();
-
-		if (l.flicker_amp > 0) {
-			float phase = static_cast<float>(frames) * (0.05f * std::max(1, l.flicker_speed));
-			int delta = static_cast<int>(std::sin(phase) * l.flicker_amp);
-			draw_w = std::max(1, draw_w + delta);
-			draw_h = std::max(1, draw_h + delta);
-		}
-
-		if (draw_w <= 0 || draw_h <= 0) {
-			continue;
-		}
-
-		int x = 0;
-		int y = 0;
-
-		if (l.fixed == 1) {
-			x = l.x - cam_x;
-			y = l.y - cam_y;
-		} else if (l.fixed == 2) {
-			x = l.x * TILE_SIZE + (TILE_SIZE / 2) - (draw_w / 2) - cam_x;
-			y = l.y * TILE_SIZE + (TILE_SIZE / 2) - (draw_h / 2) - cam_y;
-		} else {
-			x = Main_Data::game_variables->Get(l.x) - (draw_w / 2) - cfg.var_offset_x;
-			y = Main_Data::game_variables->Get(l.y) - (draw_h / 2) - cfg.var_offset_y;
-		}
-
-		Rect dst_rect(x, y, draw_w, draw_h);
-
-		const std::string& effective_tex = l.texture_name.empty() ? cfg.default_light_texture : l.texture_name;
-		bool has_custom_black_tex = !cfg.use_solid_color && black_src_bmp && cfg.black_texture != "black";
-		bool has_custom_light_tex = !effective_tex.empty() && effective_tex != "lightB";
-		bool has_light_tint = (l.tint_r != 255 || l.tint_g != 255 || l.tint_b != 255);
-		bool use_additive = has_custom_black_tex || has_custom_light_tex || has_light_tint;
-
-		if (use_additive) {
-			// Enhanced texture/tint mode: accumulate light rays additively
-			black_bmp->StretchBlit(dst_rect, *light_bmp, light_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::Additive);
-		} else if (light_bmp->GetColorAt(0, 0).alpha > 0) {
-			// Default 8-bit mask (opaque corners, transparent a == 0 center hole like lightB)
-			int clip_left = std::max(0, -x);
-			int clip_top = std::max(0, -y);
-			int dst_x = std::max(0, x);
-			int dst_y = std::max(0, y);
-			int dst_right = std::min(w, x + draw_w);
-			int dst_bottom = std::min(h, y + draw_h);
-			int wi = dst_right - dst_x;
-			int hi = dst_bottom - dst_y;
-			if (wi > 0 && hi > 0) {
-				CutLight8Bit(*light_bmp, dst_x, dst_y, clip_left, clip_top, wi, hi, draw_w, draw_h, l.opacity);
-			}
-		} else {
-			// Standard alpha mask (transparent corners, opaque center)
-			black_bmp->StretchBlit(dst_rect, *light_bmp, light_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::DstOut);
-		}
-	}
 
 	int final_alpha = cfg.ambient_alpha;
 	Tone auto_tone;
@@ -444,29 +399,95 @@ void DarknessOverlay::Draw(Bitmap& dst) {
 		}
 	}
 
-	if (final_alpha <= 0) {
-		return;
+	// Pass 1: Base darkness layer + cut-out alpha masks onto black_bmp
+	if (final_alpha > 0) {
+		if (!cfg.use_solid_color && black_src_bmp) {
+			black_bmp->TiledBlit(0, 0, black_src_bmp->GetRect(), *black_src_bmp, black_bmp->GetRect(), Opacity::Opaque(), Bitmap::BlendMode::NormalWithoutAlpha);
+		} else {
+			black_bmp->Fill(cfg.ambient_color);
+		}
+
+		for (const auto& [tag, l] : lights) {
+			if (!l.enabled || l.opacity <= 0) {
+				continue;
+			}
+
+			if (Utils::StrICmp(l.mask_name, "none") == 0) {
+				continue;
+			}
+
+			BitmapRef mask_bmp = GetLightBitmap(l.mask_name);
+			if (!mask_bmp || mask_bmp->GetWidth() <= 0 || mask_bmp->GetHeight() <= 0) {
+				continue;
+			}
+
+			Rect dst_rect = CalcLightRect(l, mask_bmp->GetWidth(), mask_bmp->GetHeight(), cam_x, cam_y, frames);
+			if (dst_rect.width <= 0 || dst_rect.height <= 0) {
+				continue;
+			}
+
+			if (mask_bmp->GetColorAt(0, 0).alpha > 0) {
+				int clip_left = std::max(0, -dst_rect.x);
+				int clip_top = std::max(0, -dst_rect.y);
+				int dst_x = std::max(0, dst_rect.x);
+				int dst_y = std::max(0, dst_rect.y);
+				int dst_right = std::min(w, dst_rect.x + dst_rect.width);
+				int dst_bottom = std::min(h, dst_rect.y + dst_rect.height);
+				int wi = dst_right - dst_x;
+				int hi = dst_bottom - dst_y;
+				if (wi > 0 && hi > 0) {
+					CutLight8Bit(*mask_bmp, dst_x, dst_y, clip_left, clip_top, wi, hi, dst_rect.width, dst_rect.height, l.opacity);
+				}
+			} else {
+				black_bmp->StretchBlit(dst_rect, *mask_bmp, mask_bmp->GetRect(), Opacity(l.opacity), Bitmap::BlendMode::DstOut);
+			}
+		}
+
+		bool has_custom_tone = cfg.custom_tone && cfg.ambient_tone != Tone();
+		bool has_auto_tone = auto_tone != Tone();
+
+		if (has_custom_tone || has_auto_tone) {
+			const Bitmap* tone_src = black_bmp.get();
+			if (has_custom_tone) {
+				toned_bmp->Clear();
+				toned_bmp->ToneBlit(0, 0, *tone_src, tone_src->GetRect(), cfg.ambient_tone, Opacity::Opaque());
+				tone_src = toned_bmp.get();
+			}
+			if (has_auto_tone) {
+				if (tone_src != toned_bmp.get()) {
+					toned_bmp->Clear();
+				}
+				toned_bmp->ToneBlit(0, 0, *tone_src, tone_src->GetRect(), auto_tone, Opacity::Opaque());
+			}
+			dst.Blit(0, 0, *toned_bmp, toned_bmp->GetRect(), Opacity(final_alpha));
+		} else {
+			dst.Blit(0, 0, *black_bmp, black_bmp->GetRect(), Opacity(final_alpha));
+		}
 	}
 
-	bool has_custom_tone = cfg.custom_tone && cfg.ambient_tone != Tone();
-	bool has_auto_tone = auto_tone != Tone();
+	// Pass 2: Draw additive light textures/tints directly over the rendered scene & cut-out holes
+	for (const auto& [tag, l] : lights) {
+		if (!l.enabled || l.opacity <= 0) {
+			continue;
+		}
 
-	if (has_custom_tone || has_auto_tone) {
-		const Bitmap* tone_src = black_bmp.get();
-		if (has_custom_tone) {
-			toned_bmp->Clear();
-			toned_bmp->ToneBlit(0, 0, *tone_src, tone_src->GetRect(), cfg.ambient_tone, Opacity::Opaque());
-			tone_src = toned_bmp.get();
+		bool has_overlay_tex = !l.texture_name.empty();
+		bool has_tint = (l.tint_r != 255 || l.tint_g != 255 || l.tint_b != 255);
+		if (!has_overlay_tex && !has_tint) {
+			continue;
 		}
-		if (has_auto_tone) {
-			if (tone_src != toned_bmp.get()) {
-				toned_bmp->Clear();
-			}
-			toned_bmp->ToneBlit(0, 0, *tone_src, tone_src->GetRect(), auto_tone, Opacity::Opaque());
+
+		BitmapRef overlay_bmp = GetTintedLightBitmap(l.texture_name, l.tint_r, l.tint_g, l.tint_b);
+		if (!overlay_bmp || overlay_bmp->GetWidth() <= 0 || overlay_bmp->GetHeight() <= 0) {
+			continue;
 		}
-		dst.Blit(0, 0, *toned_bmp, toned_bmp->GetRect(), Opacity(final_alpha));
-	} else {
-		dst.Blit(0, 0, *black_bmp, black_bmp->GetRect(), Opacity(final_alpha));
+
+		Rect dst_rect = CalcLightRect(l, overlay_bmp->GetWidth(), overlay_bmp->GetHeight(), cam_x, cam_y, frames);
+		if (dst_rect.width <= 0 || dst_rect.height <= 0) {
+			continue;
+		}
+
+		dst.StretchBlit(dst_rect, *overlay_bmp, overlay_bmp->GetRect(), Opacity(l.texture_opacity), Bitmap::BlendMode::Additive);
 	}
 }
 
@@ -497,6 +518,14 @@ void RegisterFunctions() {
 			if (okay) {
 				item.width = w;
 				item.height = h;
+			}
+		}
+
+		if (args.size() >= 7) {
+			auto [mask] = DynRpg::ParseArgs<std::string>("new_light", args.subspan(6), &okay);
+			if (okay) {
+				item.mask_name = mask;
+				overlay->RequestLightTexture(mask);
 			}
 		}
 
@@ -586,14 +615,58 @@ void RegisterFunctions() {
 		return true;
 	};
 
-	function_list["darkness_set_light_texture"] = [](dyn_arg_list args) {
+	function_list["darkness_set_light_mask"] = [](dyn_arg_list args) {
 		bool okay = false;
-		auto [tag, filename] = DynRpg::ParseArgs<std::string, std::string>("darkness_set_light_texture", args, &okay);
+		auto [tag, filename] = DynRpg::ParseArgs<std::string, std::string>("darkness_set_light_mask", args, &okay);
 		if (okay) {
 			auto it = overlay->lights.find(tag);
 			if (it != overlay->lights.end()) {
-				it->second.texture_name = filename;
+				it->second.mask_name = filename;
 				overlay->RequestLightTexture(filename);
+			}
+		}
+		return true;
+	};
+
+	function_list["darkness_set_light_texture"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag, filename;
+		int r = 255, g = 255, b = 255;
+
+		std::tie(tag, filename) = DynRpg::ParseArgs<std::string, std::string>("darkness_set_light_texture", args, &okay);
+		if (!okay) {
+			return true;
+		}
+
+		if (args.size() >= 5) {
+			int parsed_r, parsed_g, parsed_b;
+			std::tie(std::ignore, std::ignore, parsed_r, parsed_g, parsed_b) =
+				DynRpg::ParseArgs<std::string, std::string, int, int, int>("darkness_set_light_texture", args, &okay);
+			if (okay) {
+				r = Utils::Clamp(parsed_r, 0, 255);
+				g = Utils::Clamp(parsed_g, 0, 255);
+				b = Utils::Clamp(parsed_b, 0, 255);
+			}
+		}
+
+		auto it = overlay->lights.find(tag);
+		if (it != overlay->lights.end()) {
+			it->second.texture_name = filename;
+			it->second.tint_r = r;
+			it->second.tint_g = g;
+			it->second.tint_b = b;
+			overlay->RequestLightTexture(filename);
+		}
+		return true;
+	};
+
+	function_list["darkness_set_light_texture_opacity"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [tag, alpha] = DynRpg::ParseArgs<std::string, int>("darkness_set_light_texture_opacity", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				it->second.texture_opacity = Utils::Clamp(alpha, 0, 255);
 			}
 		}
 		return true;
@@ -817,39 +890,229 @@ void RegisterFunctions() {
 		}
 		return true;
 	};
-	function_list["darkness_set_light_texture"] = [](dyn_arg_list args) {
+
+	// --- GLOBAL GETTERS ---
+
+	function_list["darkness_get_enabled"] = [](dyn_arg_list args) {
 		bool okay = false;
-		std::string tag, filename;
-		int r = 255, g = 255, b = 255;
-
-		if (args.size() >= 2) {
-			tag = args[0];
-			filename = args[1];
-			okay = true;
+		auto [switch_id] = DynRpg::ParseArgs<int>("darkness_get_enabled", args, &okay);
+		if (okay && switch_id > 0) {
+			Main_Data::game_switches->Set(switch_id, overlay->cfg.enabled);
+			Game_Map::SetNeedRefreshForSwitchChange(switch_id);
 		}
+		return true;
+	};
 
-		if (!okay) {
-			return true;
+	function_list["darkness_get_pic"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [var_id] = DynRpg::ParseArgs<int>("darkness_get_pic", args, &okay);
+		if (okay && var_id > 0) {
+			Main_Data::game_variables->Set(var_id, overlay->cfg.pic_id);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
 		}
+		return true;
+	};
 
-		if (args.size() >= 5) {
-			int parsed_r, parsed_g, parsed_b;
-			std::tie(std::ignore, std::ignore, parsed_r, parsed_g, parsed_b) =
-				DynRpg::ParseArgs<std::string, std::string, int, int, int>("darkness_set_light_texture", args, &okay);
-			if (okay) {
-				r = Utils::Clamp(parsed_r, 0, 255);
-				g = Utils::Clamp(parsed_g, 0, 255);
-				b = Utils::Clamp(parsed_b, 0, 255);
+	function_list["darkness_get_layer"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [var_id] = DynRpg::ParseArgs<int>("darkness_get_layer", args, &okay);
+		if (okay && var_id > 0) {
+			Main_Data::game_variables->Set(var_id, overlay->cfg.layer);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_opacity"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [var_id] = DynRpg::ParseArgs<int>("darkness_get_opacity", args, &okay);
+		if (okay && var_id > 0) {
+			Main_Data::game_variables->Set(var_id, overlay->cfg.ambient_alpha);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_color"] = [](dyn_arg_list args) {
+		bool okay = false;
+		int var_r = 0, var_g = 0, var_b = 0;
+		std::tie(var_r, var_g, var_b) = DynRpg::ParseArgs<int, int, int>("darkness_get_color", args, &okay);
+		if (okay) {
+			if (var_r > 0) { Main_Data::game_variables->Set(var_r, overlay->cfg.ambient_color.red); Game_Map::SetNeedRefreshForVarChange(var_r); }
+			if (var_g > 0) { Main_Data::game_variables->Set(var_g, overlay->cfg.ambient_color.green); Game_Map::SetNeedRefreshForVarChange(var_g); }
+			if (var_b > 0) { Main_Data::game_variables->Set(var_b, overlay->cfg.ambient_color.blue); Game_Map::SetNeedRefreshForVarChange(var_b); }
+		}
+		return true;
+	};
+
+	function_list["darkness_get_default_light"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [str_var_id] = DynRpg::ParseArgs<int>("darkness_get_default_light", args, &okay);
+		if (okay && str_var_id > 0) {
+			Main_Data::game_strings->Asg(str_var_id, overlay->cfg.default_light_texture);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_black_texture"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [str_var_id] = DynRpg::ParseArgs<int>("darkness_get_black_texture", args, &okay);
+		if (okay && str_var_id > 0) {
+			Main_Data::game_strings->Asg(str_var_id, overlay->cfg.black_texture);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_var_offset"] = [](dyn_arg_list args) {
+		bool okay = false;
+		int var_x = 0, var_y = 0;
+		std::tie(var_x, var_y) = DynRpg::ParseArgs<int, int>("darkness_get_var_offset", args, &okay);
+		if (okay) {
+			if (var_x > 0) { Main_Data::game_variables->Set(var_x, overlay->cfg.var_offset_x); Game_Map::SetNeedRefreshForVarChange(var_x); }
+			if (var_y > 0) { Main_Data::game_variables->Set(var_y, overlay->cfg.var_offset_y); Game_Map::SetNeedRefreshForVarChange(var_y); }
+		}
+		return true;
+	};
+
+	function_list["darkness_get_player_vars"] = [](dyn_arg_list args) {
+		bool okay = false;
+		int var_x = 0, var_y = 0;
+		std::tie(var_x, var_y) = DynRpg::ParseArgs<int, int>("darkness_get_player_vars", args, &okay);
+		if (okay) {
+			if (var_x > 0) { Main_Data::game_variables->Set(var_x, overlay->cfg.player_var_x); Game_Map::SetNeedRefreshForVarChange(var_x); }
+			if (var_y > 0) { Main_Data::game_variables->Set(var_y, overlay->cfg.player_var_y); Game_Map::SetNeedRefreshForVarChange(var_y); }
+		}
+		return true;
+	};
+
+	function_list["darkness_get_clear_on_map_change"] = [](dyn_arg_list args) {
+		bool okay = false;
+		auto [switch_id] = DynRpg::ParseArgs<int>("darkness_get_clear_on_map_change", args, &okay);
+		if (okay && switch_id > 0) {
+			Main_Data::game_switches->Set(switch_id, overlay->cfg.clear_on_map_change);
+			Game_Map::SetNeedRefreshForSwitchChange(switch_id);
+		}
+		return true;
+	};
+
+
+	// --- PER-LIGHT GETTERS ---
+
+	function_list["darkness_get_light_enabled"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int switch_id = 0;
+		std::tie(tag, switch_id) = DynRpg::ParseArgs<std::string, int>("darkness_get_light_enabled", args, &okay);
+		if (okay && switch_id > 0) {
+			auto it = overlay->lights.find(tag);
+			bool val = (it != overlay->lights.end()) ? it->second.enabled : false;
+			Main_Data::game_switches->Set(switch_id, val);
+			Game_Map::SetNeedRefreshForSwitchChange(switch_id);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_pos"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_x = 0, var_y = 0, var_fixed = 0;
+		std::tie(tag, var_x, var_y, var_fixed) = DynRpg::ParseArgs<std::string, int, int, int>("darkness_get_light_pos", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				if (var_x > 0) { Main_Data::game_variables->Set(var_x, it->second.x); Game_Map::SetNeedRefreshForVarChange(var_x); }
+				if (var_y > 0) { Main_Data::game_variables->Set(var_y, it->second.y); Game_Map::SetNeedRefreshForVarChange(var_y); }
+				if (var_fixed > 0) { Main_Data::game_variables->Set(var_fixed, it->second.fixed); Game_Map::SetNeedRefreshForVarChange(var_fixed); }
 			}
 		}
+		return true;
+	};
 
-		auto it = overlay->lights.find(tag);
-		if (it != overlay->lights.end()) {
-			it->second.texture_name = filename;
-			it->second.tint_r = r;
-			it->second.tint_g = g;
-			it->second.tint_b = b;
-			overlay->RequestLightTexture(filename);
+	function_list["darkness_get_light_size"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_w = 0, var_h = 0;
+		std::tie(tag, var_w, var_h) = DynRpg::ParseArgs<std::string, int, int>("darkness_get_light_size", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				if (var_w > 0) { Main_Data::game_variables->Set(var_w, it->second.width); Game_Map::SetNeedRefreshForVarChange(var_w); }
+				if (var_h > 0) { Main_Data::game_variables->Set(var_h, it->second.height); Game_Map::SetNeedRefreshForVarChange(var_h); }
+			}
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_opacity"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_id = 0;
+		std::tie(tag, var_id) = DynRpg::ParseArgs<std::string, int>("darkness_get_light_opacity", args, &okay);
+		if (okay && var_id > 0) {
+			auto it = overlay->lights.find(tag);
+			int val = (it != overlay->lights.end()) ? it->second.opacity : 0;
+			Main_Data::game_variables->Set(var_id, val);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_texture_opacity"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_id = 0;
+		std::tie(tag, var_id) = DynRpg::ParseArgs<std::string, int>("darkness_get_light_texture_opacity", args, &okay);
+		if (okay && var_id > 0) {
+			auto it = overlay->lights.find(tag);
+			int val = (it != overlay->lights.end()) ? it->second.texture_opacity : 0;
+			Main_Data::game_variables->Set(var_id, val);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_mask"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int str_var_id = 0;
+		std::tie(tag, str_var_id) = DynRpg::ParseArgs<std::string, int>("darkness_get_light_mask", args, &okay);
+		if (okay && str_var_id > 0) {
+			auto it = overlay->lights.find(tag);
+			std::string val = (it != overlay->lights.end()) ? it->second.mask_name : "";
+			Main_Data::game_strings->Asg(str_var_id, val);
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_texture"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int str_var_id = 0;
+		int var_r = 0, var_g = 0, var_b = 0;
+		std::tie(tag, str_var_id, var_r, var_g, var_b) = DynRpg::ParseArgs<std::string, int, int, int, int>("darkness_get_light_texture", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				if (str_var_id > 0) { Main_Data::game_strings->Asg(str_var_id, it->second.texture_name); }
+				if (var_r > 0) { Main_Data::game_variables->Set(var_r, it->second.tint_r); Game_Map::SetNeedRefreshForVarChange(var_r); }
+				if (var_g > 0) { Main_Data::game_variables->Set(var_g, it->second.tint_g); Game_Map::SetNeedRefreshForVarChange(var_g); }
+				if (var_b > 0) { Main_Data::game_variables->Set(var_b, it->second.tint_b); Game_Map::SetNeedRefreshForVarChange(var_b); }
+			}
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_flicker"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_amp = 0, var_speed = 0;
+		std::tie(tag, var_amp, var_speed) = DynRpg::ParseArgs<std::string, int, int>("darkness_get_light_flicker", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				if (var_amp > 0) { Main_Data::game_variables->Set(var_amp, it->second.flicker_amp); Game_Map::SetNeedRefreshForVarChange(var_amp); }
+				if (var_speed > 0) { Main_Data::game_variables->Set(var_speed, it->second.flicker_speed); Game_Map::SetNeedRefreshForVarChange(var_speed); }
+			}
 		}
 		return true;
 	};
@@ -949,7 +1212,7 @@ void DynRpg::Darkness::Load(const std::vector<uint8_t>& in_buffer) {
 				overlay->RequestBlackTexture(c.black_texture);
 			}
 			overlay->RequestLightTexture(c.default_light_texture);
-			} else if (tokens[0] == "LIT" && tokens.size() >= 11) {
+		} else if (tokens[0] == "LIT" && tokens.size() >= 11) {
 			Light item;
 			item.enabled = atoi(tokens[2].c_str()) != 0;
 			item.fixed = atoi(tokens[3].c_str());
@@ -966,11 +1229,19 @@ void DynRpg::Darkness::Load(const std::vector<uint8_t>& in_buffer) {
 				item.texture_name = tokens[tok_idx++];
 				overlay->RequestLightTexture(item.texture_name);
 			}
-			// Parse tint arguments if present in save data line
 			if (tokens.size() >= tok_idx + 3) {
 				item.tint_r = atoi(tokens[tok_idx++].c_str());
 				item.tint_g = atoi(tokens[tok_idx++].c_str());
 				item.tint_b = atoi(tokens[tok_idx++].c_str());
+			}
+			if (tokens.size() > tok_idx) {
+				item.mask_name = tokens[tok_idx++];
+				overlay->RequestLightTexture(item.mask_name);
+			}
+			if (tokens.size() > tok_idx) {
+				item.texture_opacity = atoi(tokens[tok_idx++].c_str());
+			} else {
+				item.texture_opacity = 255;
 			}
 			overlay->lights[tokens[1]] = item;
 		}
@@ -986,53 +1257,55 @@ std::vector<uint8_t> DynRpg::Darkness::Save() {
 	const auto& c = overlay->cfg;
 	std::stringstream ss;
 	ss << "CFG|"
-	   << (c.enabled ? 1 : 0) << "|"
-	   << (c.require_pic ? 1 : 0) << "|"
-	   << c.pic_id << "|"
-	   << c.layer << "|"
-	   << c.var_offset_x << "|"
-	   << c.var_offset_y << "|"
-	   << c.player_var_x << "|"
-	   << c.player_var_y << "|"
-	   << (c.ambient_zone_enabled ? 1 : 0) << "|"
-	   << c.ambient_zone_x << "|"
-	   << c.ambient_zone_y << "|"
-	   << c.ambient_zone_scale << "|"
-	   << c.ambient_min_alpha << "|"
-	   << c.ambient_max_alpha << "|"
-	   << c.ambient_auto_red_tint << "|"
-	   << c.ambient_auto_green_tint << "|"
-	   << c.ambient_auto_blue_tint << "|"
-	   << c.ambient_alpha << "|"
-	   << (c.use_solid_color ? 1 : 0) << "|"
-	   << static_cast<int>(c.ambient_color.red) << "|"
-	   << static_cast<int>(c.ambient_color.green) << "|"
-	   << static_cast<int>(c.ambient_color.blue) << "|"
-	   << (c.custom_tone ? 1 : 0) << "|"
-	   << c.ambient_tone.red << "|"
-	   << c.ambient_tone.green << "|"
-	   << c.ambient_tone.blue << "|"
-	   << c.ambient_tone.gray << "|"
-	   << c.black_texture << "|"
-	   << c.default_light_texture << "|"
-	   << (c.clear_on_map_change ? 1 : 0) << "\n";
+		<< (c.enabled ? 1 : 0) << "|"
+		<< (c.require_pic ? 1 : 0) << "|"
+		<< c.pic_id << "|"
+		<< c.layer << "|"
+		<< c.var_offset_x << "|"
+		<< c.var_offset_y << "|"
+		<< c.player_var_x << "|"
+		<< c.player_var_y << "|"
+		<< (c.ambient_zone_enabled ? 1 : 0) << "|"
+		<< c.ambient_zone_x << "|"
+		<< c.ambient_zone_y << "|"
+		<< c.ambient_zone_scale << "|"
+		<< c.ambient_min_alpha << "|"
+		<< c.ambient_max_alpha << "|"
+		<< c.ambient_auto_red_tint << "|"
+		<< c.ambient_auto_green_tint << "|"
+		<< c.ambient_auto_blue_tint << "|"
+		<< c.ambient_alpha << "|"
+		<< (c.use_solid_color ? 1 : 0) << "|"
+		<< static_cast<int>(c.ambient_color.red) << "|"
+		<< static_cast<int>(c.ambient_color.green) << "|"
+		<< static_cast<int>(c.ambient_color.blue) << "|"
+		<< (c.custom_tone ? 1 : 0) << "|"
+		<< c.ambient_tone.red << "|"
+		<< c.ambient_tone.green << "|"
+		<< c.ambient_tone.blue << "|"
+		<< c.ambient_tone.gray << "|"
+		<< c.black_texture << "|"
+		<< c.default_light_texture << "|"
+		<< (c.clear_on_map_change ? 1 : 0) << "\n";
 
 	for (const auto& [tag, l] : overlay->lights) {
 		ss << "LIT|"
-		   << tag << "|"
-		   << (l.enabled ? 1 : 0) << "|"
-		   << l.fixed << "|"
-		   << l.x << "|"
-		   << l.y << "|"
-		   << l.width << "|"
-		   << l.height << "|"
-		   << l.opacity << "|"
-		   << l.flicker_amp << "|"
-		   << l.flicker_speed << "|"
-		   << l.texture_name << "\n"
-		   << l.tint_r << "|"
-		   << l.tint_g << "|"
-		   << l.tint_b << "\n";
+			<< tag << "|"
+			<< (l.enabled ? 1 : 0) << "|"
+			<< l.fixed << "|"
+			<< l.x << "|"
+			<< l.y << "|"
+			<< l.width << "|"
+			<< l.height << "|"
+			<< l.opacity << "|"
+			<< l.flicker_amp << "|"
+			<< l.flicker_speed << "|"
+			<< l.texture_name << "|"
+			<< l.tint_r << "|"
+			<< l.tint_g << "|"
+			<< l.tint_b << "|"
+			<< l.mask_name << "\n"
+			<< l.texture_opacity << "\n";
 	}
 
 	std::string s = ss.str();
