@@ -323,6 +323,11 @@ protected:
 	bool CommandEasyRpgCloneMapEvent(lcf::rpg::EventCommand const& com);
 	bool CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand const& com);
 
+	bool CommandEasyRpgGetEventFrame(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgSetEventFrame(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgEventAnimReset(lcf::rpg::EventCommand const& com);
+
+
 	void SetSubcommandIndex(int indent, int idx);
 	uint8_t& ReserveSubcommandIndex(int indent);
 	int GetSubcommandIndex(int indent) const;
