@@ -20,7 +20,6 @@
 #include "filefinder.h"
 #include "game_interpreter.h"
 #include "output.h"
-#include <cstdlib>
 #include <lcf/inireader.h>
 #include <lcf/rpg/eventcommand.h>
 #include <lcf/rpg/saveeventexecframe.h>
@@ -44,24 +43,6 @@ namespace {
 				return code == 0;
 		}
 	}
-
-	int ArgToInt(std::string_view func, dyn_arg_list args, int i) {
-		// DynRPG numbers are doubles; the plugin truncates them to int
-		if (static_cast<size_t>(i) >= args.size() || args[i].empty()) {
-			return 0;
-		}
-		char* end = nullptr;
-		double value = std::strtod(args[i].c_str(), &end);
-		if (end == args[i].c_str()) {
-			Output::Warning("{}: Arg {} ({}) is not numeric", func, i, args[i]);
-			return 0;
-		}
-		return static_cast<int>(value);
-	}
-
-	std::string ArgToString(dyn_arg_list args, int i) {
-		return static_cast<size_t>(i) < args.size() ? args[i] : std::string();
-	}
 }
 
 DynRpg::ParamsPlugin::ParamsPlugin(Game_DynRpg& instance) : DynRpgPlugin("DynParams", instance) {
@@ -84,15 +65,15 @@ bool DynRpg::ParamsPlugin::Invoke(std::string_view func, dyn_arg_list args, bool
 
 	if (func == "dynparams_add_param") {
 		if (args.size() == 1) {
-			state.params[state.index] = ArgToInt(func, args, 0);
+			state.params[state.index] = DynRpg::ParseArg<int>(func, args, 0);
 			++state.index;
 		} else {
-			state.params[ArgToInt(func, args, 0)] = ArgToInt(func, args, 1);
+			state.params[DynRpg::ParseArg<int>(func, args, 0)] = DynRpg::ParseArg<int>(func, args, 1);
 		}
 		return true;
 	}
 	if (func == "dynparams_set_index") {
-		state.index = ArgToInt(func, args, 0);
+		state.index = DynRpg::ParseArg<int>(func, args, 0);
 		return true;
 	}
 	if (func == "dynparams_append_string") {
@@ -106,29 +87,29 @@ bool DynRpg::ParamsPlugin::Invoke(std::string_view func, dyn_arg_list args, bool
 		return true;
 	}
 	if (func == "dynparams_append_number") {
-		state.text += std::to_string(ArgToInt(func, args, 0));
+		state.text += std::to_string(DynRpg::ParseArg<int>(func, args, 0));
 		state.text_set = true;
 		return true;
 	}
 	if (func == "dynparams_message_line_append_string" || func == "dynparams_message_line_append_number") {
-		int line = ArgToInt(func, args, 0);
+		int line = DynRpg::ParseArg<int>(func, args, 0);
 		if (line < 1 || line > message_lines) {
 			Output::Warning("{}: Message line {} is not between 1 and {}", func, line, message_lines);
 			return true;
 		}
 		bool number = func == "dynparams_message_line_append_number";
-		state.lines[line - 1] += number ? std::to_string(ArgToInt(func, args, 1)) : ArgToString(args, 1);
+		state.lines[line - 1] += number ? std::to_string(DynRpg::ParseArg<int>(func, args, 1)) : DynRpg::ParseArg<std::string>(func, args, 1);
 		state.lines_set = true;
 		return true;
 	}
 	if (func == "dynparams_choice_case_append_string" || func == "dynparams_choice_case_append_number") {
-		int choice = ArgToInt(func, args, 0);
+		int choice = DynRpg::ParseArg<int>(func, args, 0);
 		if (choice < 1) {
 			Output::Warning("{}: Choice {} is not 1 or greater", func, choice);
 			return true;
 		}
 		bool number = func == "dynparams_choice_case_append_number";
-		state.choices[choice - 1] += number ? std::to_string(ArgToInt(func, args, 1)) : ArgToString(args, 1);
+		state.choices[choice - 1] += number ? std::to_string(DynRpg::ParseArg<int>(func, args, 1)) : DynRpg::ParseArg<std::string>(func, args, 1);
 		return true;
 	}
 	if (func == "dynparams_overwrite_next") {
