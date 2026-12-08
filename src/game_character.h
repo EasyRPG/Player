@@ -24,6 +24,7 @@
 #include <unordered_set>
 #include "color.h"
 #include "flash.h"
+#include "game_interpreter.h"
 #include <lcf/rpg/moveroute.h>
 #include <lcf/rpg/eventpage.h>
 #include <lcf/rpg/savemapeventbase.h>
@@ -809,12 +810,90 @@ public:
 	int GetDistanceYfromCharacter(const Game_Character& target) const;
 
 	/**
+	 * Calculates the relative tile offsets based on filename tags.
+	 * min_dx/max_dx handle horizontal ({_#}) and min_dy/max_dy handle vertical ({!#}).
+	 */
+	void GetTileOffsets(int& min_dx, int& max_dx, int& min_dy, int& max_dy) const;
+
+	/** Returns the total width of the character in 16px tiles. */
+	int GetTileWidth() const;
+
+	/** Returns the total height of the character in 16px tiles. */
+	int GetTileHeight() const;
+
+	/** Returns the collision radius in units (1.0 = 16px) for pixel movement. */
+	float GetHitboxRadius() const;
+
+	/** Returns the absolute X center of the expanded hitbox in logical units. */
+	float GetHitboxCenterX() const;
+
+	/** Returns the absolute Y center of the expanded hitbox in logical units. */
+	float GetHitboxCenterY() const;
+
+	struct TileOffset {
+		int dx = 0;
+		int dy = 0;
+
+		bool operator==(const TileOffset& o) const {
+			return dx == o.dx && dy == o.dy;
+		}
+	};
+
+	/** Change an event's hitbox at runtime */
+	struct CustomHitbox {
+	int width = 0, height = 0;
+	int x_bias = 0, y_bias = 0; // 0=Center, 1=Left/Up, 2=Right/Down
+	bool override_null_zones = false;
+	std::vector<TileOffset> null_zones;
+	};
+
+void SetCustomHitbox(int width, int height, int x_bias, int y_bias) {
+		custom_hitbox.width = width;
+		custom_hitbox.height = height;
+		custom_hitbox.x_bias = x_bias;
+		custom_hitbox.y_bias = y_bias;
+		custom_hitbox.null_zones.clear();
+		custom_hitbox.override_null_zones = (width > 0 || height > 0);
+	}
+
+	void AddCustomNullZone(int dx, int dy) {
+		TileOffset offset{dx, dy};
+		if (std::find(custom_hitbox.null_zones.begin(), custom_hitbox.null_zones.end(), offset) == custom_hitbox.null_zones.end()) {
+			custom_hitbox.null_zones.push_back(offset);
+		}
+	}
+
+	void ClearCustomNullZones() {
+		custom_hitbox.null_zones.clear();
+		custom_hitbox.override_null_zones = true;
+	}
+
+	bool HasCustomHitboxActive() const {
+		return custom_hitbox.width > 0 || custom_hitbox.height > 0;
+	}
+
+	/** Returns true if the relative offset (dx, dy) is in an ignored null zone. */
+	bool IsNullZone(int dx, int dy) const;
+
+	/** Retrieves all active null zones (from runtime override or filename tags). */
+	void GetNullZones(std::vector<TileOffset>& out_null_zones) const;
+
+	/** Display an event's hitbox at runtime */
+	bool IsCollisionDebugEnabled() const { return debug_collision_box; }
+	void SetCollisionDebugEnabled(bool enabled) { debug_collision_box = enabled; }
+
+// Test
+
+	/**
 	 * Tests if the character is currently on the tile at x/y or moving
 	 * towards it.
 	 *
 	 * @param x X tile position
 	 * @param y Y tile position
 	 * @return If on tile or moving towards
+	 * Checks if the character footprint overlaps the given tile coordinates.
+	 * Overrides the standard 1-to-1 coordinate check.
+
 	 */
 	virtual bool IsInPosition(int x, int y) const;
 
@@ -943,6 +1022,9 @@ protected:
 	void IncAnimFrame();
 	void UpdateFlash();
 	bool BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::MoveRoute& current_route);
+
+	CustomHitbox custom_hitbox = {0, 0, 0, 0};
+	bool debug_collision_box = false;
 
 	lcf::rpg::SaveMapEventBase* data();
 	const lcf::rpg::SaveMapEventBase* data() const;

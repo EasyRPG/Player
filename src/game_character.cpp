@@ -1123,7 +1123,61 @@ int Game_Character::GetSpriteY() const {
 }
 
 bool Game_Character::IsInPosition(int x, int y) const {
-	return ((GetX() == x) && (GetY() == y));
+	int x1, x2, y1, y2;
+	GetTileOffsets(x1, x2, y1, y2);
+	bool is_expanded = (x1 != 0 || x2 != 0 || y1 != 0 || y2 != 0);
+
+	if (!is_expanded) {
+		// Standard Branch: Exact coordinate match
+		return GetX() == x && GetY() == y;
+	}
+
+	// Extended Branch: Rectangle footprint match (with null zone & looping support)
+	bool loop_h = Game_Map::LoopHorizontal();
+	bool loop_v = Game_Map::LoopVertical();
+
+	if (!loop_v && (GetY() + y1 > y || GetY() + y2 < y)) {
+		return false;
+	}
+
+	std::vector<TileOffset> null_zones;
+	GetNullZones(null_zones);
+
+	int map_w = Game_Map::GetTilesX();
+	int map_h = Game_Map::GetTilesY();
+
+	for (int dy = y1; dy <= y2; ++dy) {
+		int test_y = GetY() + dy;
+		if (loop_v) {
+			test_y = Utils::PositiveModulo(test_y, map_h);
+		}
+		if (test_y != y) {
+			continue;
+		}
+
+		for (int dx = x1; dx <= x2; ++dx) {
+			bool is_null = false;
+			for (const auto& nz : null_zones) {
+				if (nz.dx == dx && nz.dy == dy) {
+					is_null = true;
+					break;
+				}
+			}
+			if (is_null) {
+				continue;
+			}
+
+			int test_x = GetX() + dx;
+			if (loop_h) {
+				test_x = Utils::PositiveModulo(test_x, map_w);
+			}
+			if (test_x == x) {
+				return true;
+			}
+		}
+	}
+
+	return false;
 }
 
 int Game_Character::GetOpacity() const {
@@ -1230,4 +1284,256 @@ void Game_Character::UpdateFacing() {
 	} else {
 		SetFacing(dir);
 	}
+}
+
+void Game_Character::GetTileOffsets(int& min_dx, int& max_dx, int& min_dy, int& max_dy) const {
+	// 1. Runtime Override Logic
+	if (custom_hitbox.width > 0 || custom_hitbox.height > 0) {
+
+		// --- X-AXIS BIAS LOGIC ---
+		int w = custom_hitbox.width;
+		if (custom_hitbox.x_bias == 1) { // LEFT (e.g., width 3: [-2, 0])
+			min_dx = -(w - 1);
+			max_dx = 0;
+		} else if (custom_hitbox.x_bias == 2) { // RIGHT (e.g., width 3: [0, 2])
+			min_dx = 0;
+			max_dx = (w - 1);
+		} else { // CENTER (e.g., width 3: [-1, 1])
+			int r = w / 2;
+			min_dx = -r;
+			max_dx = (w % 2 == 0) ? r - 1 : r;
+		}
+
+		// --- Y-AXIS BIAS LOGIC (Completely separate from X) ---
+		int h = custom_hitbox.height;
+		if (custom_hitbox.y_bias == 1) { // UP (e.g., height 2: [-1, 0])
+			min_dy = -(h - 1);
+			max_dy = 0;
+		} else if (custom_hitbox.y_bias == 2) { // DOWN (e.g., height 2: [0, 1])
+			min_dy = 0;
+			max_dy = (h - 1);
+		} else { // CENTER (e.g., height 2: [-1, 0])
+			int r = h / 2;
+			min_dy = -r;
+			max_dy = (h % 2 == 0) ? r - 1 : r;
+		}
+		return;
+	}
+
+	// 2. Fallback to filename tag parsing
+
+	min_dx = 0;
+	max_dx = 0;
+	min_dy = 0;
+	max_dy = 0;
+
+	if (!_data) {
+		return;
+	}
+
+	std::string_view name = _data->sprite_name;
+	if (name.empty()) {
+		return;
+	}
+
+	// --- X-Axis Parsing: {_#ModeBias} ---
+	size_t x_bracket = name.find("{_");
+	if (x_bracket != std::string_view::npos) {
+		size_t close = name.find("}", x_bracket);
+		if (close != std::string_view::npos) {
+			int width = 0;
+			char bias = '\0';
+			char mode = '\0';
+			std::string_view tag = name.substr(x_bracket + 2, close - (x_bracket + 2));
+			for (size_t i = 0; i < tag.length(); ++i) {
+				char c = tag[i];
+				if (c >= '0' && c <= '9') {
+					width = width * 10 + (c - '0');
+				} else if (c == 'L' || c == 'l') {
+					bias = 'L';
+				} else if (c == 'R' || c == 'r') {
+					bias = 'R';
+				} else if (c == '-' || c == '+') {
+					mode = c;
+				}
+			}
+			if (width > 0) {
+				if (mode == '-') {
+					min_dx = -(width - 1);
+					max_dx = 0;
+				} else if (mode == '+') {
+					min_dx = 0;
+					max_dx = (width - 1);
+				} else {
+					if (width > 1 && width % 2 == 0 && bias == '\0') {
+						width--;
+					}
+					if (width > 1 && width % 2 == 0) {
+						int r = (width - 1) / 2;
+						if (bias == 'L') {
+							min_dx = -(r + 1);
+							max_dx = r;
+						} else {
+							min_dx = -r;
+							max_dx = r + 1;
+						}
+					} else {
+						int r = width / 2;
+						min_dx = -r;
+						max_dx = r;
+					}
+				}
+			}
+		}
+	}
+
+	// --- Y-Axis Parsing: {!#ModeBias} ---
+	size_t y_bracket = name.find("{!");
+	if (y_bracket != std::string_view::npos) {
+		size_t close = name.find("}", y_bracket);
+		if (close != std::string_view::npos) {
+			int height = 0;
+			char bias = '\0';
+			char mode = '\0';
+			std::string_view tag = name.substr(y_bracket + 2, close - (y_bracket + 2));
+			for (size_t i = 0; i < tag.length(); ++i) {
+				char c = tag[i];
+				if (c >= '0' && c <= '9') {
+					height = height * 10 + (c - '0');
+				} else if (c == 'U' || c == 'u') {
+					bias = 'U';
+				} else if (c == 'D' || c == 'd') {
+					bias = 'D';
+				} else if (c == '^' || c == 'v' || c == '=') {
+					mode = c;
+				}
+			}
+
+			if (mode == '\0') {
+				mode = '^';
+			}
+
+			if (height > 0) {
+				if (mode == '^') {
+					min_dy = -(height - 1);
+					max_dy = 0;
+				} else if (mode == 'v') {
+					min_dy = 0;
+					max_dy = (height - 1);
+				} else {
+					if (height > 1 && height % 2 == 0 && bias == '\0') {
+						height--;
+					}
+					if (height > 1 && height % 2 == 0) {
+						int r = (height - 1) / 2;
+						if (bias == 'U') {
+							min_dy = -(r + 1);
+							max_dy = r;
+						} else {
+							min_dy = -r;
+							max_dy = r + 1;
+						}
+					} else {
+						int r = height / 2;
+						min_dy = -r;
+						max_dy = r;
+					}
+				}
+			}
+		}
+	}
+}
+
+int Game_Character::GetTileWidth() const {
+	int x1, x2, y1, y2;
+	GetTileOffsets(x1, x2, y1, y2);
+	return (x2 - x1) + 1;
+}
+
+int Game_Character::GetTileHeight() const {
+	int x1, x2, y1, y2;
+	GetTileOffsets(x1, x2, y1, y2);
+	return (y2 - y1) + 1;
+}
+
+void Game_Character::GetNullZones(std::vector<TileOffset>& out_null_zones) const {
+	out_null_zones.clear();
+
+	// 1. Parse filename {n x,y;x,y} tag unless cleared/overridden at runtime
+	if (!custom_hitbox.override_null_zones && _data) {
+		std::string_view name = _data->sprite_name;
+		size_t pos = name.find("{n");
+		if (pos != std::string_view::npos) {
+			size_t close = name.find('}', pos);
+			if (close != std::string_view::npos) {
+				std::string_view tag = name.substr(pos + 2, close - (pos + 2));
+
+				int dx = 0;
+				int dy = 0;
+				bool dx_neg = false;
+				bool dy_neg = false;
+				bool parsing_y = false;
+				bool has_dx = false;
+				bool has_dy = false;
+
+				auto flush_pair = [&]() {
+					if (has_dx && has_dy) {
+						out_null_zones.push_back({ dx_neg ? -dx : dx, dy_neg ? -dy : dy });
+					}
+					dx = 0;
+					dy = 0;
+					dx_neg = false;
+					dy_neg = false;
+					parsing_y = false;
+					has_dx = false;
+					has_dy = false;
+				};
+
+				for (size_t i = 0; i < tag.length(); ++i) {
+					char c = tag[i];
+					if (c == ';') {
+						flush_pair();
+					} else if (c == ',') {
+						if (has_dx) {
+							parsing_y = true;
+						}
+					} else if (c == '-') {
+						if (!parsing_y) {
+							dx_neg = true;
+						} else {
+							dy_neg = true;
+						}
+					} else if (c >= '0' && c <= '9') {
+						if (!parsing_y) {
+							dx = dx * 10 + (c - '0');
+							has_dx = true;
+						} else {
+							dy = dy * 10 + (c - '0');
+							has_dy = true;
+						}
+					}
+				}
+
+				flush_pair();
+			}
+		}
+	}
+
+	// 2. Append any runtime null zones added via @easyrpg_add_null_zone
+	for (const auto& nz : custom_hitbox.null_zones) {
+		if (std::find(out_null_zones.begin(), out_null_zones.end(), nz) == out_null_zones.end()) {
+			out_null_zones.push_back(nz);
+		}
+	}
+}
+
+bool Game_Character::IsNullZone(int dx, int dy) const {
+	std::vector<TileOffset> zones;
+	GetNullZones(zones);
+	for (const auto& z : zones) {
+		if (z.dx == dx && z.dy == dy) {
+			return true;
+		}
+	}
+	return false;
 }

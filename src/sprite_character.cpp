@@ -54,6 +54,46 @@ void Sprite_Character::Draw(Bitmap &dst) {
 	SetBushDepth(bush_split > 3 ? 0 : GetHeight() / bush_split);
 
 	Sprite::Draw(dst);
+
+	// --- DEBUG COLLISION BOX OVERLAY ---
+	if (character && character->IsCollisionDebugEnabled()) {
+		int min_dx, max_dx, min_dy, max_dy;
+		character->GetTileOffsets(min_dx, max_dx, min_dy, max_dy);
+
+		std::vector<Game_Character::TileOffset> null_zones;
+		character->GetNullZones(null_zones);
+
+		int base_tile_screen_x = character->GetScreenX() - (TILE_SIZE / 2);
+		int base_tile_screen_y = character->GetScreenY() - TILE_SIZE;
+
+		for (int dy = min_dy; dy <= max_dy; ++dy) {
+			for (int dx = min_dx; dx <= max_dx; ++dx) {
+				bool is_null = false;
+				for (const auto& nz : null_zones) {
+					if (nz.dx == dx && nz.dy == dy) {
+						is_null = true;
+						break;
+					}
+				}
+
+				int tile_screen_x = base_tile_screen_x + (dx * TILE_SIZE);
+				int tile_screen_y = base_tile_screen_y + (dy * TILE_SIZE);
+				Rect tile_rect(tile_screen_x, tile_screen_y, TILE_SIZE, TILE_SIZE);
+
+				if (is_null) {
+					// Draw null zone as a faint blue/gray or dashed outline
+					dst.FillRect(tile_rect, Color(0, 120, 255, 30));
+				} else {
+					// Draw solid collision tile
+					dst.FillRect(tile_rect, Color(255, 0, 0, 80));
+					dst.FillRect(Rect(tile_rect.x, tile_rect.y, tile_rect.width, 1), Color(255, 255, 255, 255));
+					dst.FillRect(Rect(tile_rect.x, tile_rect.y + tile_rect.height - 1, tile_rect.width, 1), Color(255, 255, 255, 255));
+					dst.FillRect(Rect(tile_rect.x, tile_rect.y, 1, tile_rect.height), Color(255, 255, 255, 255));
+					dst.FillRect(Rect(tile_rect.x + tile_rect.width - 1, tile_rect.y, 1, tile_rect.height), Color(255, 255, 255, 255));
+				}
+			}
+		}
+	}
 }
 
 void Sprite_Character::Update() {
