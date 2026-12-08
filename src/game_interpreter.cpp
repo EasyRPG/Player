@@ -834,11 +834,11 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
-		case static_cast<Cmd>(7000):
+		case static_cast<Cmd>(2099):
  			return CmdSetup<&Game_Interpreter::CommandEasyRpgGetEventFrame, 2>(com);
-	 	case static_cast<Cmd>(7001):
+	 	case static_cast<Cmd>(2098):
  			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetEventFrame, 2>(com);
- 		case static_cast<Cmd>(7002):
+ 		case static_cast<Cmd>(2097):
  			return CmdSetup<&Game_Interpreter::CommandEasyRpgEventAnimReset, 1>(com);
 		default:
 			return true;
