@@ -834,6 +834,12 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(2099):
+ 			return CmdSetup<&Game_Interpreter::CommandEasyRpgGetEventFrame, 2>(com);
+	 	case static_cast<Cmd>(2098):
+ 			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetEventFrame, 2>(com);
+ 		case static_cast<Cmd>(2097):
+ 			return CmdSetup<&Game_Interpreter::CommandEasyRpgEventAnimReset, 1>(com);
 		default:
 			return true;
 	}
@@ -6429,6 +6435,53 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 
 	return true;
 }
+
+bool Game_Interpreter::CommandEasyRpgGetEventFrame(lcf::rpg::EventCommand const& com) {
+    if (!Player::HasEasyRpgExtensions()) {
+        return true;
+    }
+
+    int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+    int var_id = ValueOrVariable(com.parameters[2], com.parameters[3]);
+
+    Game_Character* target = GetCharacter(char_id, "EasyRpgGetEventFrame");
+    if (target) {
+        int frame = target->GetAnimFrame();
+        Main_Data::game_variables->Set(var_id, frame);
+        Game_Map::SetNeedRefreshForVarChange(var_id);
+    }
+    return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgSetEventFrame(lcf::rpg::EventCommand const& com) {
+    if (!Player::HasEasyRpgExtensions()) {
+        return true;
+    }
+
+    int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+    int frame_val = ValueOrVariable(com.parameters[2], com.parameters[3]);
+
+    Game_Character* target = GetCharacter(char_id, "EasyRpgSetEventFrame");
+    if (target) {
+        target->SetCustomAnimationSequence({ frame_val });
+    }
+    return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgEventAnimReset(lcf::rpg::EventCommand const& com) {
+    if (!Player::HasEasyRpgExtensions()) {
+        return true;
+    }
+
+    int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+    Game_Character* target = GetCharacter(char_id, "EasyRpgEventAnimReset");
+    if (target) {
+        target->ClearCustomAnimationSequence();
+    }
+    return true;
+}
+
 
 Game_Interpreter& Game_Interpreter::GetForegroundInterpreter() {
 	return Game_Battle::IsBattleRunning()
