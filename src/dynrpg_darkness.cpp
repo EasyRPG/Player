@@ -882,6 +882,28 @@ void RegisterFunctions() {
 		return true;
 	};
 
+	auto set_light_tint = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int r = 255, g = 255, b = 255;
+
+		std::tie(tag, r, g, b) = DynRpg::ParseArgs<std::string, int, int, int>("darkness_set_light_texture_tint", args, &okay);
+		if (!okay) {
+			return true;
+		}
+
+		auto it = overlay->lights.find(tag);
+		if (it != overlay->lights.end()) {
+			it->second.tint_r = Utils::Clamp(r, 0, 255);
+			it->second.tint_g = Utils::Clamp(g, 0, 255);
+			it->second.tint_b = Utils::Clamp(b, 0, 255);
+		}
+		return true;
+	};
+
+	function_list["darkness_set_light_texture_tint"] = set_light_tint;
+	function_list["darkness_set_light_texture_color"] = set_light_tint;
+
 	function_list["darkness_clear_on_map_change"] = [](dyn_arg_list args) {
 		bool okay = false;
 		auto [enabled] = DynRpg::ParseArgs<int>("darkness_clear_on_map_change", args, &okay);
@@ -981,6 +1003,22 @@ void RegisterFunctions() {
 		if (okay) {
 			if (var_x > 0) { Main_Data::game_variables->Set(var_x, overlay->cfg.player_var_x); Game_Map::SetNeedRefreshForVarChange(var_x); }
 			if (var_y > 0) { Main_Data::game_variables->Set(var_y, overlay->cfg.player_var_y); Game_Map::SetNeedRefreshForVarChange(var_y); }
+		}
+		return true;
+	};
+
+	function_list["darkness_get_light_texture_tint"] = [](dyn_arg_list args) {
+		bool okay = false;
+		std::string tag;
+		int var_r = 0, var_g = 0, var_b = 0;
+		std::tie(tag, var_r, var_g, var_b) = DynRpg::ParseArgs<std::string, int, int, int>("darkness_get_light_texture_tint", args, &okay);
+		if (okay) {
+			auto it = overlay->lights.find(tag);
+			if (it != overlay->lights.end()) {
+				if (var_r > 0) { Main_Data::game_variables->Set(var_r, it->second.tint_r); Game_Map::SetNeedRefreshForVarChange(var_r); }
+				if (var_g > 0) { Main_Data::game_variables->Set(var_g, it->second.tint_g); Game_Map::SetNeedRefreshForVarChange(var_g); }
+				if (var_b > 0) { Main_Data::game_variables->Set(var_b, it->second.tint_b); Game_Map::SetNeedRefreshForVarChange(var_b); }
+			}
 		}
 		return true;
 	};
