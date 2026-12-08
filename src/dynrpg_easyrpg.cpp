@@ -155,6 +155,39 @@ static bool EasyHideCollision(dyn_arg_list args, Game_Interpreter* interpreter) 
 	return true;
 }
 
+static bool EasyAddNullZone(dyn_arg_list args, Game_Interpreter* interpreter) {
+	auto func = "easyrpg_add_null_zone";
+	bool okay = false;
+
+	int event_id, dx, dy;
+	std::tie(event_id, dx, dy) = DynRpg::ParseArgs<int, int, int>(func, args, &okay);
+	if (!okay)
+		return true;
+
+	Game_Character* chara = interpreter ? interpreter->GetCharacter(event_id, func) : nullptr;
+	if (chara) {
+		chara->AddCustomNullZone(dx, dy);
+	}
+
+	return true;
+}
+
+static bool EasyClearNullZones(dyn_arg_list args, Game_Interpreter* interpreter) {
+	auto func = "easyrpg_clear_null_zones";
+	bool okay = false;
+
+	int event_id = std::get<0>(DynRpg::ParseArgs<int>(func, args, &okay));
+	if (!okay)
+		return true;
+
+	Game_Character* chara = interpreter ? interpreter->GetCharacter(event_id, func) : nullptr;
+	if (chara) {
+		chara->ClearCustomNullZones();
+	}
+
+	return true;
+}
+
 bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) {
 	if (func == "call") {
 		return EasyCall(args, do_yield, interpreter);
@@ -170,6 +203,10 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		return EasyShowCollision(args, interpreter);
 	} else if (func == "easyrpg_hide_collision") {
 		return EasyHideCollision(args, interpreter);
+	} else if (func == "easyrpg_add_null_zone") {
+		return EasyAddNullZone(args, interpreter);
+	} else if (func == "easyrpg_clear_null_zones") {
+		return EasyClearNullZones(args, interpreter);
 	}
 	return false;
 }

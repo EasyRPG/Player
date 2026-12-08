@@ -1132,23 +1132,52 @@ bool Game_Character::IsInPosition(int x, int y) const {
 		return GetX() == x && GetY() == y;
 	}
 
-	// Extended Branch: Rectangle footprint match
-	if (GetY() + y1 > y || GetY() + y2 < y) {
+	// Extended Branch: Rectangle footprint match (with null zone & looping support)
+	bool loop_h = Game_Map::LoopHorizontal();
+	bool loop_v = Game_Map::LoopVertical();
+
+	if (!loop_v && (GetY() + y1 > y || GetY() + y2 < y)) {
 		return false;
 	}
 
-	int left_edge = GetX() + x1;
-	int right_edge = GetX() + x2;
+	std::vector<TileOffset> null_zones;
+	GetNullZones(null_zones);
 
-	if (Game_Map::LoopHorizontal()) {
-		int map_w = Game_Map::GetTilesX();
-		for (int i = left_edge; i <= right_edge; ++i) {
-			if (Utils::PositiveModulo(i, map_w) == x) return true;
+	int map_w = Game_Map::GetTilesX();
+	int map_h = Game_Map::GetTilesY();
+
+	for (int dy = y1; dy <= y2; ++dy) {
+		int test_y = GetY() + dy;
+		if (loop_v) {
+			test_y = Utils::PositiveModulo(test_y, map_h);
 		}
-		return false;
+		if (test_y != y) {
+			continue;
+		}
+
+		for (int dx = x1; dx <= x2; ++dx) {
+			bool is_null = false;
+			for (const auto& nz : null_zones) {
+				if (nz.dx == dx && nz.dy == dy) {
+					is_null = true;
+					break;
+				}
+			}
+			if (is_null) {
+				continue;
+			}
+
+			int test_x = GetX() + dx;
+			if (loop_h) {
+				test_x = Utils::PositiveModulo(test_x, map_w);
+			}
+			if (test_x == x) {
+				return true;
+			}
+		}
 	}
 
-	return x >= left_edge && x <= right_edge;
+	return false;
 }
 
 int Game_Character::GetOpacity() const {
@@ -1425,4 +1454,86 @@ int Game_Character::GetTileHeight() const {
 	int x1, x2, y1, y2;
 	GetTileOffsets(x1, x2, y1, y2);
 	return (y2 - y1) + 1;
+}
+
+void Game_Character::GetNullZones(std::vector<TileOffset>& out_null_zones) const {
+	out_null_zones.clear();
+
+	// 1. Parse filename {n x,y;x,y} tag unless cleared/overridden at runtime
+	if (!custom_hitbox.override_null_zones && _data) {
+		std::string_view name = _data->sprite_name;
+		size_t pos = name.find("{n");
+		if (pos != std::string_view::npos) {
+			size_t close = name.find('}', pos);
+			if (close != std::string_view::npos) {
+				std::string_view tag = name.substr(pos + 2, close - (pos + 2));
+
+				int dx = 0;
+				int dy = 0;
+				bool dx_neg = false;
+				bool dy_neg = false;
+				bool parsing_y = false;
+				bool has_dx = false;
+				bool has_dy = false;
+
+				auto flush_pair = [&]() {
+					if (has_dx && has_dy) {
+						out_null_zones.push_back({ dx_neg ? -dx : dx, dy_neg ? -dy : dy });
+					}
+					dx = 0;
+					dy = 0;
+					dx_neg = false;
+					dy_neg = false;
+					parsing_y = false;
+					has_dx = false;
+					has_dy = false;
+				};
+
+				for (size_t i = 0; i < tag.length(); ++i) {
+					char c = tag[i];
+					if (c == ';') {
+						flush_pair();
+					} else if (c == ',') {
+						if (has_dx) {
+							parsing_y = true;
+						}
+					} else if (c == '-') {
+						if (!parsing_y) {
+							dx_neg = true;
+						} else {
+							dy_neg = true;
+						}
+					} else if (c >= '0' && c <= '9') {
+						if (!parsing_y) {
+							dx = dx * 10 + (c - '0');
+							has_dx = true;
+						} else {
+							dy = dy * 10 + (c - '0');
+							has_dy = true;
+						}
+					}
+				}
+
+				flush_pair();
+			}
+		}
+	}
+
+	// 2. Append any runtime null zones added via @easyrpg_add_null_zone
+	for (const auto& nz : custom_hitbox.null_zones) {
+		if (std::find(out_null_zones.begin(), out_null_zones.end(), nz) == out_null_zones.end()) {
+			out_null_zones.push_back(nz);
+		}
+	}
+}
+
+bool Game_Character::IsNullZone(int dx, int dy) const {
+	std::vector<TileOffset> zones;
+	GetNullZones(zones);
+	for (const auto& z : zones) {
+		if (z.dx == dx && z.dy == dy) {
+			return true;
+		}
+	}
+	return false;
 }

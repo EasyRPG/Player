@@ -834,6 +834,18 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(2096):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetCollision, 10>(com);
+		case static_cast<Cmd>(2095):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgResetCollision, 2>(com);
+		case static_cast<Cmd>(2094):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgAddNullZone, 6>(com);
+		case static_cast<Cmd>(2093):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgClearNullZones, 2>(com);
+		case static_cast<Cmd>(2092):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgShowCollision, 2>(com);
+		case static_cast<Cmd>(2091):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgHideCollision, 2>(com);
 		default:
 			return true;
 	}
@@ -6392,6 +6404,126 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 	}
 
 	_async_op = AsyncOp::MakeDestroyMapEvent(target_event);
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgSetCollision(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	int width = ValueOrVariable(com.parameters[2], com.parameters[3]);
+	int height = ValueOrVariable(com.parameters[4], com.parameters[5]);
+	int x_bias = ValueOrVariable(com.parameters[6], com.parameters[7]);
+	int y_bias = ValueOrVariable(com.parameters[8], com.parameters[9]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgSetCollision");
+	if (chara) {
+		chara->SetCustomHitbox(width, height, x_bias, y_bias);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgResetCollision(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgResetCollision");
+	if (chara) {
+		chara->SetCustomHitbox(0, 0, 0, 0);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgAddNullZone(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	int dx = ValueOrVariable(com.parameters[2], com.parameters[3]);
+	int dy = ValueOrVariable(com.parameters[4], com.parameters[5]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgAddNullZone");
+	if (chara) {
+		chara->AddCustomNullZone(dx, dy);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgClearNullZones(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgClearNullZones");
+	if (chara) {
+		chara->ClearCustomNullZones();
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgShowCollision(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgShowCollision");
+	if (chara) {
+		chara->SetCollisionDebugEnabled(true);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgHideCollision(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+
+	int event_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+	if (event_id == 0) {
+		event_id = Game_Character::CharThisEvent;
+	}
+
+	Game_Character* chara = GetCharacter(event_id, "EasyRpgHideCollision");
+	if (chara) {
+		chara->SetCollisionDebugEnabled(false);
+	}
 
 	return true;
 }

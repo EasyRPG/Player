@@ -322,6 +322,12 @@ protected:
 	bool CommandEasyRpgProcessJson(lcf::rpg::EventCommand const& com);
 	bool CommandEasyRpgCloneMapEvent(lcf::rpg::EventCommand const& com);
 	bool CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgSetCollision(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgResetCollision(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgAddNullZone(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgClearNullZones(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgShowCollision(lcf::rpg::EventCommand const& com);
+	bool CommandEasyRpgHideCollision(lcf::rpg::EventCommand const& com);
 
 	void SetSubcommandIndex(int indent, int idx);
 	uint8_t& ReserveSubcommandIndex(int indent);

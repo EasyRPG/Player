@@ -944,9 +944,25 @@ bool Game_Map::CheckOrMakeWayEx(const Game_Character& self,
 	else {
 		const auto vehicle_type = GetCollisionVehicleType(&self);
 
+		std::vector<Game_Character::TileOffset> null_zones;
+		self.GetNullZones(null_zones);
+
 		// Iterate through every tile in the footprint (Width x Height)
 		for (int dy = min_dy; dy <= max_dy; ++dy) {
 			for (int dx = min_dx; dx <= max_dx; ++dx) {
+
+				// Skip checking collision for excluded null zones
+				bool is_null = false;
+				for (const auto& nz : null_zones) {
+					if (nz.dx == dx && nz.dy == dy) {
+						is_null = true;
+						break;
+					}
+				}
+				if (is_null) {
+					continue;
+				}
+
 				// Calculate coordinates for this specific segment of the footprint
 				int cur_from_x = from_x + dx;
 				int cur_from_y = from_y + dy;

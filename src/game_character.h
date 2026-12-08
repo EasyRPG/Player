@@ -830,18 +830,59 @@ public:
 	/** Returns the absolute Y center of the expanded hitbox in logical units. */
 	float GetHitboxCenterY() const;
 
+	struct TileOffset {
+		int dx = 0;
+		int dy = 0;
+
+		bool operator==(const TileOffset& o) const {
+			return dx == o.dx && dy == o.dy;
+		}
+	};
+
 	/** Change an event's hitbox at runtime */
 	struct CustomHitbox {
 	int width = 0, height = 0;
 	int x_bias = 0, y_bias = 0; // 0=Center, 1=Left/Up, 2=Right/Down
+	bool override_null_zones = false;
+	std::vector<TileOffset> null_zones;
 	};
 
-	void SetCustomHitbox(int width, int height, int x_bias, int y_bias) {
-		custom_hitbox = {width, height, x_bias, y_bias};
+void SetCustomHitbox(int width, int height, int x_bias, int y_bias) {
+		custom_hitbox.width = width;
+		custom_hitbox.height = height;
+		custom_hitbox.x_bias = x_bias;
+		custom_hitbox.y_bias = y_bias;
+		custom_hitbox.null_zones.clear();
+		custom_hitbox.override_null_zones = (width > 0 || height > 0);
 	}
+
+	void AddCustomNullZone(int dx, int dy) {
+		TileOffset offset{dx, dy};
+		if (std::find(custom_hitbox.null_zones.begin(), custom_hitbox.null_zones.end(), offset) == custom_hitbox.null_zones.end()) {
+			custom_hitbox.null_zones.push_back(offset);
+		}
+	}
+
+	void ClearCustomNullZones() {
+		custom_hitbox.null_zones.clear();
+		custom_hitbox.override_null_zones = true;
+	}
+
+	bool HasCustomHitboxActive() const {
+		return custom_hitbox.width > 0 || custom_hitbox.height > 0;
+	}
+
+	/** Returns true if the relative offset (dx, dy) is in an ignored null zone. */
+	bool IsNullZone(int dx, int dy) const;
+
+	/** Retrieves all active null zones (from runtime override or filename tags). */
+	void GetNullZones(std::vector<TileOffset>& out_null_zones) const;
+
 	/** Display an event's hitbox at runtime */
 	bool IsCollisionDebugEnabled() const { return debug_collision_box; }
 	void SetCollisionDebugEnabled(bool enabled) { debug_collision_box = enabled; }
+
+// Test
 
 	/**
 	 * Tests if the character is currently on the tile at x/y or moving
