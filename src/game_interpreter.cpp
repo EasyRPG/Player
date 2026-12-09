@@ -834,6 +834,12 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(2090):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgEventAirshipMove, 3>(com);
+		case static_cast<Cmd>(2089):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgEventSetZ, 3>(com);
+		case static_cast<Cmd>(2088):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgEventGetZ, 3>(com);
 		default:
 			return true;
 	}
@@ -6426,6 +6432,71 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 	}
 
 	_async_op = AsyncOp::MakeDestroyMapEvent(target_event);
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgEventAirshipMove(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+	int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	int allow = ValueOrVariable(com.parameters[2], com.parameters[3]);
+
+	if (char_id == 0) {
+		char_id = Game_Character::CharThisEvent;
+	} else if (char_id == -1) {
+		char_id = Game_Character::CharPlayer;
+	}
+
+	Game_Character* target = GetCharacter(char_id, "EasyRpgEventAirshipMove");
+	if (target) {
+		target->SetAllowAirshipMove(allow != 0);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgEventSetZ(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+	int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	int z_value = ValueOrVariable(com.parameters[2], com.parameters[3]);
+
+	if (char_id == 0) {
+		char_id = Game_Character::CharThisEvent;
+	} else if (char_id == -1) {
+		char_id = Game_Character::CharPlayer;
+	}
+
+	Game_Character* target = GetCharacter(char_id, "EasyRpgEventSetZ");
+	if (target) {
+		target->SetAltitude(z_value);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgEventGetZ(lcf::rpg::EventCommand const& com) {
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+	int char_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	int variable_id = ValueOrVariable(com.parameters[2], com.parameters[3]);
+
+	if (char_id == 0) {
+		char_id = Game_Character::CharThisEvent;
+	} else if (char_id == -1) {
+		char_id = Game_Character::CharPlayer;
+	}
+
+	Game_Character* target = GetCharacter(char_id, "EasyRpgEventGetZ");
+	if (target) {
+		Main_Data::game_variables->Set(variable_id, target->GetAltitude());
+		Game_Map::SetNeedRefreshForVarChange(variable_id);
+		RuntimePatches::OnVariableChanged(variable_id);
+	}
 
 	return true;
 }
