@@ -92,6 +92,9 @@ public:
 	int GetVehicleType() const;
 	Game_Vehicle* GetVehicle() const;
 
+	int GetAltitude() const override;
+	void SetAltitude(int altitude) override;
+
 	/**
 	 * Set the menu callling flag
 	 *

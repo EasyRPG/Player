@@ -101,13 +101,20 @@ const lcf::rpg::Music& Game_Vehicle::GetBGM() {
 
 void Game_Vehicle::StartDescent() {
 	if (IsFlying()) {
-		SetFacing(Left);
+		if (!GetAllowAirshipMove() && !Main_Data::game_player->GetAllowAirshipMove()) {
+			SetFacing(Left);
+		}
+		descent_start_altitude = GetAltitude();
+		has_custom_altitude = false;
 		data()->remaining_descent = SCREEN_TILE_SIZE;
 	}
 }
 
 void Game_Vehicle::StartAscent() {
 	if (!IsFlying()) {
+		ascent_start_altitude = GetAltitude();
+		ascent_target_altitude = std::max<int>(TILE_SIZE, ascent_start_altitude);
+		has_custom_altitude = false;
 		data()->remaining_ascent = SCREEN_TILE_SIZE;
 		SetFlying(true);
 	}
@@ -137,18 +144,27 @@ void Game_Vehicle::SyncWithRider(const Game_Character* rider) {
 }
 
 int Game_Vehicle::GetAltitude() const {
-	if (!IsFlying())
+	if (has_custom_altitude) {
+		return Game_Character::GetAltitude();
+	}
+	if (!IsFlying()) {
 		return 0;
-	else if (IsAscending())
-		return (SCREEN_TILE_SIZE - data()->remaining_ascent) / (SCREEN_TILE_SIZE / TILE_SIZE);
-	else if (IsDescending())
-		return data()->remaining_descent / (SCREEN_TILE_SIZE / TILE_SIZE);
-	else
-		return SCREEN_TILE_SIZE / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else if (IsAscending()) {
+		return ascent_start_altitude + ((ascent_target_altitude - ascent_start_altitude) * (SCREEN_TILE_SIZE - data()->remaining_ascent)) / SCREEN_TILE_SIZE;
+	} else if (IsDescending()) {
+		return (descent_start_altitude * data()->remaining_descent) / SCREEN_TILE_SIZE;
+	} else {
+		return ascent_target_altitude;
+	}
+}
+
+void Game_Vehicle::SetAltitude(int altitude) {
+	Game_Character::SetAltitude(altitude);
+	has_custom_altitude = true;
 }
 
 int Game_Vehicle::GetScreenY(bool apply_jump) const {
-	return Game_Character::GetScreenY(apply_jump) - GetAltitude();
+	return Game_Character::GetScreenY(apply_jump);
 }
 
 bool Game_Vehicle::CanLand() const {
@@ -183,9 +199,16 @@ bool Game_Vehicle::AnimateAscentDescent() {
 		if (!IsDescending()) {
 			SetFlying(false);
 			if (CanLand()) {
+				has_custom_altitude = false;
+				Game_Character::SetAltitude(0);
+				ascent_start_altitude = 0;
+				ascent_target_altitude = TILE_SIZE;
+				descent_start_altitude = TILE_SIZE;
 				SetDefaultDirection();
 			} else {
+				int prev_target = descent_start_altitude;
 				StartAscent();
+				ascent_target_altitude = prev_target;
 			}
 		}
 		return true;
@@ -197,6 +220,11 @@ void Game_Vehicle::ForceLand() {
 	data()->remaining_descent = 0;
 	data()->remaining_ascent = 0;
 	data()->flying = 0;
+	has_custom_altitude = false;
+	Game_Character::SetAltitude(0);
+	ascent_start_altitude = 0;
+	ascent_target_altitude = TILE_SIZE;
+	descent_start_altitude = TILE_SIZE;
 }
 
 void Game_Vehicle::Update() {

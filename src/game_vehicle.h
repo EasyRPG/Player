@@ -67,7 +67,8 @@ public:
 	bool IsAscending() const;
 	bool IsDescending() const;
 	bool IsAscendingOrDescending() const;
-	int GetAltitude() const;
+	int GetAltitude() const override;
+	void SetAltitude(int altitude) override;
 	bool IsInUse() const;
 	bool IsAboard() const;
 	void SyncWithRider(const Game_Character* rider);
@@ -78,6 +79,8 @@ public:
 	void StartDescent();
 	void SetDefaultDirection();
 	void ForceLand();
+	int GetRemainingDescent() const { return data()->remaining_descent; }
+
 
 	/**
 	 * Sets default sprite name. Usually the name of the graphic file.
@@ -92,6 +95,13 @@ public:
 
 	/** Gets the original sprite graphic index */
 	int GetOrigSpriteIndex() const;
+
+private:
+	bool has_custom_altitude = false;
+	int ascent_start_altitude = 0;
+	int ascent_target_altitude = TILE_SIZE;
+	int descent_start_altitude = TILE_SIZE;
+
 };
 
 inline void Game_Vehicle::SetOrigSpriteGraphic(std::string sprite_name, int index) {
