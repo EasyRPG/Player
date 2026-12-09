@@ -43,6 +43,8 @@
 #include <cmath>
 #include "scene_gameover.h"
 
+#include "game_vehicle.h"
+
 Game_Player::Game_Player(): Game_PlayerBase(Player)
 {
 	SetDirection(lcf::rpg::EventPage::Direction_down);
@@ -953,4 +955,34 @@ void Game_Player::UpdatePan() {
 
 bool Game_Player::TriggerEventAt(int x, int y, bool triggered_by_decision_key, bool face_player) {
 	return CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_action }, x, y, triggered_by_decision_key, face_player);
+}
+
+void Game_Player::SetVehicleCollisionOverride(Game_Vehicle::Type type) {
+	vehicle_collision_override = type;
+	if (type != Game_Vehicle::Airship && IsFlying()) {
+		SetFlying(false);
+	}
+}
+
+Game_Vehicle::Type Game_Player::GetVehicleCollisionOverride() const {
+	// If the player is actually aboard an RPG Maker vehicle, respect that first
+	if (IsAboard() || InVehicle()) {
+		return static_cast<Game_Vehicle::Type>(data()->vehicle);
+	}
+
+	// For Airship mode, only use Airship collision if the player is actively flying
+	if (vehicle_collision_override == Game_Vehicle::Airship) {
+		return IsFlying() ? Game_Vehicle::Airship : Game_Vehicle::None;
+	}
+
+	return vehicle_collision_override;
+}
+
+void Game_Player::SetCustomFlying(bool flying) {
+	SetFlying(flying);
+	if (flying) {
+		vehicle_collision_override = Game_Vehicle::Airship;
+	} else if (vehicle_collision_override == Game_Vehicle::Airship) {
+		vehicle_collision_override = Game_Vehicle::None;
+	}
 }

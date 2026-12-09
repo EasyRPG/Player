@@ -128,6 +128,36 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			}
 		}
 		return true;
+	} else if (func == "easyrpg_player_vehicle_mode") {
+		auto func_name = "easyrpg_player_vehicle_mode";
+		bool okay = false;
+		std::string mode_str;
+		std::tie(mode_str) = DynRpg::ParseArgs<std::string>(func_name, args, &okay);
+		if (!okay) return true;
+
+		std::string lower_mode = Utils::LowerCase(mode_str);
+		if (lower_mode == "boat" || lower_mode == "skiff") {
+			Main_Data::game_player->SetVehicleCollisionOverride(Game_Vehicle::Boat);
+		} else if (lower_mode == "ship") {
+			Main_Data::game_player->SetVehicleCollisionOverride(Game_Vehicle::Ship);
+		} else if (lower_mode == "airship") {
+			Main_Data::game_player->SetVehicleCollisionOverride(Game_Vehicle::Airship);
+		} else {
+			// "none", "walk", "off", etc.
+			Main_Data::game_player->SetVehicleCollisionOverride(Game_Vehicle::None);
+		}
+		return true;
+	} else if (func == "easyrpg_player_fly") {
+		Main_Data::game_player->SetCustomFlying(true);
+		return true;
+	} else if (func == "easyrpg_player_land") {
+		// Only allow landing if the current tile allows airship landing
+		if (Game_Map::CanLandAirship(Main_Data::game_player->GetX(), Main_Data::game_player->GetY())) {
+			Main_Data::game_player->SetCustomFlying(false);
+		} else {
+			Output::Debug("Cannot land player: Tile is not landable.");
+		}
+		return true;
 	}
 	return false;
 }

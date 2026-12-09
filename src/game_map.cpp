@@ -794,7 +794,7 @@ static Game_Vehicle::Type GetCollisionVehicleType(const Game_Character* ch) {
 			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
 		}
 		if (ch->GetType() == Game_Character::Player) {
-			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleType());
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleCollisionOverride());
 		}
 		if (ch->GetType() == Game_Character::Event) {
 			return static_cast<const Game_Event*>(ch)->GetVehicleType();

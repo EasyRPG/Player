@@ -119,8 +119,6 @@ public:
 	/** @return true if the event can land at its current coordinates. */
 	bool CanLand() const;
 
-/**
-
 	/** Clears waiting_execution flag */
 	void ClearWaitingForegroundExecution();
 
