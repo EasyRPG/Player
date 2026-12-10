@@ -59,6 +59,12 @@ AudioInterface& Sdl2Ui::GetAudio() {
 }
 #endif
 
+#if defined(_WIN32) && defined(HAVE_RAINTEGRATION)
+
+#include "retroachievements_integration.h"
+
+#endif
+
 static uint32_t GetDefaultFormat() {
 #ifdef WORDS_BIGENDIAN
 	return SDL_PIXELFORMAT_ABGR32;
@@ -211,6 +217,11 @@ Sdl2Ui::Sdl2Ui(long width, long height, const Game_Config& cfg) : BaseUi(cfg)
 }
 
 Sdl2Ui::~Sdl2Ui() {
+
+    #if defined(_WIN32) && defined(HAVE_RAINTEGRATION)
+
+	RetroAchievementsIntegration::Shutdown();
+
 	if (sdl_joystick) {
 		SDL_JoystickClose(sdl_joystick);
 	}
@@ -464,10 +475,33 @@ bool Sdl2Ui::RefreshDisplayMode() {
 	SetAppIcon();
 
 #ifdef _WIN32
-	HWND window = GetWindowHandle(sdl_window);
-	// Not using the enum names because this will fail to build when not using a recent Windows 11 SDK
-	int window_rounding = 1; // DWMWCP_DONOTROUND
-	DwmSetWindowAttribute(window, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &window_rounding, sizeof(window_rounding));
+
+	HWND window =
+		GetWindowHandle(
+			sdl_window
+		);
+
+
+#ifdef HAVE_RAINTEGRATION
+
+	RetroAchievementsIntegration::Initialize(
+		window
+	);
+
+#endif
+
+	// Not using the enum names because this will fail to build
+	// when not using a recent Windows 11 SDK.
+	int window_rounding =
+		1; // DWMWCP_DONOTROUND
+
+	DwmSetWindowAttribute(
+		window,
+		33 /* DWMWA_WINDOW_CORNER_PREFERENCE */,
+		&window_rounding,
+		sizeof(window_rounding)
+	);
+
 #endif
 
 	uint32_t sdl_pixel_fmt = GetDefaultFormat();

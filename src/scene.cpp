@@ -34,6 +34,7 @@
 #include "scene_settings.h"
 #include "scene_title.h"
 #include "game_map.h"
+#include "retroachievements_memory.h"
 
 #ifndef NDEBUG
 #define DEBUG_VALIDATE(x) Scene::DebugValidate(x)
@@ -69,7 +70,9 @@ const char Scene::scene_names[SceneMax][12] =
 	"GameBrowser",
 	"Teleport",
 	"Settings",
-	"Language"
+	"Language",
+	"RetroAch",
+	"Achievement"
 };
 
 enum PushPopOperation {
@@ -116,6 +119,10 @@ lcf::rpg::SaveSystem::Scene Scene::rpgRtSceneFromSceneType(SceneType t) {
 			return lcf::rpg::SaveSystem::Scene_game_over;
 		case Debug:
 			return lcf::rpg::SaveSystem::Scene_debug;
+		case RetroAchievements:
+			return lcf::rpg::SaveSystem::Scene_menu;
+		case Achievements:
+			return lcf::rpg::SaveSystem::Scene_menu;
 	}
 	return lcf::rpg::SaveSystem::Scene(-1);
 }
@@ -257,18 +264,41 @@ void Scene::Update() {
 	vUpdate();
 }
 
-void Scene::Push(std::shared_ptr<Scene> const& new_scene, bool pop_stack_top) {
+void Scene::Push(
+	std::shared_ptr<Scene> const& new_scene,
+	bool pop_stack_top
+) {
+	const SceneType old_scene_type =
+		instance
+		? instance->type
+		: Null;
 	if (pop_stack_top) {
-		old_instances.push_back(instances.back());
+		old_instances.push_back(
+			instances.back()
+		);
+
 		instances.pop_back();
 	}
-
-	instances.push_back(new_scene);
-	instance = new_scene;
-
-	push_pop_operation = ScenePushed;
-
-	DEBUG_VALIDATE("Push");
+	instances.push_back(
+		new_scene
+	);
+	instance =
+		new_scene;
+	RetroAchievementsMemory::NotifySceneChanged(
+		static_cast<std::int32_t>(
+			old_scene_type
+			),
+		static_cast<std::int32_t>(
+			instance
+			? instance->type
+			: Null
+			)
+	);
+	push_pop_operation =
+		ScenePushed;
+	DEBUG_VALIDATE(
+		"Push"
+	);
 }
 
 std::shared_ptr<Scene> Scene::Peek() {
@@ -278,19 +308,41 @@ std::shared_ptr<Scene> Scene::Peek() {
 }
 
 void Scene::Pop() {
-	old_instances.push_back(instances.back());
+	const SceneType old_scene_type =
+		instance
+		? instance->type
+		: Null;
+	old_instances.push_back(
+		instances.back()
+	);
 	instances.pop_back();
-
-	instance = instances.empty() ? nullptr : instances.back();
-
-	push_pop_operation = ScenePopped;
-
-	DEBUG_VALIDATE("Pop");
+	instance =
+		instances.empty()
+		? nullptr
+		: instances.back();
+	RetroAchievementsMemory::NotifySceneChanged(
+		static_cast<std::int32_t>(
+			old_scene_type
+			),
+		static_cast<std::int32_t>(
+			instance
+			? instance->type
+			: Null
+			)
+	);
+	push_pop_operation =
+		ScenePopped;
+	DEBUG_VALIDATE(
+		"Pop"
+	);
 }
 
 void Scene::PopUntil(SceneType type) {
 	int count = 0;
-
+	const SceneType old_scene_type =
+		instance
+		? instance->type
+		: Null;
 	for (int i = (int)instances.size() - 1 ; i >= 0; --i) {
 		if (instances[i]->type == type) {
 			for (i = 0; i < count; ++i) {
@@ -298,6 +350,16 @@ void Scene::PopUntil(SceneType type) {
 				instances.pop_back();
 			}
 			instance = instances.back();
+			RetroAchievementsMemory::NotifySceneChanged(
+				static_cast<std::int32_t>(
+					old_scene_type
+					),
+				static_cast<std::int32_t>(
+					instance
+					? instance->type
+					: Null
+					)
+			);
 			push_pop_operation = ScenePopped;
 			DEBUG_VALIDATE("PopUntil");
 			return;

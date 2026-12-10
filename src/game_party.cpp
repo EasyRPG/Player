@@ -29,6 +29,7 @@
 #include "game_targets.h"
 #include "game_system.h"
 #include <lcf/reader_util.h>
+#include "retroachievements_memory.h"
 #include "output.h"
 #include "algo.h"
 
@@ -36,16 +37,37 @@ Game_Party::Game_Party() {
 }
 
 void Game_Party::SetupNewGame() {
+	const auto old_party =
+		data.party;
 	Clear();
-
-	data.party = lcf::Data::system.party;
+	data.party =
+		lcf::Data::system.party;
 	RemoveInvalidData();
+	RetroAchievementsMemory::NotifyPartyChanged(
+		old_party,
+		data.party
+	);
 }
 
 void Game_Party::SetupFromSave(lcf::rpg::SaveInventory save) {
-	data = std::move(save);
+	const auto old_party =
+		data.party;
+	const std::int32_t old_gold =
+		data.gold;
+	data =
+		std::move(
+			save
+		);
 	RemoveInvalidData();
-
+	// RetroAchivements: Report the restored party and gold
+	RetroAchievementsMemory::NotifyPartyChanged(
+		old_party,
+		data.party
+	);
+	RetroAchievementsMemory::NotifyGoldChanged(
+		old_gold,
+		data.gold
+	);
 	// Old versions of player didn't sort the inventory, this ensures inventory is sorted
 	// as our Game_Party code relies on that. Items in RPG_RT are always sorted in the inventory.
 	if (!std::is_sorted(data.item_ids.begin(), data.item_ids.end())) {
@@ -101,11 +123,9 @@ int Game_Party::GetVisibleBattlerCount() const {
 
 void Game_Party::SetupBattleTest() {
 	Clear();
-
 	for (auto& btdata : lcf::Data::system.battletest_data) {
 		AddActor(btdata.actor_id);
 		Game_Actor* actor = Main_Data::game_actors->GetActor(btdata.actor_id);
-
 		// Filter garbage btdata inserted by the editor
 		// The upper 16 bit look like uninitialized data
 		std::array<int, 5> ids = {{
@@ -166,33 +186,127 @@ int Game_Party::GetMaxItemCount(int item_id) const {
 	}
 }
 
-void Game_Party::GainGold(int n) {
-	data.gold = data.gold + n;
-	data.gold = std::min<int32_t>(std::max<int32_t>(data.gold, 0), Main_Data::game_constants->MaxGoldValue());
+void Game_Party::GainGold(
+	int n
+) {
+	const std::int32_t old_gold =
+		data.gold;
+	data.gold =
+		data.gold +
+		n;
+	data.gold =
+		std::min<int32_t>(
+			std::max<int32_t>(
+				data.gold,
+				0
+			),
+			Main_Data::game_constants
+			->MaxGoldValue()
+		);
+	RetroAchievementsMemory::NotifyGoldChanged(
+		old_gold,
+		data.gold
+	);
 }
 
-void Game_Party::LoseGold(int n) {
-	data.gold = data.gold - n;
-	data.gold = std::min<int32_t>(std::max<int32_t>(data.gold, 0), Main_Data::game_constants->MaxGoldValue());
+void Game_Party::LoseGold(
+	int n
+) {
+	const std::int32_t old_gold =
+		data.gold;
+	data.gold =
+		data.gold -
+		n;
+	data.gold =
+		std::min<int32_t>(
+			std::max<int32_t>(
+				data.gold,
+				0
+			),
+			Main_Data::game_constants
+			->MaxGoldValue()
+		);
+	RetroAchievementsMemory::NotifyGoldChanged(
+		old_gold,
+		data.gold
+	);
 }
 
-void Game_Party::AddItem(int item_id, int amount) {
-	if (item_id < 1 || item_id > (int) lcf::Data::items.size()) {
-		Output::Debug("Can't add item to party. {} is not a valid item ID.", item_id);
+void Game_Party::AddItem(
+	int item_id,
+	int amount
+) {
+	if (
+		item_id < 1 ||
+		item_id >
+		static_cast<int>(
+			lcf::Data::items.size()
+			)
+		) {
+		Output::Debug(
+			"Can't add item to party. {} is not a valid item ID.",
+			item_id
+		);
+
 		return;
 	}
 
-	int item_limit = GetMaxItemCount(item_id);
+
+	const int old_count =
+		GetItemCount(
+			item_id
+		);
+	auto notify_ra_item_change =
+		[this, item_id, old_count]() {
+		RetroAchievementsMemory::NotifyItemChanged(
+			static_cast<std::uint32_t>(
+				item_id
+				),
+			static_cast<std::int32_t>(
+				old_count
+				),
+			static_cast<std::int32_t>(
+				GetItemCount(
+					item_id
+				)
+				)
+		);
+		};
+	int item_limit =
+		GetMaxItemCount(
+			item_id
+		);
 
 	auto ip = GetItemIndex(item_id);
 	auto idx = ip.first;
 	auto has = ip.second;
 	if (!has) {
-		if (amount > 0) {
-			amount = std::min(amount, item_limit);
-			data.item_ids.insert(data.item_ids.begin() + idx, (int16_t)item_id);
-			data.item_counts.insert(data.item_counts.begin() + idx, (uint8_t)amount);
-			data.item_usage.insert(data.item_usage.begin() + idx, 0);
+		if (!has) {
+			if (amount > 0) {
+				amount =
+					std::min(
+						amount,
+						item_limit
+					);
+				data.item_ids.insert(
+					data.item_ids.begin() + idx,
+					static_cast<int16_t>(
+						item_id
+						)
+				);
+				data.item_counts.insert(
+					data.item_counts.begin() + idx,
+					static_cast<uint8_t>(
+						amount
+						)
+				);
+				data.item_usage.insert(
+					data.item_usage.begin() + idx,
+					0
+				);
+			}
+			notify_ra_item_change();
+			return;
 		}
 		return;
 	}
@@ -203,6 +317,7 @@ void Game_Party::AddItem(int item_id, int amount) {
 		data.item_ids.erase(data.item_ids.begin() + idx);
 		data.item_counts.erase(data.item_counts.begin() + idx);
 		data.item_usage.erase(data.item_usage.begin() + idx);
+		notify_ra_item_change();
 		return;
 	}
 
@@ -213,6 +328,7 @@ void Game_Party::AddItem(int item_id, int amount) {
 	if (amount < 0) {
 		data.item_usage[idx] = 0;
 	}
+	notify_ra_item_change();
 }
 
 void Game_Party::RemoveItem(int item_id, int amount) {
@@ -249,7 +365,10 @@ void Game_Party::ConsumeItemUse(int item_id) {
 	if (!has) {
 		return;
 	}
-
+	const int old_count =
+		GetItemCount(
+			item_id
+		);
 	data.item_usage[idx]++;
 
 	if (data.item_usage[idx] >= item->uses) {
@@ -262,6 +381,19 @@ void Game_Party::ConsumeItemUse(int item_id) {
 			data.item_counts[idx]--;
 			data.item_usage[idx] = 0;
 		}
+		RetroAchievementsMemory::NotifyItemChanged(
+			static_cast<std::uint32_t>(
+				item_id
+				),
+			static_cast<std::int32_t>(
+				old_count
+				),
+			static_cast<std::int32_t>(
+				GetItemCount(
+					item_id
+				)
+				)
+		);
 	}
 }
 
@@ -456,42 +588,90 @@ bool Game_Party::UseSkill(int skill_id, Game_Actor* source, Game_Actor* target) 
 	return was_used;
 }
 
-void Game_Party::AddActor(int actor_id) {
-	auto* actor = Main_Data::game_actors->GetActor(actor_id);
+void Game_Party::AddActor(
+	int actor_id
+) {
+	auto* actor =
+		Main_Data::game_actors->GetActor(
+			actor_id
+		);
+
 	if (!actor) {
 		return;
 	}
+	if (IsActorInParty(actor_id)) {
+		return;
+	}
+	if (data.party.size() >= 4) {
+		return;
+	}
 
-	if (IsActorInParty(actor_id))
-		return;
-	if (data.party.size() >= 4)
-		return;
-	data.party.push_back((int16_t)actor_id);
+
+	const auto old_party =
+		data.party;
+
+
+	data.party.push_back(
+		static_cast<int16_t>(
+			actor_id
+			)
+	);
+	RetroAchievementsMemory::NotifyPartyChanged(
+		old_party,
+		data.party
+	);
 	Main_Data::game_player->ResetGraphic();
-
-	auto scene = Scene::Find(Scene::Battle);
+	auto scene =
+		Scene::Find(
+			Scene::Battle
+		);
 	if (scene) {
-		scene->OnPartyChanged(actor, true);
+		scene->OnPartyChanged(
+			actor,
+			true
+		);
 	}
 }
 
-void Game_Party::RemoveActor(int actor_id) {
-	if (!IsActorInParty(actor_id))
+void Game_Party::RemoveActor(
+	int actor_id
+) {
+	if (!IsActorInParty(actor_id)) {
 		return;
-	data.party.erase(std::find(data.party.begin(), data.party.end(), actor_id));
+	}
+	const auto old_party =
+		data.party;
+	data.party.erase(
+		std::find(
+			data.party.begin(),
+			data.party.end(),
+			actor_id
+		)
+	);
+	RetroAchievementsMemory::NotifyPartyChanged(
+		old_party,
+		data.party
+	);
 	Main_Data::game_player->ResetGraphic();
-
-	auto* actor = Main_Data::game_actors->GetActor(actor_id);
+	auto* actor =
+		Main_Data::game_actors->GetActor(
+			actor_id
+		);
 	if (!actor) {
 		return;
 	}
+	auto scene =
+		Scene::Find(
+			Scene::Battle
+		);
 
-	auto scene = Scene::Find(Scene::Battle);
 	if (scene) {
-		scene->OnPartyChanged(actor, false);
+		scene->OnPartyChanged(
+			actor,
+			false
+		);
 	}
 }
-
 void Game_Party::Clear() {
 	data.party.clear();
 }

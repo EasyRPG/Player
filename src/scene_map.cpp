@@ -27,6 +27,7 @@
 #include "game_player.h"
 #include "game_system.h"
 #include "game_screen.h"
+#include "scene_achievements.h"
 #include "game_pictures.h"
 #include "game_variables.h"
 #include <lcf/rpg/system.h>
@@ -281,21 +282,38 @@ void Scene_Map::UpdateStage2() {
 void Scene_Map::UpdateSceneCalling() {
 	auto call = TakeRequestedScene();
 
+
+	// TAB -> Achievements
+
+	if (call == nullptr &&
+		Input::IsRawKeyTriggered(Input::Keys::TAB)) {
+		call = std::make_shared<Scene_Achievements>();
+	}
+
+	// Settings
 	if (call == nullptr) {
 		if (Input::IsTriggered(Input::SETTINGS_MENU)) {
 			call = std::make_shared<Scene_Settings>();
 		}
 	}
 
+	// Debug
+
 	if (Player::debug_flag) {
-		if (call == nullptr && Input::IsTriggered(Input::DEBUG_MENU)) {
+		if (call == nullptr &&
+			Input::IsTriggered(Input::DEBUG_MENU)) {
+
 			call = std::make_shared<Scene_Debug>();
 		}
 
-		if (call == nullptr && Input::IsTriggered(Input::DEBUG_SAVE)) {
+		if (call == nullptr &&
+			Input::IsTriggered(Input::DEBUG_SAVE)) {
+
 			call = std::make_shared<Scene_Save>();
 		}
 	}
+
+	// Open requested scene
 
 	if (call != nullptr) {
 		Scene::Push(std::move(call));

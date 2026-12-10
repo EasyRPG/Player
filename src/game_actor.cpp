@@ -35,6 +35,7 @@
 #include "rand.h"
 #include "algo.h"
 #include "game_message_terms.h"
+#include "retroachievements_memory.h"
 
 int Game_Actor::MaxHpValue() const {
 	return Main_Data::game_constants->MaxActorHpValue();
@@ -250,6 +251,16 @@ bool Game_Actor::LearnSkill(int skill_id, PendingMessage* pm) {
 
 		data.skills.push_back((int16_t)skill_id);
 		std::sort(data.skills.begin(), data.skills.end());
+		RetroAchievementsMemory::NotifyActorSkillChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::uint32_t>(
+				skill_id
+				),
+			false,
+			true
+		);
 
 		if (pm) {
 			pm->PushLine(ActorMessage::GetLearningMessage(*this, *skill));
@@ -281,16 +292,57 @@ int Game_Actor::LearnLevelSkills(int min_level, int max_level, PendingMessage* p
 }
 
 bool Game_Actor::UnlearnSkill(int skill_id) {
-	std::vector<int16_t>::iterator it = std::find(data.skills.begin(), data.skills.end(), skill_id);
+	std::vector<int16_t>::iterator it =
+		std::find(
+			data.skills.begin(),
+			data.skills.end(),
+			skill_id
+		);
+
 	if (it != data.skills.end()) {
-		data.skills.erase(it);
+		data.skills.erase(
+			it
+		);
+
+		RetroAchievementsMemory::NotifyActorSkillChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::uint32_t>(
+				skill_id
+				),
+			true,
+			false
+		);
+
 		return true;
 	}
 	return false;
 }
 
 void Game_Actor::UnlearnAllSkills() {
+	const std::vector<int16_t> old_skills =
+		data.skills;
 	data.skills.clear();
+	for (
+		const std::int16_t skill_id :
+	old_skills
+		) {
+		if (skill_id <= 0) {
+			continue;
+		}
+
+		RetroAchievementsMemory::NotifyActorSkillChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::uint32_t>(
+				skill_id
+				),
+			true,
+			false
+		);
+	}
 }
 
 void Game_Actor::SetFace(const std::string& file_name, int index) {
@@ -338,6 +390,41 @@ void Game_Actor::ChangeEquipment(int equip_type, int item_id) {
 	}
 
 	int prev_item = SetEquipment(equip_type, item_id);
+
+	if (prev_item >= 0) {
+		const auto& equipment =
+			GetWholeEquipment();
+
+		if (
+			equip_type > 0 &&
+			equip_type <=
+			static_cast<int>(
+				equipment.size()
+				)
+			) {
+			const int current_item =
+				equipment[
+					static_cast<std::size_t>(
+						equip_type - 1
+						)
+				];
+
+			RetroAchievementsMemory::NotifyActorEquipmentChanged(
+				static_cast<std::uint32_t>(
+					GetId()
+					),
+				static_cast<std::int32_t>(
+					equip_type
+					),
+				static_cast<std::int32_t>(
+					prev_item
+					),
+				static_cast<std::int32_t>(
+					current_item
+					)
+			);
+		}
+	}
 
 	if (prev_item != 0) {
 		Main_Data::game_party->AddItem(prev_item, 1);
@@ -726,7 +813,29 @@ int Game_Actor::GetMaxLevel() const {
 }
 
 void Game_Actor::SetExp(int _exp) {
-	data.exp = Utils::Clamp<int32_t>(_exp, 0, MaxExpValue());
+	const int old_exp =
+		data.exp;
+	data.exp =
+		Utils::Clamp<int32_t>(
+			_exp,
+			0,
+			MaxExpValue()
+		);
+	const int new_exp =
+		data.exp;
+	if (old_exp != new_exp) {
+		RetroAchievementsMemory::NotifyActorExpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::int32_t>(
+				old_exp
+				),
+			static_cast<std::int32_t>(
+				new_exp
+				)
+		);
+	}
 }
 
 void Game_Actor::ChangeExp(int exp, PendingMessage* pm) {
@@ -757,11 +866,74 @@ void Game_Actor::ChangeExp(int exp, PendingMessage* pm) {
 }
 
 void Game_Actor::SetLevel(int _level) {
-	data.level = Utils::Clamp(_level, 1, GetMaxLevel());
-	// Ensure current HP/SP remain clamped if new Max HP/SP is less.
-	SetHp(GetHp());
-	SetSp(GetSp());
+	const int old_level =
+		GetLevel();
 
+	const int old_max_hp =
+		GetMaxHp();
+
+	const int old_max_sp =
+		GetMaxSp();
+
+	data.level =
+		Utils::Clamp(
+			_level,
+			1,
+			GetMaxLevel()
+		);
+
+	const int new_level =
+		GetLevel();
+
+	const int new_max_hp =
+		GetMaxHp();
+
+	const int new_max_sp =
+		GetMaxSp();
+
+	if (old_level != new_level) {
+		RetroAchievementsMemory::NotifyActorLevelChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::int32_t>(
+				old_level
+				),
+			static_cast<std::int32_t>(
+				new_level
+				)
+		);
+	}
+	// RetroAchivements: Clamp current HP/SP to the new limits
+	SetHp(
+		GetHp()
+	);
+
+	SetSp(
+		GetSp()
+	);
+
+	if (old_max_hp != new_max_hp) {
+		RetroAchievementsMemory::NotifyActorMaxHpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			old_max_hp,
+			new_max_hp,
+			GetHp()
+		);
+	}
+
+	if (old_max_sp != new_max_sp) {
+		RetroAchievementsMemory::NotifyActorMaxSpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			old_max_sp,
+			new_max_sp,
+			GetSp()
+		);
+	}
 }
 
 void Game_Actor::ChangeLevel(int new_level, PendingMessage* pm) {
@@ -1099,26 +1271,124 @@ static int ClampStatMod(int value, const Game_Actor* actor) {
 }
 
 void Game_Actor::SetBaseMaxHp(int maxhp) {
-	int new_hp_mod = data.hp_mod + (maxhp - GetBaseMaxHp());
-	data.hp_mod = ClampMaxHpMod(new_hp_mod, this);
-
-	SetHp(data.current_hp);
+	const int old_max_hp =
+	GetMaxHp();
+	int new_hp_mod =
+		data.hp_mod +
+		(
+			maxhp -
+			GetBaseMaxHp()
+			);
+	data.hp_mod =
+		ClampMaxHpMod(
+			new_hp_mod,
+			this
+		);
+	const int new_max_hp =
+		GetMaxHp();
+	SetHp(
+		data.current_hp
+	);
+	if (old_max_hp != new_max_hp) {
+		RetroAchievementsMemory::NotifyActorMaxHpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			old_max_hp,
+			new_max_hp,
+			GetHp()
+		);
+	}
 }
 
 void Game_Actor::SetBaseMaxSp(int maxsp) {
-	int new_sp_mod = data.sp_mod + (maxsp - GetBaseMaxSp());
-	data.sp_mod = ClampMaxSpMod(new_sp_mod, this);
-
-	SetSp(data.current_sp);
+	const int old_max_sp =
+	GetMaxSp();
+	int new_sp_mod =
+		data.sp_mod +
+		(
+			maxsp -
+			GetBaseMaxSp()
+			);
+	data.sp_mod =
+		ClampMaxSpMod(
+			new_sp_mod,
+			this
+		);
+	const int new_max_sp =
+		GetMaxSp();
+	SetSp(
+		data.current_sp
+	);
+	if (old_max_sp != new_max_sp) {
+		RetroAchievementsMemory::NotifyActorMaxSpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			old_max_sp,
+			new_max_sp,
+			GetSp()
+		);
+	}
 }
 
 int Game_Actor::SetHp(int hp) {
-	data.current_hp = Utils::Clamp(hp, 0, GetMaxHp());
+	const int old_hp =
+	data.current_hp;
+	data.current_hp =
+		Utils::Clamp(
+			hp,
+			0,
+			GetMaxHp()
+		);
+	const int new_hp =
+		data.current_hp;
+	if (old_hp != new_hp) {
+		RetroAchievementsMemory::NotifyActorHpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::int32_t>(
+				old_hp
+				),
+			static_cast<std::int32_t>(
+				new_hp
+				),
+			static_cast<std::int32_t>(
+				GetMaxHp()
+				)
+		);
+	}
 	return data.current_hp;
 }
 
 int Game_Actor::SetSp(int sp) {
-	data.current_sp = Utils::Clamp(sp, 0, GetMaxSp());
+	const int old_sp =
+	data.current_sp;
+	data.current_sp =
+		Utils::Clamp(
+			sp,
+			0,
+			GetMaxSp()
+		);
+	const int new_sp =
+		data.current_sp;
+	if (old_sp != new_sp) {
+		RetroAchievementsMemory::NotifyActorSpChanged(
+			static_cast<std::uint32_t>(
+				GetId()
+				),
+			static_cast<std::int32_t>(
+				old_sp
+				),
+			static_cast<std::int32_t>(
+				new_sp
+				),
+			static_cast<std::int32_t>(
+				GetMaxSp()
+				)
+		);
+	}
 	return data.current_sp;
 }
 

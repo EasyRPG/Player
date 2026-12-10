@@ -60,6 +60,9 @@ public:
 		Teleport,
 		Settings,
 		LanguageMenu,
+		// Custom RetroAchievements scenes
+		RetroAchievements,
+		Achievements,
 		SceneMax
 	};
 

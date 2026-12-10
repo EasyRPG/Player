@@ -24,6 +24,7 @@
 #include "game_system.h"
 #include "input.h"
 #include "main_data.h"
+#include "retroachievements_memory.h"
 #include "game_message.h"
 #include "drawable.h"
 #include "player.h"
@@ -39,6 +40,29 @@
 Game_Character::Game_Character(Type type, lcf::rpg::SaveMapEventBase* d) :
 	_type(type), _data(d)
 {
+}
+
+void Game_Character::SetDirection(
+	int new_direction
+) {
+	const int old_direction =
+		data()->direction;
+	if (old_direction == new_direction) {
+		return;
+	}
+	data()->direction =
+		new_direction;
+	// RetroAchivements: Track direction changes for the player only
+	if (GetType() == Game_Character::Player) {
+		RetroAchievementsMemory::NotifyPlayerDirectionChanged(
+			static_cast<std::int32_t>(
+				old_direction
+				),
+			static_cast<std::int32_t>(
+				new_direction
+				)
+		);
+	}
 }
 
 void Game_Character::SanitizeData(std::string_view name) {
@@ -1058,7 +1082,7 @@ bool Game_Character::CalculateMoveRoute(const CalculateMoveRouteArgs& args) {
 					lcf::rpg::MoveCommand cmd;
 					cmd.command_id = node2.direction;
 					route.move_commands.push_back(cmd);
-					if (args.debug_print >= 1) {
+					if (args.debug_print) {
 						if (debug_output_path.length() > 0)
 							debug_output_path += ",";
 						std::ostringstream dirnum;

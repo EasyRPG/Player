@@ -118,6 +118,15 @@ public:
 	/** @return the event_id of the current frame */
 	int GetCurrentEventId() const;
 
+	/*
+    * Returns the Common Event ID of the current
+    * foreground interpreter frame.
+    *
+    * Returns 0 when the current frame is not
+    * a Common Event.
+    */
+	int GetCurrentCommonEventId() const;
+
 	/** @return the event_id used by "ThisEvent" in commands */
 	int GetThisEventId() const override;
 

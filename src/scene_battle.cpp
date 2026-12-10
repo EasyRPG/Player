@@ -47,6 +47,7 @@
 #include "autobattle.h"
 #include "enemyai.h"
 #include "feature.h"
+#include "retroachievements_memory.h"
 
 Scene_Battle::Scene_Battle(const BattleArgs& args)
 	: troop_id(args.troop_id),
@@ -249,6 +250,7 @@ void Scene_Battle::UpdateScreen() {
 }
 
 void Scene_Battle::UpdateBattlers() {
+	RetroAchievementsMemory::DebugCheckBattleTurn();
 	std::vector<Game_Battler*> battlers;
 	Main_Data::game_enemyparty->GetBattlers(battlers);
 	Main_Data::game_party->GetBattlers(battlers);
@@ -610,7 +612,16 @@ void Scene_Battle::SelectionFlash(Game_Battler* battler) {
 
 void Scene_Battle::EndBattle(BattleResult result) {
 	assert(Scene::instance.get() == this && "EndBattle called multiple times!");
-
+	RetroAchievementsMemory::NotifyBattleResult(
+		static_cast<std::int32_t>(
+			result
+			)
+	);
+	RetroAchievementsMemory::NotifyBattleTurns(
+		static_cast<std::uint32_t>(
+			Game_Battle::GetTurn()
+			)
+	);
 	Main_Data::game_party->IncBattleCount();
 	switch (result) {
 		case BattleResult::Victory: Main_Data::game_party->IncWinCount(); break;

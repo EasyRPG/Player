@@ -28,6 +28,8 @@
 #include "utils.h"
 #include "player.h"
 #include "attribute.h"
+#include "retroachievements_memory.h"
+#include "game_enemyparty.h"
 
 Game_Enemy::Game_Enemy(const lcf::rpg::TroopMember* member)
 	: troop_member(member)
@@ -86,12 +88,103 @@ bool Game_Enemy::IsImmuneToAttributeDownshifts() const {
 }
 
 int Game_Enemy::SetHp(int _hp) {
-	hp = Utils::Clamp(_hp, 0, GetMaxHp());
+	const int old_hp =
+		hp;
+
+	const bool old_alive =
+		old_hp > 0;
+
+	hp =
+		Utils::Clamp(
+			_hp,
+			0,
+			GetMaxHp()
+		);
+
+	const bool new_alive =
+		!IsDead();
+
+	if (
+		old_hp != hp &&
+		Main_Data::game_enemyparty
+		) {
+		const int enemy_slot =
+			Main_Data::game_enemyparty
+			->GetEnemyPositionInParty(
+				this
+			);
+
+		if (enemy_slot >= 0) {
+			const std::uint32_t slot =
+				static_cast<std::uint32_t>(
+					enemy_slot
+					);
+
+			RetroAchievementsMemory::NotifyEnemyHpChanged(
+				slot,
+				static_cast<std::int32_t>(
+					old_hp
+					),
+				static_cast<std::int32_t>(
+					hp
+					),
+				static_cast<std::int32_t>(
+					GetMaxHp()
+					)
+			);
+
+			if (old_alive != new_alive) {
+				RetroAchievementsMemory::NotifyEnemyAliveChanged(
+					slot,
+					old_alive,
+					new_alive
+				);
+			}
+		}
+	}
+
 	return hp;
 }
 
 int Game_Enemy::SetSp(int _sp) {
-	sp = Utils::Clamp(_sp, 0, GetMaxSp());
+	const int old_sp =
+		sp;
+
+	sp =
+		Utils::Clamp(
+			_sp,
+			0,
+			GetMaxSp()
+		);
+
+	if (
+		old_sp != sp &&
+		Main_Data::game_enemyparty
+		) {
+		const int enemy_slot =
+			Main_Data::game_enemyparty
+			->GetEnemyPositionInParty(
+				this
+			);
+
+		if (enemy_slot >= 0) {
+			RetroAchievementsMemory::NotifyEnemySpChanged(
+				static_cast<std::uint32_t>(
+					enemy_slot
+					),
+				static_cast<std::int32_t>(
+					old_sp
+					),
+				static_cast<std::int32_t>(
+					sp
+					),
+				static_cast<std::int32_t>(
+					GetMaxSp()
+					)
+			);
+		}
+	}
+
 	return sp;
 }
 

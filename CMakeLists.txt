@@ -3,7 +3,7 @@ cmake_minimum_required(VERSION 3.18...3.31 FATAL_ERROR)
 project(EasyRPG_Player VERSION 0.8.1
 	DESCRIPTION "Interpreter for RPG Maker 2000/2003 games"
 	HOMEPAGE_URL "https://easyrpg.org"
-	LANGUAGES CXX)
+	LANGUAGES C CXX)
 
 # Extra CMake Module files
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/builds/cmake/Modules")
@@ -12,6 +12,9 @@ include(PlayerConfigureWindows)
 include(PlayerFindPackage)
 include(PlayerBuildType)
 include(PlayerMisc)
+
+# RetroAchievements / rcheevos
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/Rcheevos.cmake")
 
 # Dependencies provided by CMake Presets
 option(PLAYER_FIND_ROOT_PATH_APPEND
@@ -34,6 +37,18 @@ option(CMAKE_FIND_PACKAGE_PREFER_CONFIG
 	"Prefer config files over bundled FindXXX files. Set this to OFF when configuration fails and report a bug." ON)
 
 option(PLAYER_NONFREE "For commercial usage disable libraries and fonts that are licensed under (L)GPL." OFF)
+
+option(
+	PLAYER_ENABLE_RAINTEGRATION
+	"Enable RetroAchievements RAIntegration developer toolkit on Windows."
+	OFF
+)
+
+option(
+	PLAYER_ENABLE_EVMM_DEBUG_VIEWER
+	"Enable external EVMM Debug Viewer on Windows Debug builds."
+	OFF
+)
 
 # Source Files
 add_library(${PROJECT_NAME} OBJECT
@@ -299,6 +314,23 @@ add_library(${PROJECT_NAME} OBJECT
 	src/rtp_table.cpp
 	src/scene_actortarget.cpp
 	src/scene_actortarget.h
+src/scene_achievements.cpp
+src/scene_achievements.h
+src/scene_retroach.cpp
+src/scene_retroach.h
+src/achievement.h
+src/achievement_dev_set.cpp
+src/achievement_dev_set.h
+src/achievement_manager.cpp
+src/achievement_manager.h
+src/retroachievements.cpp
+src/retroachievements.h
+src/retroachievements_memory.cpp
+src/retroachievements_memory.h
+src/retroachievements_game.cpp
+src/retroachievements_game.h
+src/achievement_popup.cpp
+src/achievement_popup.h
 	src/scene_battle.cpp
 	src/scene_battle.h
 	src/scene_battle_rpg2k3.cpp
@@ -497,6 +529,9 @@ add_library(${PROJECT_NAME} OBJECT
 
 # Include directories
 target_include_directories(${PROJECT_NAME} PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+# RetroAchievements / rcheevos
+target_link_libraries(${PROJECT_NAME} rcheevos)
 
 # Optimize floating point math functions into intrinsics and don't check or set errno (i.e. sqrt(-1))
 if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -708,7 +743,9 @@ elseif(PLAYER_TARGET_PLATFORM STREQUAL "switch")
 else()
 	message(FATAL_ERROR "Invalid target platform")
 endif()
-
+if(WIN32)
+	target_link_libraries(${PROJECT_NAME} winhttp)
+endif()
 # Sound system to use
 if(PLAYER_TARGET_PLATFORM STREQUAL "SDL3")
 	set(PLAYER_AUDIO_BACKEND "SDL3" CACHE STRING "Audio system to use. Options: SDL3 OFF")
@@ -840,6 +877,58 @@ if(WIN32)
 		src/platform/windows/utils.h
 		src/platform/windows/midiout_device_win32.cpp
 		src/platform/windows/midiout_device_win32.h)
+endif()
+
+if(WIN32 AND PLAYER_ENABLE_RAINTEGRATION)
+
+	target_sources(${PROJECT_NAME} PRIVATE
+		$<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/lib/RAInterface/RA_Interface.cpp>
+	)
+
+	target_include_directories(${PROJECT_NAME} PRIVATE
+		${CMAKE_CURRENT_SOURCE_DIR}/lib/RAInterface
+	)
+
+	target_link_libraries(${PROJECT_NAME}
+		$<$<CONFIG:Debug>:winhttp>
+	)
+
+	target_compile_definitions(${PROJECT_NAME} PRIVATE
+		$<$<CONFIG:Debug>:HAVE_RAINTEGRATION=1>
+	)
+
+endif()
+
+# EVMM Debug Viewer
+# Developer tool intended only for Windows Debug builds.
+if(WIN32 AND PLAYER_ENABLE_EVMM_DEBUG_VIEWER)
+
+	add_executable(EVMM_Debug_Viewer WIN32
+		tools/evmm_debug_viewer/main.cpp
+	)
+
+	target_link_libraries(EVMM_Debug_Viewer PRIVATE
+		user32
+		gdi32
+	)
+
+	set_target_properties(EVMM_Debug_Viewer PROPERTIES
+		OUTPUT_NAME "EVMM_Debug_Viewer"
+
+		EXCLUDE_FROM_DEFAULT_BUILD_RELEASE TRUE
+		EXCLUDE_FROM_DEFAULT_BUILD_RELWITHDEBINFO TRUE
+		EXCLUDE_FROM_DEFAULT_BUILD_MINSIZEREL TRUE
+	)
+
+	target_sources(${PROJECT_NAME} PRIVATE
+		$<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/src/evmm_debug_viewer_client.cpp>
+		$<$<CONFIG:Debug>:${CMAKE_CURRENT_SOURCE_DIR}/src/evmm_debug_viewer_client.h>
+	)
+
+	target_compile_definitions(${PROJECT_NAME} PRIVATE
+		$<$<CONFIG:Debug>:HAVE_EVMM_DEBUG_VIEWER=1>
+	)
+
 endif()
 
 if(APPLE)

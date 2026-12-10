@@ -70,6 +70,7 @@
 #include "transition.h"
 #include "baseui.h"
 #include "algo.h"
+#include "retroachievements_memory.h"
 
 using namespace Game_Interpreter_Shared;
 
@@ -342,6 +343,30 @@ int Game_Interpreter::GetThisEventId() const {
 	return event_id;
 }
 
+// Common event for RA
+int Game_Interpreter::GetCurrentCommonEventId() const {
+	if (_state.stack.empty()) {
+		return 0;
+	}
+	const auto& frame =
+		_state.stack.back();
+	const auto event_type =
+		static_cast<EventType>(
+			(
+				frame.maniac_event_info >>
+				4
+				) &
+			0x0F
+			);
+	if (
+		event_type !=
+		EventType::CommonEvent
+		) {
+		return 0;
+	}
+	return frame.maniac_event_id;
+}
+
 uint8_t& Game_Interpreter::ReserveSubcommandIndex(int indent) {
 	auto& frame = GetFrame();
 
@@ -566,8 +591,37 @@ void Game_Interpreter::PushInternal(Game_Event* ev, const lcf::rpg::EventPage* p
 	);
 }
 
-void Game_Interpreter::PushInternal(Game_CommonEvent* ev, ExecutionType ex_type) {
-	PushInternal({ ex_type, EventType::CommonEvent }, ev->GetList(), ev->GetId());
+void Game_Interpreter::PushInternal(
+	Game_CommonEvent* ev,
+	ExecutionType ex_type
+) {
+	const int old_common_event_id =
+		GetCurrentCommonEventId();
+	PushInternal(
+		{
+			ex_type,
+			EventType::CommonEvent
+		},
+		ev->GetList(),
+		ev->GetId()
+	);
+	// RetroAchivements: Track foreground common events only
+	if (
+		this ==
+		&GetForegroundInterpreter()
+		) {
+		const int new_common_event_id =
+			GetCurrentCommonEventId();
+		RetroAchievementsMemory::
+			NotifyCommonEventChanged(
+				static_cast<std::int32_t>(
+					old_common_event_id
+					),
+				static_cast<std::int32_t>(
+					new_common_event_id
+					)
+			);
+	}
 }
 
 bool Game_Interpreter::CheckGameOver() {
@@ -831,6 +885,10 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 }
 
 bool Game_Interpreter::OnFinishStackFrame() {
+	const int old_common_event_id =
+		this == &GetForegroundInterpreter()
+		? GetCurrentCommonEventId()
+		: 0;
 	auto& frame = GetFrame();
 
 	const bool is_base_frame = _state.stack.size() == 1;

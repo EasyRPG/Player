@@ -50,6 +50,7 @@
 #include <memory>
 #include "feature.h"
 #include "game_message_terms.h"
+#include "retroachievements_memory.h"
 
 //#define EP_DEBUG_BATTLE2K3_STATE_MACHINE
 
@@ -2274,6 +2275,62 @@ Scene_Battle_Rpg2k3::BattleActionReturn Scene_Battle_Rpg2k3::ProcessBattleAction
 				action->ApplyComboHitsMultiplier(combo_times);
 			}
 		}
+	}
+	// RetroAchivements: Record the allied action once before hits and repeats
+	if (
+		source &&
+		source->GetType() ==
+		Game_Battler::Type_Ally
+		) {
+		std::int32_t used_item_id = 0;
+
+		// RetroAchivements: Track regular item use
+		if (
+			auto* item_action =
+			dynamic_cast<
+			Game_BattleAlgorithm::Item*
+			>(
+				action
+				)
+			) {
+			used_item_id =
+				static_cast<std::int32_t>(
+					item_action->GetActionId()
+					);
+		}
+
+		// RetroAchivements: Track the item that invoked the skill
+		else if (
+			auto* skill_action =
+			dynamic_cast<
+			Game_BattleAlgorithm::Skill*
+			>(
+				action
+				)
+			) {
+			const auto* source_item =
+				skill_action->GetItem();
+
+			if (source_item) {
+				used_item_id =
+					static_cast<std::int32_t>(
+						source_item->ID
+						);
+			}
+		}
+
+		RetroAchievementsMemory::NotifyBattleActionType(
+			static_cast<std::uint32_t>(
+				source->GetId()
+				),
+			static_cast<std::int32_t>(
+				action->GetActionType()
+				),
+			static_cast<std::int32_t>(
+				action->GetActionId()
+				),
+			used_item_id
+		);
 	}
 	SetBattleActionState(BattleActionState_StartAlgo);
 	return BattleActionReturn::eContinue;

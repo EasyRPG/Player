@@ -92,6 +92,17 @@ public:
 	void CommandContinue();
 
 	/**
+    * Option Achievements.
+    * Opens the achievements screen.
+    */
+	void CommandAchievements();
+	/**
+	* Option RetroAch.
+	* Opens the Retro Achievements screen.
+	*/
+	void CommandRetroAch();
+
+	/**
 	 * Option Import.
 	 * Shows the Import screen, for use with multi-game save files.
 	 */
@@ -144,6 +155,8 @@ private:
 	struct CommandIndices {
 		int new_game =  0;
 		int continue_game =  1;
+		int achievements = -1;
+		int retroach = -1;
 		int import = -1;
 		int settings = -1;
 		int translate = -1;

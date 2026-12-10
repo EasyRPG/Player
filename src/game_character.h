@@ -1022,10 +1022,6 @@ inline int Game_Character::GetDirection() const {
 	return data()->direction;
 }
 
-inline void Game_Character::SetDirection(int new_direction) {
-	data()->direction = new_direction;
-}
-
 inline int Game_Character::GetFacing() const {
 	return data()->facing;
 }

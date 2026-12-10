@@ -24,6 +24,9 @@
 #include "scene_settings.h"
 #include "scene_title.h"
 #include "scene_language.h"
+#include "scene_achievements.h"
+#include "scene_retroach.h"
+#include "retroachievements.h"
 #include "audio.h"
 #include "audio_secache.h"
 #include "cache.h"
@@ -45,13 +48,21 @@
 #include "baseui.h"
 #include <lcf/reader_util.h>
 
+
 Scene_Title::Scene_Title() {
 	type = Scene::Title;
 }
 
 void Scene_Title::Start() {
 	Main_Data::game_system->ResetSystemGraphic();
-
+	RetroAchievements::Initialize();
+	if (
+		RetroAchievements::HasSavedLogin() &&
+		!RetroAchievements::IsLoggedIn() &&
+		!RetroAchievements::IsLoginPending()
+		) {
+		RetroAchievements::BeginLoginWithSavedToken();
+	}
 	// Change the resolution of the window
 	if (Player::has_custom_resolution) {
 		Player::ChangeResolution(Player::screen_width, Player::screen_height);
@@ -148,8 +159,15 @@ void Scene_Title::vUpdate() {
 		int index = command_window->GetIndex();
 		if (index == indices.new_game) {  // New Game
 			CommandNewGame();
-		} else if (index == indices.continue_game) {  // Load Game
+		}
+		else if (index == indices.continue_game) {  // Load Game
 			CommandContinue();
+		}
+		else if (index == indices.achievements) {
+			CommandAchievements();
+		}
+		else if (index == indices.retroach) {
+			CommandRetroAch();
 		} else if (index == indices.import) {  // Import (multi-part games)
 			CommandImport();
 		} else if (index == indices.settings) {
@@ -217,6 +235,11 @@ void Scene_Title::CreateCommandWindow() {
 
 	// Reset index to fix issues on reuse.
 	indices = CommandIndices();
+
+	// RetroAchievements
+	options.push_back("  Rcheevos");
+	indices.retroach = indices.exit;
+	indices.exit++;
 
 	// Set "Import" based on metadata
 	if (Player::meta->IsImportEnabled()) {
@@ -302,7 +325,24 @@ void Scene_Title::CommandContinue() {
 
 	Scene::Push(std::make_shared<Scene_Load>());
 }
+void Scene_Title::CommandAchievements() {
+	Main_Data::game_system->SePlay(
+		Main_Data::game_system->GetSystemSE(
+			Main_Data::game_system->SFX_Decision
+		)
+	);
 
+	Scene::Push(std::make_shared<Scene_Achievements>());
+}
+void Scene_Title::CommandRetroAch() {
+	Main_Data::game_system->SePlay(
+		Main_Data::game_system->GetSystemSE(
+			Main_Data::game_system->SFX_Decision
+		)
+	);
+
+	Scene::Push(std::make_shared<Scene_RetroAch>());
+}
 void Scene_Title::CommandImport() {
 	Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
 

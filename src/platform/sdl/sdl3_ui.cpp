@@ -25,6 +25,7 @@
 #ifdef _WIN32
 #  include <windows.h>
 #  include <dwmapi.h>
+#  include <SDL3/SDL_system.h>
 #elif defined(__ANDROID__)
 #  include <jni.h>
 #  include <SDL3/SDL_system.h>
@@ -42,6 +43,11 @@
 #include "player.h"
 #include "bitmap.h"
 #include "lcf/scope_guard.h"
+#if defined(_WIN32) && defined(HAVE_RAINTEGRATION)
+#if defined(_WIN32) && defined(HAVE_RAINTEGRATION)
+#include "retroachievements.h"
+#endif
+#endif
 
 #if defined(__APPLE__) && TARGET_OS_OSX
 #  include "platform/macos/macos_utils.h"
@@ -152,6 +158,57 @@ HWND GetWindowHandle(SDL_Window* window) {
 }
 #endif
 
+#if defined(_WIN32) && defined(HAVE_RAINTEGRATION)
+
+bool SDLCALL RetroAchievementsWindowsMessageHook(
+	void*,
+	MSG* message
+) {
+	if (!message) {
+		return true;
+	}
+
+	/*
+	 * Native Windows menu commands arrive through
+	 * WM_COMMAND.
+	 *
+	 * HIWORD == 0 and lParam == 0 identifies a
+	 * menu command rather than a control event.
+	 */
+	if (
+		message->message == WM_COMMAND &&
+		HIWORD(message->wParam) == 0 &&
+		message->lParam == 0
+		) {
+
+		const std::uint32_t command_id =
+			static_cast<std::uint32_t>(
+				LOWORD(
+					message->wParam
+				)
+				);
+
+		if (
+			RetroAchievements::
+			HandleRAIntegrationMenuCommand(
+				command_id
+			)
+			) {
+
+			/*
+			 * RAIntegration handled it.
+			 * SDL/Windows does not need to process
+			 * the command again.
+			 */
+			return false;
+		}
+	}
+
+	return true;
+}
+
+#endif
+
 static int FilterUntilFocus(const SDL_Event* evnt);
 
 #if defined(USE_KEYBOARD) && defined(SUPPORT_KEYBOARD)
@@ -212,6 +269,7 @@ Sdl3Ui::Sdl3Ui(long width, long height, const Game_Config& cfg) : BaseUi(cfg)
 }
 
 Sdl3Ui::~Sdl3Ui() {
+
 	if (sdl_joystick) {
 		SDL_CloseJoystick(sdl_joystick);
 	}
@@ -460,10 +518,37 @@ bool Sdl3Ui::RefreshDisplayMode() {
 	SetAppIcon();
 
 #ifdef _WIN32
-	HWND window = GetWindowHandle(sdl_window);
-	// Not using the enum names because this will fail to build when not using a recent Windows 11 SDK
-	int window_rounding = 1; // DWMWCP_DONOTROUND
-	DwmSetWindowAttribute(window, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &window_rounding, sizeof(window_rounding));
+
+	HWND window =
+		GetWindowHandle(
+			sdl_window
+		);
+
+#ifdef HAVE_RAINTEGRATION
+
+	RetroAchievements::SetNativeWindowHandle(
+		window
+	);
+
+	SDL_SetWindowsMessageHook(
+		RetroAchievementsWindowsMessageHook,
+		nullptr
+	);
+
+#endif
+
+	// Not using the enum names because this will fail to build
+	// when not using a recent Windows 11 SDK
+	int window_rounding =
+		1;
+
+	DwmSetWindowAttribute(
+		window,
+		33,
+		&window_rounding,
+		sizeof(window_rounding)
+	);
+
 #endif
 
 	uint32_t sdl_pixel_fmt;

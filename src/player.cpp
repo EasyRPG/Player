@@ -23,14 +23,13 @@
 #include <iostream>
 #include <memory>
 #include <unordered_map>
-
+#include "retroachievements_memory.h"
 #ifdef _WIN32
 #  include "platform/windows/utils.h"
 #  include <windows.h>
 #elif defined(__EMSCRIPTEN__)
 #  include <emscripten.h>
 #endif
-
 #include "async_handler.h"
 #include "audio.h"
 #include "cache.h"
@@ -85,6 +84,10 @@
 #include "message_overlay.h"
 #include "audio_midi.h"
 #include "maniac_patch.h"
+#include "achievement_manager.h"
+#include "retroachievements.h"
+#include "achievement_popup.h"
+
 
 #if defined(__ANDROID__) && !defined(USE_LIBRETRO)
 #include "platform/android/android.h"
@@ -255,6 +258,9 @@ void Player::MainLoop() {
 
 		Scene::old_instances.clear();
 		Scene::instance->MainFunction();
+		AchievementManager::DoFrame();
+		RetroAchievements::DoFrame();
+		AchievementPopup::Update();
 
 		Graphics::GetMessageOverlay().Update();
 
@@ -391,7 +397,13 @@ void Player::Update(bool update_scene) {
 
 void Player::Draw() {
 	Graphics::Update();
-	Graphics::Draw(*DisplayUi->GetDisplaySurface());
+	auto& surface = *DisplayUi->GetDisplaySurface();
+	Graphics::Draw(surface);
+	if (Scene::instance && (Scene::instance->type == Scene::Map || Scene::instance->type == Scene::Battle) &&
+		!Transition::instance().IsActive()) {
+		AchievementManager::DrawChallengeIndicators(surface);
+		AchievementManager::DrawMeasuredIndicators(surface);
+	}
 	DisplayUi->UpdateDisplay();
 }
 
@@ -720,6 +732,8 @@ void Player::CreateGameObjects() {
 
 	// Special handling for games with altered files
 	FileFinder::SetGameFilesystem(HookFilesystem::Detect(FileFinder::Game()));
+
+	AchievementManager::LoadDevSetForProject();
 
 	// Check for translation-related directories and load language names.
 	translation.InitTranslations();
@@ -1222,12 +1236,17 @@ void Player::LoadSavegame(const std::string& save_name, int save_id) {
 		Scene::PopUntil(Scene::Title);
 	}
 
+	// RetroAchivements: Exclude save restoration from gameplay tracking
+	RetroAchievementsMemory::BeginSaveLoad();
 	Main_Data::game_switches->SetLowerLimit(lcf::Data::switches.size());
 	Main_Data::game_switches->SetData(std::move(save->system.switches));
 	Main_Data::game_variables->SetLowerLimit(lcf::Data::variables.size());
 	Main_Data::game_variables->SetData(std::move(save->system.variables));
 	Main_Data::game_strings->SetData(std::move(save->system.maniac_strings));
 	Main_Data::game_system->SetupFromSave(std::move(save->system));
+	RetroAchievementsMemory::DebugPlaytime(
+		"SAVE LOAD"
+	);
 	Main_Data::game_actors->SetSaveData(std::move(save->actors));
 	Main_Data::game_party->SetupFromSave(std::move(save->inventory));
 	Main_Data::game_screen->SetSaveData(std::move(save->screen));
@@ -1251,11 +1270,11 @@ void Player::LoadSavegame(const std::string& save_name, int save_id) {
 				IncFrame();
 				static_cast<Scene_Map*>(Scene::instance.get())->StartFromSave(save_id);
 			}
+			RetroAchievementsMemory::EndSaveLoad();
 		}
 	);
 
 	Main_Data::game_system->ReloadSystemGraphic();
-
 	map->Start();
 	// load_on_map is handled in the async callback
 	if (!load_on_map) {
@@ -1281,8 +1300,14 @@ static void OnMapFileReady(FileRequestResult*) {
 }
 
 void Player::SetupNewGame() {
+	// RetroAchivements: Reset tracking for a new game
+	RetroAchievementsMemory::ResetRuntimeTracking();
+	RetroAchievementsMemory::ResetRunTracking();
 	Main_Data::game_system->BgmFade(800, true);
 	Main_Data::game_system->ResetFrameCounter();
+	RetroAchievementsMemory::DebugPlaytime(
+		"NEW GAME"
+	);
 	auto title = Scene::Find(Scene::Title);
 	if (title) {
 		static_cast<Scene_Title*>(title.get())->OnGameStart();

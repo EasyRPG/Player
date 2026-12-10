@@ -36,6 +36,7 @@
 #include "output.h"
 #include "utils.h"
 #include "rand.h"
+#include "retroachievements_memory.h"
 
 namespace Game_Battle {
 	const lcf::rpg::Troop* troop = nullptr;
@@ -65,9 +66,31 @@ void Game_Battle::Init(int troop_id) {
 	troop = lcf::ReaderUtil::GetElement(lcf::Data::troops, troop_id);
 	assert(troop);
 	Game_Battle::battle_running = true;
+	RetroAchievementsMemory::NotifyBattleActiveChanged(
+		false,
+		true
+	);
+	RetroAchievementsMemory::NotifyCurrentTroopChanged(
+		static_cast<std::int32_t>(
+			troop_id
+			)
+	);
+	RetroAchievementsMemory::NotifyTroopEncountered(
+		static_cast<std::int32_t>(
+			troop_id
+			)
+	);
 	Main_Data::game_party->ResetTurns();
 
 	Main_Data::game_enemyparty->ResetBattle(troop_id);
+	RetroAchievementsMemory::NotifyEnemyCountChanged(
+		0,
+		static_cast<std::int32_t>(
+			Main_Data::game_enemyparty
+			->GetBattlerCount()
+			)
+	);
+	RetroAchievementsMemory::DebugTestEnemyIds();
 	Main_Data::game_actors->ResetBattle();
 
 	interpreter.reset(new Game_Interpreter_Battle(troop->pages));
@@ -93,6 +116,14 @@ void Game_Battle::Quit() {
 	animation_enemies.reset();
 
 	Game_Battle::battle_running = false;
+	RetroAchievementsMemory::NotifyCurrentTroopChanged(
+		0
+	);
+
+	RetroAchievementsMemory::NotifyBattleActiveChanged(
+		true,
+		false
+	);
 	terrain_id = 0;
 
 	std::vector<Game_Battler*> allies;
@@ -105,7 +136,18 @@ void Game_Battle::Quit() {
 	}
 
 	Main_Data::game_actors->ResetBattle();
+	const std::int32_t old_enemy_count =
+		Main_Data::game_enemyparty
+		? static_cast<std::int32_t>(
+			Main_Data::game_enemyparty
+			->GetBattlerCount()
+			)
+		: 0;
 	Main_Data::game_enemyparty->ResetBattle(0);
+	RetroAchievementsMemory::NotifyEnemyCountChanged(
+		old_enemy_count,
+		0
+	);
 	Main_Data::game_pictures->OnBattleEnd();
 }
 

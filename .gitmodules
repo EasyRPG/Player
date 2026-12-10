@@ -1,3 +1,9 @@
 [submodule "builds/libretro/libretro-common"]
 	path = builds/libretro/libretro-common
 	url = https://github.com/libretro/libretro-common
+[submodule "lib/RAInterface"]
+	path = lib/RAInterface
+	url = https://github.com/RetroAchievements/RAInterface.git
+[submodule "external/rcheevos"]
+	path = external/rcheevos
+	url = https://github.com/RetroAchievements/rcheevos.git

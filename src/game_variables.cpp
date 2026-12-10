@@ -21,6 +21,8 @@
 #include <lcf/reader_util.h>
 #include <lcf/data.h>
 #include "utils.h"
+#include "achievement_manager.h"
+#include "retroachievements_memory.h"
 #include "rand.h"
 #include <cmath>
 
@@ -155,12 +157,44 @@ Game_Variables::Var_t Game_Variables::SetOp(int variable_id, Var_t value, F&& op
 	if (EP_UNLIKELY(variable_id > static_cast<int>(_variables.size()))) {
 		_variables.resize(variable_id, 0);
 	}
-	auto& v = _variables[variable_id - 1];
-	value = op(v, value);
-	v = Utils::Clamp(value, _min, _max);
+	auto& v =
+		_variables[variable_id - 1];
+
+
+	const Var_t old_value =
+		v;
+
+
+	value =
+		op(
+			v,
+			value
+		);
+
+
+	v =
+		Utils::Clamp(
+			value,
+			_min,
+			_max
+		);
+
+
+	RetroAchievementsMemory::NotifyVariableChanged(
+		static_cast<std::uint32_t>(
+			variable_id
+			),
+		static_cast<std::int32_t>(
+			old_value
+			),
+		static_cast<std::int32_t>(
+			v
+			)
+	);
+
+
 	return v;
 }
-
 template <typename... Args>
 void Game_Variables::PrepareRange(const int first_id, const int last_id, const char* warn, Args... args) {
 	if (EP_UNLIKELY(ShouldWarn(first_id, last_id))) {

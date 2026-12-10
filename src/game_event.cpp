@@ -27,6 +27,7 @@
 #include "game_variables.h"
 #include "game_system.h"
 #include "game_interpreter_map.h"
+#include "retroachievements_memory.h"
 #include "main_data.h"
 #include "player.h"
 #include "utils.h"
@@ -150,6 +151,10 @@ static bool CompareMoveRouteCommandCodes(const lcf::rpg::MoveRoute& l, const lcf
 }
 
 void Game_Event::RefreshPage() {
+	const int old_page_id =
+		page
+		? page->ID
+		: 0;
 	const lcf::rpg::EventPage* new_page = nullptr;
 	for (auto i = event->pages.crbegin(); i != event->pages.crend(); ++i) {
 		// Loop in reverse order to see whether any page meets conditions...
@@ -165,6 +170,18 @@ void Game_Event::RefreshPage() {
 		SetPaused(false);
 		SetThrough(true);
 		this->page = new_page;
+		RetroAchievementsMemory::NotifyEventPageChanged(
+			static_cast<std::int32_t>(
+				GetMapId()
+				),
+			static_cast<std::int32_t>(
+				GetId()
+				),
+			static_cast<std::int32_t>(
+				old_page_id
+				),
+			0
+		);
 		return;
 	}
 
@@ -176,6 +193,20 @@ void Game_Event::RefreshPage() {
 	SetPaused(false);
 	const auto* old_page = page;
 	page = new_page;
+	RetroAchievementsMemory::NotifyEventPageChanged(
+		static_cast<std::int32_t>(
+			GetMapId()
+			),
+		static_cast<std::int32_t>(
+			GetId()
+			),
+		static_cast<std::int32_t>(
+			old_page_id
+			),
+		static_cast<std::int32_t>(
+			new_page->ID
+			)
+	);
 
 	SetSpriteGraphic(ToString(page->character_name), page->character_index);
 
@@ -332,7 +363,16 @@ bool Game_Event::ScheduleForegroundExecution(bool by_decision_key, bool face_pla
 
 	data()->waiting_execution = true;
 	SetPaused(true);
-
+	// RetroAchivements: Report the foreground event after scheduling succeeds
+	RetroAchievementsMemory::NotifyEventStarted(
+		static_cast<std::int32_t>(
+			GetMapId()
+			),
+		static_cast<std::int32_t>(
+			GetId()
+			),
+		by_decision_key
+	);
 	return true;
 }
 
@@ -343,6 +383,26 @@ const std::vector<lcf::rpg::EventCommand>& Game_Event::GetList() const {
 }
 
 void Game_Event::OnFinishForegroundEvent() {
+	std::int32_t page_id = 0;
+	const auto* active_page =
+		GetActivePage();
+	if (active_page) {
+		page_id =
+			static_cast<std::int32_t>(
+				active_page->ID
+				);
+	}
+	// RetroAchivements: Report the completed foreground map event
+	RetroAchievementsMemory::NotifyEventFinished(
+		static_cast<std::int32_t>(
+			GetMapId()
+			),
+		static_cast<std::int32_t>(
+			GetId()
+			),
+		page_id,
+		WasStartedByDecisionKey()
+	);
 	UpdateFacing();
 	SetPaused(false);
 }

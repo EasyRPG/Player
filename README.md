@@ -1,10 +1,40 @@
-# EasyRPG Player
+## About
 
-EasyRPG Player is a game interpreter to play RPG Maker 2000, 2003 and EasyRPG
-games. It uses the LCF parser library (liblcf) to read RPG Maker game data.
+EasyRA Player is an unofficial fork of EasyRPG Player built for experimental RetroAchievements support, and is not affiliated with the EasyRPG team.
 
-EasyRPG Player is part of the EasyRPG Project. More information is
-available at the project website: https://easyrpg.org/
+## How it works
+
+During gameplay, EasyRA exposes game values such as switches, variables, and the current map ID as memory addresses through the EasyRPG Virtual Memory Map (EVMM). RetroAchievements' rule engine, `rcheevos`, reads these values to evaluate when an achievement should unlock.
+
+For testing purposes at the moment, each game can define its own `achievements-dev.tsv`. Place this file in the game folder and give each achievement an ID, title, description, and conditions. Points are optional and default to zero. To add a badge icon, drop a 64×64 PNG next to the TSV named after the achievement ID (for example, 4.png).
+
+When a condition is met, EasyRA displays an unlock pop-up. Rules using `Measured` can show progress in the lower-left corner, while `Trigger` rules can display a challenge icon in the lower-right corner. These test unlocks remain completely local to your current Player session.
+
+## EasyRPG Virtual Memory Map (EVMM)
+
+The EVMM gives each supported game value a fixed address. For example, when a tool reads `0x00300000`, EasyRA looks up the current map ID in the game and returns it. Switches, variables, and battle data work the same way.
+
+The RAIntegration Memory Inspector can also read EVMM addresses through a memory bank registered by EasyRA. This lets you inspect the values that a rule will use while the game is running. Official EasyRPG game identification and achievement sets on RetroAchievements are still pending.
+
+## EVMM Debug Viewer
+
+`EVMM_Debug_Viewer.exe` is an extra and optional standalone Windows tool for developers, you can run it alongside a Debug build of EasyRA to monitor game state changes in real time. The category filter lets you narrow down the feed to switches, variables, map transitions, battle events, or whatever part of the game you're currently testing.
+
+For example, if an achievement rule relies on a switch turning on in a specific map, you can use the Viewer to verify the exact moment the map changed and the switch flipped.
+
+## Main integration files
+
+- **EVMM.** The header defines the addresses, and the implementation reads game values and tracks changes. [retroachievements_memory.h](src/retroachievements_memory.h) · [retroachievements_memory.cpp](src/retroachievements_memory.cpp)
+- **RetroAchievements client.** Handles sign-in and connects the RAIntegration Memory Inspector to the EVMM. Game identification and loading by hash live in a separate file, though noone is curently implemented. [retroachievements.cpp](src/retroachievements.cpp) · [retroachievements_game.cpp](src/retroachievements_game.cpp)
+- **Current local achievements.** The TSV loader reads rules and badges. The achievement manager runs those rules with `rcheevos` and handles unlocks and progress indicators. [achievement_dev_set.cpp](src/achievement_dev_set.cpp) · [achievement_manager.cpp](src/achievement_manager.cpp)
+- **Menus and pop-ups.** These files handle the RetroAchievements menu, the achievement list, and the unlock notification. [scene_retroach.cpp](src/scene_retroach.cpp) · [scene_achievements.cpp](src/scene_achievements.cpp) · [achievement_popup.cpp](src/achievement_popup.cpp)
+- **Debug Viewer.** The client sends log messages from the Player, and the standalone Windows app receives and displays them. [evmm_debug_viewer_client.cpp](src/evmm_debug_viewer_client.cpp) · [Viewer main.cpp](tools/evmm_debug_viewer/main.cpp)
+
+## About EasyRPG Player
+
+EasyRPG Player is a game interpreter to play RPG Maker 2000, 2003 and EasyRPG games. It uses the LCF parser library (liblcf) to read RPG Maker game data.
+
+EasyRPG Player is part of the EasyRPG Project. More information is available at the project website: https://easyrpg.org/
 
 
 ## Documentation
@@ -41,29 +71,65 @@ The older SDL version 1.2 is still supported, but deprecated.
 Please do not add new platform code for this library.
 
 
-## Daily builds
+## Upstream EasyRPG builds
 
-Up to date binaries for assorted platforms are available at our continuous
-integration service:
+Up-to-date EasyRPG binaries for several platforms are available from the
+upstream project's continuous integration service.
 
 https://ci.easyrpg.org/view/Player/
 
 
-## Source code
+## Upstream source code
 
 EasyRPG Player development is hosted by GitHub, project files are available
 in this git repository:
 
 https://github.com/EasyRPG/Player
 
-Released versions are also available at our Download Archive:
+Released versions are also available in the EasyRPG download archive.
 
 https://easyrpg.org/downloads/player/
 
 
 ## Building
 
-See [BUILDING document].
+### Windows x64
+
+Install Visual Studio 2022 with the **Desktop development with C++** workload
+and CMake 3.23 or newer. From the `windows` folder in the EasyRPG buildscripts,
+run `build.cmd` to install the dependencies. Then open the **x64 Native Tools
+Command Prompt for VS 2022** and set `EASYRPG_BUILDSCRIPTS` to the buildscripts
+folder. [EasyRPG Windows build scripts](https://github.com/EasyRPG/buildscripts/tree/master/windows)
+
+Run the following from your EasyRA Player Git checkout. CMake will build
+`liblcf` as part of the Player.
+
+```bat
+set "EASYRPG_BUILDSCRIPTS=C:\path\to\buildscripts"
+git submodule update --init -- external/rcheevos lib/RAInterface
+```
+
+#### Release
+
+```bat
+cmake --preset windows-x64-vs2022-release -DPLAYER_BUILD_LIBLCF=ON -DPLAYER_ENABLE_EVMM_DEBUG_VIEWER=OFF -DPLAYER_ENABLE_RAINTEGRATION=OFF
+cmake --build --preset windows-x64-vs2022-release --config Release --target EasyRPG_Player_exe
+```
+
+The executable is `build/windows-x64-vs2022-release/Release/Player.exe`.
+
+#### Debug
+
+```bat
+cmake --preset windows-x64-vs2022-debug -DPLAYER_BUILD_LIBLCF=ON -DPLAYER_ENABLE_EVMM_DEBUG_VIEWER=ON -DPLAYER_ENABLE_RAINTEGRATION=ON
+cmake --build --preset windows-x64-vs2022-debug --config Debug --target EasyRPG_Player_exe EVMM_Debug_Viewer
+```
+
+Both `Player.exe` and `EVMM_Debug_Viewer.exe` are in
+`build/windows-x64-vs2022-debug/Debug/`. To use the optional RAIntegration
+Memory Inspector, place `RA_Integration-x64.dll` next to the Debug `Player.exe`.
+
+See the [BUILDING document] for other platforms.
 
 
 ## Running EasyRPG Player
@@ -72,7 +138,7 @@ Run the `easyrpg-player` executable from a RPG Maker 2000 or 2003 game
 project folder (same place as `RPG_RT.exe`).
 
 
-## Bug reporting
+## Reporting upstream EasyRPG bugs
 
 Available options:
 

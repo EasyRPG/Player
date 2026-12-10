@@ -51,6 +51,7 @@ public:
 		RuCyrl,
 		Letter,
 		Symbol,
+		AsciiSymbol,
 		MODE_END
 	};
 

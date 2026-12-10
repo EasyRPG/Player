@@ -50,6 +50,8 @@ cmake-build*/
 .cache/
 compile_commands.json
 build/
+/build-debug-viewer/
+/build-release/
 
 # doxygen
 /resources/Doxyfile

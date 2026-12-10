@@ -26,6 +26,7 @@
 #include "game_screen.h"
 #include "game_pictures.h"
 #include "input.h"
+#include "retroachievements_memory.h"
 #include "main_data.h"
 #include "options.h"
 #include "player.h"
@@ -127,8 +128,26 @@ void Game_Player::PerformTeleport() {
 }
 
 void Game_Player::MoveTo(int map_id, int x, int y) {
-	const auto map_changed = (GetMapId() != map_id);
-
+	const int old_map_id =
+		GetMapId();
+	const auto map_changed =
+		old_map_id != map_id;
+	Game_Character::MoveTo(
+		map_id,
+		x,
+		y
+	);
+	if (map_changed) {
+		RetroAchievementsMemory::NotifyMapChanged(
+			static_cast<std::int32_t>(
+				old_map_id
+				),
+			static_cast<std::int32_t>(
+				map_id
+				)
+		);
+		RetroAchievementsMemory::DebugTestMapId();
+	}
 	Game_Character::MoveTo(map_id, x, y);
 	SetTotalEncounterRate(0);
 	SetMenuCalling(false);
@@ -360,9 +379,15 @@ void Game_Player::UpdateNextMovementAction() {
 	}
 
 	Main_Data::game_party->IncSteps();
+	// RetroAchivements: Count successful steps on the current map
+	RetroAchievementsMemory::NotifyPlayerStep();
+
+
 	if (Main_Data::game_party->ApplyStateDamage()) {
 		Main_Data::game_screen->FlashMapStepDamage();
 	}
+
+
 	UpdateEncounterSteps();
 }
 
@@ -635,12 +660,28 @@ bool Game_Player::Move(int dir) {
 	if (!IsStopping()) {
 		return true;
 	}
-
+	const int old_x =
+		GetX();
+	const int old_y =
+		GetY();
 	Game_Character::Move(dir);
 	if (IsStopping()) {
 		return false;
 	}
-
+	RetroAchievementsMemory::NotifyPlayerPositionChanged(
+		static_cast<std::int32_t>(
+			old_x
+			),
+		static_cast<std::int32_t>(
+			old_y
+			),
+		static_cast<std::int32_t>(
+			GetX()
+			),
+		static_cast<std::int32_t>(
+			GetY()
+			)
+	);
 	if (InAirship()) {
 		return true;
 	}
