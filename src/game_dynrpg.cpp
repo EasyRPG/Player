@@ -29,6 +29,7 @@
 #include <fstream>
 #include <lcf/rpg/saveeventexecframe.h>
 
+#include "dynrpg_darkness.h"
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_textplugin.h"
 #include "dynrpg_particle_v1.h"
@@ -194,6 +195,10 @@ void Game_DynRpg::InitPlugins() {
 		plugins.emplace_back(new DynRpg::ParticleV1(*this));
 		plugins.emplace_back(new DynRpg::ParticleV2(*this));
 		plugins.emplace_back(new DynRpg::ParamsPlugin(*this));
+	}
+
+	if (Player::IsPatchDynRpg()) {
+		plugins.emplace_back(new DynRpg::Darkness(*this));
 	}
 
 	plugins_loaded = true;
