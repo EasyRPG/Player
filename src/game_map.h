@@ -383,7 +383,6 @@ namespace Game_Map {
 	 * @param is_preupdate Update only common events and map events
 	 */
 	void Update(MapUpdateAsyncContext& actx, bool is_preupdate = false);
-    void UpdateMode7();
 
 	/**
 	 * Gets current map info.
@@ -448,60 +447,8 @@ namespace Game_Map {
 	/** @return battle encounter steps. */
 	int GetEncounterSteps();
 
-    /** @return If map is set to Mode7 */
 	int GetMoveDirection(int d);
 	int GetGraphicDirection(int d);
-	bool GetIsMode7();
-	void SetIsMode7(bool v);
-	float GetMode7Slant();
-	float GetMode7Yaw();
-	int GetMode7Horizon();
-	int GetMode7Baseline();
-	double GetMode7Scale();
-	void TiltMode7(int v);
-	void RotateMode7(int v);
-	void TiltTowardsMode7(int v, int duration);
-	void RotateTowardsMode7(int v, int duration);
-	void SetMode7Slant(int v);
-	void SetMode7Yaw(int v);
-	void SetMode7Horizon(int h);
-	void SetMode7Zoom(int zoom_factor);
-	void SetMode7Scale(int scale_factor);
-
-	void SetMode7Background(std::string_view name);
-    std::string GetMode7Background();
-
-    void SetMode7FadeWidth(int pixels);
-    int GetMode7FadeWidth();
-
-    struct Mode7SkyLayer {
-    std::string name;
-    float anchor_percent; // 0-100 (Where it sits in the 360 degree loop)
-    int y_offset;         // Vertical position relative to horizon
-    float scroll_ratio;   // 1.0 = moves with camera, 0.5 = half speed (depth)
-
-
-};
-
-    void SetMode7Overlay(int slot, std::string_view name, float anchor, int y, float scroll);
-    void ClearMode7Overlays();
-    const std::map<int, Mode7SkyLayer>& GetMode7Overlays();
-
-
-
-
-
-
-	/** Updates flag based on map's name. */
-	void RefreshMode7();
-
-	struct Mode7TransformResult {
-    int screen_x;
-    int screen_y;
-    double zoom;
-    };
-
-    Mode7TransformResult TransformToMode7(int screen_x, int screen_y);
 
 	/**
 	 * Sets battle encounter steps.

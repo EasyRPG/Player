@@ -61,13 +61,11 @@ void Game_Player::SetSaveData(lcf::rpg::SavePartyLocation save)
 	// a move route changed the graphic.
 	ResetGraphic();
 
-
-//	if (true) { // TODO - PIXELMOVE
-	if (Player::game_config.allow_pixel_movement.Get()){
+	//if (true) { // TODO - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
 		real_x = (float)GetX();
 		real_y = (float)GetY();
 	} // END - PIXELMOVE
-
 }
 
 lcf::rpg::SavePartyLocation Game_Player::GetSaveData() const {
@@ -120,7 +118,6 @@ void Game_Player::PerformTeleport() {
 	const auto map_changed = (GetMapId() != teleport_target.GetMapId());
 	MoveTo(teleport_target.GetMapId(), teleport_target.GetX(), teleport_target.GetY());
 
-
 	if (teleport_target.GetDirection() >= 0) {
 		SetDirection(teleport_target.GetDirection());
 		UpdateFacing();
@@ -142,8 +139,7 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 	SetTotalEncounterRate(0);
 	SetMenuCalling(false);
 
-//   UpdateScroll(1, 0); // TODO - PIXELMOVE
-
+	//UpdateScroll(1, 0); // TODO - PIXELMOVE
 
 	auto* vehicle = GetVehicle();
 	if (vehicle) {
@@ -174,23 +170,19 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 		// if you change maps during a jump
 		SetJumping(false);
 	} else {
-
-	/*
+		/*
 		Game_Map::SetPositionX(GetSpriteX() - GetPanX());
 		Game_Map::SetPositionY(GetSpriteY() - GetPanY());
-	*/
+		*/
 
-//		if (true) { // TODO - PIXELMOVE
-		if (Player::game_config.allow_pixel_movement.Get()){
+		//if (true) { // TODO - PIXELMOVE
+		if (Player::game_config.allow_pixel_movement.Get()) {
 			Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
 			Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
-		}
-		else {
+		} else {
 			Game_Map::SetPositionX(GetSpriteX() - GetPanX());
 			Game_Map::SetPositionY(GetSpriteY() - GetPanY());
 		} // END PIXELMOVE
-
-
 	}
 
 	ResetGraphic();
@@ -214,16 +206,14 @@ void Game_Player::MoveRouteSetSpriteGraphic(std::string sprite_name, int index) 
 }
 
 void Game_Player::UpdateScroll(int amount, bool was_jumping) {
-
-//    if (true) { // TODO - PIXELMOVE
-	if (Player::game_config.allow_pixel_movement.Get()){
+	//if (true) { // TODO - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
 		float dx = real_x * SCREEN_TILE_SIZE - Game_Map::GetPositionX() - (Player::screen_width / 2) * TILE_SIZE + SCREEN_TILE_SIZE / 2;
 		float dy = real_y * SCREEN_TILE_SIZE - Game_Map::GetPositionY() - (Player::screen_height / 2) * TILE_SIZE + SCREEN_TILE_SIZE;
 
 		Game_Map::Scroll(floor(dx), floor(dy));
 		return;
 	} // END - PIXELMOVE
-
 
 	if (IsPanLocked()) {
 		return;
@@ -303,12 +293,7 @@ bool Game_Player::UpdateAirship() {
 }
 
 void Game_Player::UpdateNextMovementAction() {
-
-    canMove = false;
-
-	if (doomWait > 0) {
-		doomWait--;
-	}
+	canMove = false;
 
 	if (UpdateAirship()) {
 		return;
@@ -321,7 +306,7 @@ void Game_Player::UpdateNextMovementAction() {
 		return;
 	}
 
-	if(IsPaused() || IsMoveRouteOverwritten() || Game_Message::IsMessageActive()) {
+	if (IsPaused() || IsMoveRouteOverwritten() || Game_Message::IsMessageActive()) {
 		return;
 	}
 
@@ -345,13 +330,7 @@ void Game_Player::UpdateNextMovementAction() {
 		return;
 	}
 
-//	CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_collision }, false);
-
-
-
-
 	CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_collision }, false);
-
 
 	if (Game_Map::IsAnyEventStarting()) {
 		return;
@@ -359,249 +338,74 @@ void Game_Player::UpdateNextMovementAction() {
 
 	canMove = true;
 
-
 	int move_dir = -1;
 
-/*
-	switch (Input::dir4) {
-		case 2:
-			move_dir = Down;
-			break;
-		case 4:
-			move_dir = Left;
-			break;
-		case 6:
-			move_dir = Right;
-			break;
-		case 8:
-			move_dir = Up;
-			break;
-	}
-
-*/
-
-
-//	if (true) { //TODO - PIXELMOVE
-	if (Player::game_config.allow_pixel_movement.Get()){
+	if (Player::game_config.allow_pixel_movement.Get()) {
 		int dx = Input::IsPressed(Input::RIGHT) - Input::IsPressed(Input::LEFT);
 		int dy = Input::IsPressed(Input::DOWN) - Input::IsPressed(Input::UP);
 
 		int dir8 = 5 + dx - dy * 3;
 
-//		switch (dir8) {
-        switch (GetInputDirection()) {          // This is the only code from pixelmovement that I had to change - LK
-		case 2:
-			move_dir = Down;
-			break;
-		case 4:
-			move_dir = Left;
-			break;
-		case 6:
-			move_dir = Right;
-			break;
-		case 8:
-			move_dir = Up;
-			break;
-		case 1:
-			move_dir = DownLeft;
-			break;
-		case 3:
-			move_dir = DownRight;
-			break;
-		case 7:
-			move_dir = UpLeft;
-			break;
-		case 9:
-			move_dir = UpRight;
-			break;
+		switch (dir8) {
+			case 2:
+				move_dir = Down;
+				break;
+			case 4:
+				move_dir = Left;
+				break;
+			case 6:
+				move_dir = Right;
+				break;
+			case 8:
+				move_dir = Up;
+				break;
+			case 1:
+				move_dir = DownLeft;
+				break;
+			case 3:
+				move_dir = DownRight;
+				break;
+			case 7:
+				move_dir = UpLeft;
+				break;
+			case 9:
+				move_dir = UpRight;
+				break;
 		}
-
-
-//      switch (Input::dir4) {
-		switch (Input::dir8) {
-		case 2:
-			move_dir = Down;
-			break;
-		case 4:
-			move_dir = Left;
-			break;
-		case 6:
-			move_dir = Right;
-			break;
-		case 8:
-			move_dir = Up;
-			break;
-        case 1:
-			move_dir = DownLeft;
-			break;
-		case 3:
-			move_dir = DownRight;
-			break;
-		case 7:
-			move_dir = UpLeft;
-			break;
-		case 9:
-			move_dir = UpRight;
-			break;
+	} else {
+		switch (Input::dir4) {
+			case 2:
+				move_dir = Down;
+				break;
+			case 4:
+				move_dir = Left;
+				break;
+			case 6:
+				move_dir = Right;
+				break;
+			case 8:
+				move_dir = Up;
+				break;
 		}
-}
-	else {
-        switch (Input::dir4) {
-		case 2:
-			move_dir = Down;
-			break;
-		case 4:
-			move_dir = Left;
-			break;
-		case 6:
-			move_dir = Right;
-			break;
-		case 8:
-			move_dir = Up;
-			break;
 	}
 
-	}
-
-
-
-//	if (move_dir >= 0) {
-
-	if (move_dir >= 0 && ((doomMoveType <= 0 || doomMoveType == 2) && doomWait <= 0)) {
-
+	if (move_dir >= 0) {
 		SetThrough((Player::debug_flag && Input::IsPressed(Input::DEBUG_THROUGH)) || data()->move_route_through);
-
-		if (doomMoveType == 0) {
-
-			static const int turn_speed[] = { 64, 32, 24, 16, 12, 8 };
-			static const int move_speed[] = { 16, 8, 6, 4, 3, 2 };
-
-			if (move_dir == Left) {
-				if (Input::IsPressed(Input::SHIFT)) {
-					int d = GetDirection();
-					Turn90DegreeLeft();
-					Move(GetDirection());
-					doomWait = move_speed[GetMoveSpeed() - 1];
-					int left_x = Game_Map::XwithDirection(GetX(), d);
-					int left_y = Game_Map::YwithDirection(GetY(), d);
-                    CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, left_x, left_y, false);
-
-					SetDirection(d);
-
-                } else if (Player::game_config.allow_pixel_movement.Get()) {
-			// NEW: Smooth continuous turning for pixel movement
-
-                    SetFacing(GetDirection());
-					doomWait = turn_speed[GetMoveSpeed() - 1];//1 << (1 + GetMoveSpeed());
-
-                    int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-					int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-					CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched}, front_x, front_y, false);
-                    CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_collision }, false);
-
-
-                } else {
-					Turn90DegreeLeft();
-					SetFacing(GetDirection());
-					doomWait = turn_speed[GetMoveSpeed() - 1];//1 << (1 + GetMoveSpeed());
-				}
-			}
-			else if (move_dir == Right) {
-
-				if (Input::IsPressed(Input::SHIFT)) {
-					int d = GetDirection();
-					Turn90DegreeRight();
-					Move(GetDirection());
-					doomWait = move_speed[GetMoveSpeed() - 1];
-                    int right_x = Game_Map::XwithDirection(GetX(), d);
-					int right_y = Game_Map::YwithDirection(GetY(), d);
-                    CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, right_x, right_y, false);
-
-					SetDirection(d);
-				} else if (Player::game_config.allow_pixel_movement.Get()) {
-			// NEW: Smooth continuous turning for pixel movement
-                    SetFacing(GetDirection());
-					doomWait = turn_speed[GetMoveSpeed() - 1];//1 << (1 + GetMoveSpeed());
-
-                    int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-					int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-					CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched}, front_x, front_y, false);
-                    CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_collision }, false);
-
-
-                } else {
-					Turn90DegreeRight();
-					SetFacing(GetDirection());
-					doomWait = turn_speed[GetMoveSpeed() - 1];
-				}
-
-			}
-			else if (move_dir == Up) {
-
-				Move(GetDirection());
-				doomWait = move_speed[GetMoveSpeed() - 1];
-
-			}
-			else if (move_dir == Down) {
-				if (Input::IsPressed(Input::SHIFT) || Player::game_config.allow_pixel_movement.Get() ) {
-					int d = GetDirection();
-					Turn180Degree();
-					Move(GetDirection());
-					int back_x = Game_Map::XwithDirection(GetX(), d);
-					int back_y = Game_Map::YwithDirection(GetY(), d);
-                    CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, back_x, back_y, false);
-
-					doomWait = move_speed[GetMoveSpeed() - 1];
-					SetDirection(d);
-												}
-
-				else {
-					Turn180Degree();
-					SetFacing(GetDirection());
-					doomWait = turn_speed[GetMoveSpeed() - 1];
-				}
-
-			}
-
-
-//		- END: CORRECTED Continuous Movement Logic ---
-		} else {
-			Move(move_dir);
-
-
-		}
-
-
+		Move(move_dir);
 		ResetThrough();
-//		if (IsStopping()) {
+		if (IsStopping()) {
 			int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
 			int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-            int self_x = GetX();
-            int self_y = GetY();
-            int self_dir = GetDirection();
-
-        	int front_id = Game_Map::CheckEvent(front_x, front_y);
-
-
 			CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, false);
-
-
-
-//	}
-
-//	if (IsStopping()) {             // This was preventing activating events while moving		if (Input::IsTriggered(Input::DECISION)) {
-
 		}
-//		return;
-//	}
+	}
 
-
-//	if (IsStopping()) {
+	if (IsStopping()) {
 		if (Input::IsTriggered(Input::DECISION)) {
 			if (!GetOnOffVehicle()) {
 				CheckActionEvent();
 			}
-//		}
+		}
 		return;
 	}
 
@@ -611,17 +415,6 @@ void Game_Player::UpdateNextMovementAction() {
 	}
 	UpdateEncounterSteps();
 }
-
-
-
-int Game_Player::GetInputDirection() {
-
-        return Game_Map::GetMoveDirection(Input::dir8);
-        return Game_Map::GetMoveDirection(Input::dir4);
-        // This is the only part of Mode7 I had to change - LK
-}
-
-
 
 void Game_Player::UpdateMovement(int amount) {
 	const bool was_jumping = IsJumping();
@@ -637,8 +430,7 @@ void Game_Player::UpdateMovement(int amount) {
 }
 
 void Game_Player::Update() {
-
-// PIXELMOVE: Handle the smooth, multi-frame transition for boarding/unboarding.
+	// PIXELMOVE: Handle the smooth, multi-frame transition for boarding/unboarding.
 	if (Player::game_config.allow_pixel_movement.Get() && IsBoardingOrUnboarding()) {
 		if (data()->boarding) {
 			Game_Vehicle* vehicle = GetVehicle();
@@ -665,25 +457,24 @@ void Game_Player::Update() {
 		return;
 	}
 
-
 	Game_Character::Update();
 	if (IsStopping()) {
-	if (!Player::game_config.allow_pixel_movement.Get()) {
-		if (data()->boarding) {
-			// Boarding completed
-			data()->aboard = true;
-			data()->boarding = false;
-			// Note: RPG_RT ignores the lock_facing flag here!
-			SetFacing(Left);
+		if (!Player::game_config.allow_pixel_movement.Get()) {
+			if (data()->boarding) {
+				// Boarding completed
+				data()->aboard = true;
+				data()->boarding = false;
+				// Note: RPG_RT ignores the lock_facing flag here!
+				SetFacing(Left);
 
-			auto* vehicle = GetVehicle();
-			SetMoveSpeed(vehicle->GetMoveSpeed());
+				auto* vehicle = GetVehicle();
+				SetMoveSpeed(vehicle->GetMoveSpeed());
+			}
+			if (data()->unboarding) {
+				// Unboarding completed
+				data()->unboarding = false;
+			}
 		}
-		if (data()->unboarding) {
-			// Unboarding completed
-			data()->unboarding = false;
-		}
-	}
 	}
 
 	auto* vehicle = GetVehicle();
@@ -702,26 +493,6 @@ void Game_Player::Update() {
 		if (Input::IsTriggered(Input::CANCEL)) {
 			SetMenuCalling(true);
 		}
-
-		if (Input::IsPressed(Input::PLUS)) {
-			Game_Map::RotateMode7(200);
-		}
-		if (Input::IsPressed(Input::MINUS)) {
-			Game_Map::RotateMode7(-200);
-		}
-		if (Input::IsPressed(Input::N1)) {
-			Game_Map::TiltMode7(-100);
-		}
-		if (Input::IsPressed(Input::N3)) {
-			Game_Map::TiltMode7(100);
-		}
-		if (Input::IsPressed(Input::N5)) {
-			Game_Map::RotateTowardsMode7(0, 20);
-			Game_Map::TiltTowardsMode7(6000, 20);
-		}
-
-
-
 	}
 }
 
@@ -732,7 +503,7 @@ bool Game_Player::CheckActionEvent() {
 
 	bool result = false;
 
-    int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
+	int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
 	int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 
 	// Check for "Action Key" on events in front of the player (Same as Hero layer)
@@ -742,19 +513,19 @@ bool Game_Player::CheckActionEvent() {
 	result |= CheckEventTriggerHere({lcf::rpg::EventPage::Trigger_action}, true);
 
 	// Counter tile logic
-		// Counter tile loop stops only if you talk to an action event.
-		bool got_action = result;
-		for (int i = 0; !got_action && i < 3; ++i) {
-			if (!Game_Map::IsCounter(front_x, front_y)) {
-				break;
-			}
-
-			front_x = Game_Map::XwithDirection(front_x, GetDirection());
-			front_y = Game_Map::YwithDirection(front_y, GetDirection());
-
-			got_action |= CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_action}, front_x, front_y, true);
+	// Counter tile loop stops only if you talk to an action event.
+	bool got_action = result;
+	for (int i = 0; !got_action && i < 3; ++i) {
+		if (!Game_Map::IsCounter(front_x, front_y)) {
+			break;
 		}
-		result |= got_action;
+
+		front_x = Game_Map::XwithDirection(front_x, GetDirection());
+		front_y = Game_Map::YwithDirection(front_y, GetDirection());
+
+		got_action |= CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_action}, front_x, front_y, true);
+	}
+	result |= got_action;
 
 	return result || got_action;
 }
@@ -766,7 +537,7 @@ bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_d
 
 	bool result = false;
 
-/*
+	/*
 	for (auto& ev: Game_Map::GetEvents()) {
 		const auto trigger = ev.GetTrigger();
 		if (ev.IsActive()
@@ -779,51 +550,46 @@ bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_d
 			result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 		}
 	}
+	*/
 
-*/
+	int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
+	int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 
-        int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-        int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-
-
-//	if (true) {
+	//if (true) {
 	if (Player::game_config.allow_pixel_movement.Get()) {
-
 		c2Circle self;
 		c2Circle other;
 
 		self.p = c2V(real_x, real_y); // Use the float position
-        self.r = 0.3f; // See Part 2 below for explanation of this change
-        other.r = 0.4f;
+		self.r = 0.3f; // See Part 2 below for explanation of this change
+		other.r = 0.4f;
 
-    for (auto& ev : Game_Map::GetEvents()) {
-        const auto trigger = ev.GetTrigger();
-		other.p = c2V(static_cast<float>(ev.GetX()), static_cast<float>(ev.GetY()));
-		if (ev.IsActive()
-			&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
-			&& trigger >= 0
-			&& triggers[trigger]
-			&& c2CircletoCircle(self, other)) {
-			SetEncounterCalling(false);
-            result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
+		for (auto& ev : Game_Map::GetEvents()) {
+			const auto trigger = ev.GetTrigger();
+			other.p = c2V(static_cast<float>(ev.GetX()), static_cast<float>(ev.GetY()));
+			if (ev.IsActive()
+				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
+				&& trigger >= 0
+				&& triggers[trigger]
+				&& c2CircletoCircle(self, other)) {
+				SetEncounterCalling(false);
+				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
+			}
 		}
-	}
-} else { // Standard tile-based logic
-    for (auto& ev : Game_Map::GetEvents()) {
-		const auto trigger = ev.GetTrigger();
-		if (ev.IsActive()
-			&& ev.GetX() == GetX()
-			&& ev.GetY() == GetY()
-			&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
-			&& trigger >= 0
-			&& triggers[trigger]) {
-			SetEncounterCalling(false);
-            result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
+	} else { // Standard tile-based logic
+		for (auto& ev : Game_Map::GetEvents()) {
+			const auto trigger = ev.GetTrigger();
+			if (ev.IsActive()
+				&& ev.GetX() == GetX()
+				&& ev.GetY() == GetY()
+				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
+				&& trigger >= 0
+				&& triggers[trigger]) {
+				SetEncounterCalling(false);
+				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
 		}
 	} // END - PIXELMOVE
-
-
 
 	return result;
 }
@@ -902,7 +668,6 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 }
 
 void Game_Player::ResetGraphic() {
-
 	auto* actor = Main_Data::game_party->GetActor(0);
 	if (actor == nullptr) {
 		SetSpriteGraphic("", 0);
@@ -914,7 +679,6 @@ void Game_Player::ResetGraphic() {
 	SetTransparency(actor->GetSpriteTransparency());
 
 	Output::Debug("player.name: {}", GetSpriteName()); // TODO - PIXELMOVE
-
 }
 
 bool Game_Player::GetOnOffVehicle() {
@@ -926,144 +690,144 @@ bool Game_Player::GetOnOffVehicle() {
 }
 
 bool Game_Player::GetOnVehicle() {
-    assert(!IsDirectionDiagonal(GetDirection()));
-    assert(!IsAboard());
+	assert(!IsDirectionDiagonal(GetDirection()));
+	assert(!IsAboard());
 
-    auto* vehicle = Game_Map::GetVehicle(Game_Vehicle::Airship);
+	auto* vehicle = Game_Map::GetVehicle(Game_Vehicle::Airship);
 
-    if (vehicle->IsInPosition(GetX(), GetY()) && IsStopping() && vehicle->IsStopping()) {
-        data()->vehicle = Game_Vehicle::Airship;
-        data()->aboard = true;
-        SetFacing(Left);
-        data()->preboard_move_speed = GetMoveSpeed();
-        SetMoveSpeed(vehicle->GetMoveSpeed());
-        vehicle->StartAscent();
-        Main_Data::game_player->SetFlying(vehicle->IsFlying());
-    } else {
-        const auto front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-        const auto front_y = Game_Map::YwithDirection(GetY(), GetDirection());
+	if (vehicle->IsInPosition(GetX(), GetY()) && IsStopping() && vehicle->IsStopping()) {
+		data()->vehicle = Game_Vehicle::Airship;
+		data()->aboard = true;
+		SetFacing(Left);
+		data()->preboard_move_speed = GetMoveSpeed();
+		SetMoveSpeed(vehicle->GetMoveSpeed());
+		vehicle->StartAscent();
+		Main_Data::game_player->SetFlying(vehicle->IsFlying());
+	} else {
+		const auto front_x = Game_Map::XwithDirection(GetX(), GetDirection());
+		const auto front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 
-        vehicle = Game_Map::GetVehicle(Game_Vehicle::Ship);
-        if (!vehicle->IsInPosition(front_x, front_y)) {
-            vehicle = Game_Map::GetVehicle(Game_Vehicle::Boat);
-            if (!vehicle->IsInPosition(front_x, front_y)) {
-                return false;
-            }
-        }
+		vehicle = Game_Map::GetVehicle(Game_Vehicle::Ship);
+		if (!vehicle->IsInPosition(front_x, front_y)) {
+			vehicle = Game_Map::GetVehicle(Game_Vehicle::Boat);
+			if (!vehicle->IsInPosition(front_x, front_y)) {
+				return false;
+			}
+		}
 
-        if (!Game_Map::CanEmbarkShip(*this, front_x, front_y)) {
-            return false;
-        }
+		if (!Game_Map::CanEmbarkShip(*this, front_x, front_y)) {
+			return false;
+		}
 
-        // MODIFIED:
-        if (Player::game_config.allow_pixel_movement.Get()) {
-            // Force player to vehicle's position.
-            // RPG_RT vehicles are 1x1, so we snap to the center of the vehicle's tile.
-            real_x = vehicle->real_x;
-            real_y = vehicle->real_y;
-            SetX(static_cast<int>(round(real_x)));
-            SetY(static_cast<int>(round(real_y)));
+		// MODIFIED:
+		if (Player::game_config.allow_pixel_movement.Get()) {
+			// Force player to vehicle's position.
+			// RPG_RT vehicles are 1x1, so we snap to the center of the vehicle's tile.
+			real_x = vehicle->real_x;
+			real_y = vehicle->real_y;
+			SetX(static_cast<int>(round(real_x)));
+			SetY(static_cast<int>(round(real_y)));
 
-            // ADDED: Force camera update to new position instantly
-            Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
-            Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
+			// ADDED: Force camera update to new position instantly
+			Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
+			Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
 
-            // Instant boarding, no need for boarding flag update logic in Update()
-            data()->boarding = true;    // if this is false, the player just moves onto the water tile! We could use this for a swimming effector surfing effect possibly.
-        } else {
-            SetThrough(true);
-            Move(GetDirection());
-            ResetThrough();
-            data()->boarding = true;
-        }
+			// Instant boarding, no need for boarding flag update logic in Update()
+			data()->boarding = true; // if this is false, the player just moves onto the water tile! We could use this for a swimming effector surfing effect possibly.
+		} else {
+			SetThrough(true);
+			Move(GetDirection());
+			ResetThrough();
+			data()->boarding = true;
+		}
 
-        data()->vehicle = vehicle->GetVehicleType();
-        data()->preboard_move_speed = GetMoveSpeed();
-    }
+		data()->vehicle = vehicle->GetVehicleType();
+		data()->preboard_move_speed = GetMoveSpeed();
+	}
 
-    Main_Data::game_system->SetBeforeVehicleMusic(Main_Data::game_system->GetCurrentBGM());
-    Main_Data::game_system->BgmPlay(vehicle->GetBGM());
-    return true;
+	Main_Data::game_system->SetBeforeVehicleMusic(Main_Data::game_system->GetCurrentBGM());
+	Main_Data::game_system->BgmPlay(vehicle->GetBGM());
+	return true;
 }
 
 bool Game_Player::GetOffVehicle() {
-    assert(!IsDirectionDiagonal(GetDirection()));
-    assert(IsAboard());
+	assert(!IsDirectionDiagonal(GetDirection()));
+	assert(IsAboard());
 
-    auto* vehicle = GetVehicle();
-    if (!vehicle) {
-        return false;
-    }
+	auto* vehicle = GetVehicle();
+	if (!vehicle) {
+		return false;
+	}
 
-    if (InAirship()) {
-        if (vehicle->IsAscendingOrDescending()) {
-            return false;
-        }
-        SetFacing(Left);
-        vehicle->StartDescent();
-        return true;
-    }
+	if (InAirship()) {
+		if (vehicle->IsAscendingOrDescending()) {
+			return false;
+		}
+		SetFacing(Left);
+		vehicle->StartDescent();
+		return true;
+	}
 
-    const auto front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-    const auto front_y = Game_Map::YwithDirection(GetY(), GetDirection());
+	const auto front_x = Game_Map::XwithDirection(GetX(), GetDirection());
+	const auto front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 
-    if (!Game_Map::CanDisembarkShip(*this, front_x, front_y)) {
-        return false;
-    }
+	if (!Game_Map::CanDisembarkShip(*this, front_x, front_y)) {
+		return false;
+	}
 
-    vehicle->SetDefaultDirection();
-    data()->aboard = false;
-    SetMoveSpeed(data()->preboard_move_speed);
-    data()->unboarding = true;
+	vehicle->SetDefaultDirection();
+	data()->aboard = false;
+	SetMoveSpeed(data()->preboard_move_speed);
+	data()->unboarding = true;
 
-    // MODIFIED:
-    if (Player::game_config.allow_pixel_movement.Get()) {
-        // Manually calculate target coordinate (16px = 1.0f tile unit)
-        // and force position update to avoid SetThrough/Move overloading issues.
-        float dest_x = real_x;
-        float dest_y = real_y;
+	// MODIFIED:
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		// Manually calculate target coordinate (16px = 1.0f tile unit)
+		// and force position update to avoid SetThrough/Move overloading issues.
+		float dest_x = real_x;
+		float dest_y = real_y;
 
-        switch (GetDirection()) {
-            case Up:    dest_y -= 1.0f; break;
-            case Down:  dest_y += 1.0f; break;
-            case Left:  dest_x -= 1.0f; break;
-            case Right: dest_x += 1.0f; break;
-        }
+		switch (GetDirection()) {
+			case Up:    dest_y -= 1.0f; break;
+			case Down:  dest_y += 1.0f; break;
+			case Left:  dest_x -= 1.0f; break;
+			case Right: dest_x += 1.0f; break;
+		}
 
-        // Handle Map Looping for the destination
-        if (Game_Map::LoopHorizontal()) {
-            float width = static_cast<float>(Game_Map::GetTilesX());
-            if (dest_x < 0) dest_x += width;
-            else if (dest_x >= width) dest_x -= width;
-        }
+		// Handle Map Looping for the destination
+		if (Game_Map::LoopHorizontal()) {
+			float width = static_cast<float>(Game_Map::GetTilesX());
+			if (dest_x < 0) dest_x += width;
+			else if (dest_x >= width) dest_x -= width;
+		}
 
-        if (Game_Map::LoopVertical()) {
-            float height = static_cast<float>(Game_Map::GetTilesY());
-            if (dest_y < 0) dest_y += height;
-            else if (dest_y >= height) dest_y -= height;
-        }
+		if (Game_Map::LoopVertical()) {
+			float height = static_cast<float>(Game_Map::GetTilesY());
+			if (dest_y < 0) dest_y += height;
+			else if (dest_y >= height) dest_y -= height;
+		}
 
-        // Apply Position
-        real_x = dest_x;
-        real_y = dest_y;
-        SetX(static_cast<int>(round(real_x)));
-        SetY(static_cast<int>(round(real_y)));
+		// Apply Position
+		real_x = dest_x;
+		real_y = dest_y;
+		SetX(static_cast<int>(round(real_x)));
+		SetY(static_cast<int>(round(real_y)));
 
-        // ADDED: Force camera update to new position instantly
-        Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
-        Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
+		// ADDED: Force camera update to new position instantly
+		Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
+		Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
 
-        // Since we moved instantly, we are done unboarding.
-        data()->unboarding = false;
-    } else {
-        SetThrough(true);
-        Move(GetDirection());
-        ResetThrough();
-    }
+		// Since we moved instantly, we are done unboarding.
+		data()->unboarding = false;
+	} else {
+		SetThrough(true);
+		Move(GetDirection());
+		ResetThrough();
+	}
 
-    data()->vehicle = 0;
-    Main_Data::game_system->BgmPlay(Main_Data::game_system->GetBeforeVehicleMusic());
-    return true;
+	data()->vehicle = 0;
+	Main_Data::game_system->BgmPlay(Main_Data::game_system->GetBeforeVehicleMusic());
+	return true;
 }
 
 void Game_Player::ForceGetOffVehicle() {
@@ -1162,7 +926,7 @@ void Game_Player::UpdateEncounterSteps() {
 		return;
 	}
 
-	if(IsFlying()) {
+	if (IsFlying()) {
 		return;
 	}
 

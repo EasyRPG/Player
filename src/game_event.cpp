@@ -45,18 +45,16 @@ Game_Event::Game_Event(int map_id, const lcf::rpg::Event* event) :
 	SetX(event->x);
 	SetY(event->y);
 
-//	if (true) {
-    if (Player::game_config.allow_pixel_movement.Get()){            //TODO - PIXELMOVE
+	//if (true) {
+	if (Player::game_config.allow_pixel_movement.Get()) { //TODO - PIXELMOVE
 		real_x = (float)GetX();
 		real_y = (float)GetY();
 		//Output::Warning("Event Pos = {}x{}", real_x, real_y);
-	}// END - PIXELMOVE
-
+	} // END - PIXELMOVE
 
 	RefreshPage();
 
 	Output::Debug("event[{}].name: {}", data()->ID, GetSpriteName()); //TODO - PIXELMOVE
-
 }
 
 void Game_Event::SanitizeData() {
@@ -105,12 +103,11 @@ void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save)
 		}
 	}
 
-//  if (true) {
-    if (Player::game_config.allow_pixel_movement.Get()){            // TODO - PIXELMOVE
+	//if (true) {
+	if (Player::game_config.allow_pixel_movement.Get()) { // TODO - PIXELMOVE
 		real_x = (float)GetX();
 		real_y = (float)GetY();
 	} // END - PIXELMOVE
-
 }
 
 lcf::rpg::SaveMapEvent Game_Event::GetSaveData() const {
@@ -333,7 +330,6 @@ lcf::rpg::EventPage::Trigger Game_Event::GetTrigger() const {
 	return static_cast<lcf::rpg::EventPage::Trigger>(trigger);
 }
 
-
 bool Game_Event::ScheduleForegroundExecution(bool by_decision_key, bool face_player) {
 	// RPG_RT always resets this everytime this function is called, whether successful or not
 	data()->triggered_by_decision_key = by_decision_key;
@@ -488,12 +484,12 @@ void Game_Event::MoveTypeRandom() {
 		return;
 	}
 
-/*
+	/*
 	Move(GetDirection());
-*/
+	*/
 
-//	if (true) { // TODO - PIXELMOVE
-    if (Player::game_config.allow_pixel_movement.Get()){
+	//if (true) { // TODO - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
 		c2v target = c2V(
 			round(real_x + GetDxFromDirection(GetDirection())),
 			round(real_y + GetDyFromDirection(GetDirection()))
@@ -504,8 +500,6 @@ void Game_Event::MoveTypeRandom() {
 	else {
 		Move(GetDirection());
 	} // END - PIXELMOVE
-
-
 
 	if (IsStopping()) {
 		if (IsWaitingForegroundExecution() || (GetStopCount() >= GetMaxStopCount() + 60)) {
@@ -571,7 +565,7 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 
 	const auto prev_dir = GetDirection();
 
-    /*
+	/*
 	int dir = 0;
 	if (!in_sight) {
 		dir = Rand::GetRandomNumber(0, 3);
@@ -589,11 +583,10 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 	}
 
 	Move(dir);
-    */
+	*/
 
-
-//	if (true) {
-    if (Player::game_config.allow_pixel_movement.Get()){ //TODO - PIXELMOVE
+	//if (true) {
+	if (Player::game_config.allow_pixel_movement.Get()) { //TODO - PIXELMOVE
 		int dir = 0;
 		int draw = 0;
 		c2v target;
@@ -651,9 +644,6 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 
 		Move(dir);
 	} // END - PIXEL MOVE
-
-
-
 
 	if (IsStopping()) {
 		if (IsWaitingForegroundExecution() || (GetStopCount() >= GetMaxStopCount() + 60)) {
@@ -720,4 +710,3 @@ const lcf::rpg::EventPage* Game_Event::GetPage(int page) const {
 const lcf::rpg::EventPage *Game_Event::GetActivePage() const {
 	return page;
 }
-

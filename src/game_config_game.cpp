@@ -240,7 +240,7 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 		patch_override = true;
 	}
 
-    if (allow_pixel_movement.FromIni(ini)) {
+	if (allow_pixel_movement.FromIni(ini)) {
 		patch_override = true;
 	}
 
