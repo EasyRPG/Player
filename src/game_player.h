@@ -27,6 +27,8 @@
 #include <lcf/rpg/savepartylocation.h>
 #include <lcf/flag_set.h>
 
+#include "game_vehicle.h"
+
 class Game_Vehicle;
 using Game_PlayerBase = Game_CharacterDataStorage<lcf::rpg::SavePartyLocation>;
 
@@ -91,6 +93,49 @@ public:
 	void ForceGetOffVehicle();
 	int GetVehicleType() const;
 	Game_Vehicle* GetVehicle() const;
+	/**
+	 * Sets an explicit vehicle collision override mode for the player.
+	 *
+	 * @param type Game_Vehicle::Boat, Ship, Airship, or None to restore normal walking.
+	 */
+	void SetVehicleCollisionOverride(Game_Vehicle::Type type);
+	Game_Vehicle::Type GetVehicleCollisionOverride() const;
+
+	/**
+	 * Starts or stops flying mode on the player (without raising/lowering altitude).
+	 *
+	 * @param flying Whether the player is flying.
+	 */
+	void SetCustomFlying(bool flying);
+
+	int GetScreenY(bool apply_jump = true) const override;
+
+	/** Starts animated airship-style takeoff for the player. */
+	void StartCustomAscent();
+
+	/** @return true if the player has custom airship elevation enabled. */
+	bool HasCustomAirshipAltitude() const { return custom_airship_altitude; }
+
+	/** Starts animated airship-style landing for the player. */
+	void StartCustomDescent();
+
+	/** @return true if the player is currently ascending. */
+	bool IsAscending() const { return remaining_ascent > 0; }
+
+	/** @return true if the player is currently descending. */
+	bool IsDescending() const { return remaining_descent > 0; }
+
+	/** @return true if the player is ascending or descending. */
+	bool IsAscendingOrDescending() const { return IsAscending() || IsDescending(); }
+
+	/** @return vertical pixel altitude while flying. */
+	int GetAltitude() const;
+
+	/** Starts animated airship-style landing into water for the player. */
+	void StartCustomDescentToWater(Game_Vehicle::Type water_type = Game_Vehicle::None);
+
+	/** Immediately lands the player into water with the specified vehicle mode. */
+	void LandInWater(Game_Vehicle::Type water_type);
 
 	/**
 	 * Set the menu callling flag
@@ -169,6 +214,14 @@ private:
 	bool GetOffVehicle();
 	bool UpdateAirship();
 	void UpdateVehicleActions();
+	Game_Vehicle::Type vehicle_collision_override = Game_Vehicle::None;
+	bool AnimateCustomAscentDescent();
+	bool custom_airship_altitude = false;
+	bool descend_to_water = false;
+	Game_Vehicle::Type descend_water_type = Game_Vehicle::None;
+
+	int remaining_ascent = 0;
+	int remaining_descent = 0;
 
 	TeleportTarget teleport_target;
 	int last_encounter_idx = 0;

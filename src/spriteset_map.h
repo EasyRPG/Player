@@ -35,6 +35,8 @@ class FileRequestAsync;
 class DrawableList;
 struct FileRequestResult;
 
+class Game_Event;
+
 /**
  * Spriteset_Map class.
  */
@@ -102,6 +104,8 @@ public:
 	/** @return y offset for the rendering of the tilemap and events */
 	int GetRenderOy() const;
 
+	void EnsureAirshipShadowSprite(Game_Event* event);
+
 protected:
 	std::unique_ptr<Tilemap> tilemap;
 	std::unique_ptr<Plane> panorama;
@@ -114,8 +118,7 @@ protected:
 	std::unique_ptr<Frame> frame;
 
 	void CreateSprite(Game_Character* character, bool create_x_clone, bool create_y_clone);
-	void CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone);
-
+	void CreateAirshipShadowSprite(bool create_x_clone, bool create_y_clone, Game_Event* event = nullptr);
 	void OnTilemapSpriteReady(FileRequestResult*);
 	void OnPanoramaSpriteReady(FileRequestResult* result);
 

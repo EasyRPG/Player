@@ -43,6 +43,8 @@
 #include <cmath>
 #include "scene_gameover.h"
 
+#include "game_vehicle.h"
+
 Game_Player::Game_Player(): Game_PlayerBase(Player)
 {
 	SetDirection(lcf::rpg::EventPage::Direction_down);
@@ -53,6 +55,14 @@ Game_Player::Game_Player(): Game_PlayerBase(Player)
 void Game_Player::SetSaveData(lcf::rpg::SavePartyLocation save)
 {
 	*data() = std::move(save);
+
+	remaining_ascent = 0;
+	remaining_descent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	if (IsFlying() && !InVehicle()) {
+		vehicle_collision_override = Game_Vehicle::Airship;
+	}
 
 	SanitizeData("Party");
 
@@ -150,6 +160,8 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 		data()->pan_current_y = GetDefaultPanY();
 		maniac_pan_current_x = static_cast<double>(GetDefaultPanX());
 		maniac_pan_current_y = static_cast<double>(GetDefaultPanY());
+		remaining_ascent = 0;
+		remaining_descent = 0;
 
 		ResetAnimation();
 
@@ -276,6 +288,11 @@ bool Game_Player::UpdateAirship() {
 				Main_Data::game_system->BgmPlay(Main_Data::game_system->GetBeforeVehicleMusic());
 			}
 
+			return true;
+		}
+	}
+	if (!InVehicle() && IsFlying()) {
+		if (AnimateCustomAscentDescent()) {
 			return true;
 		}
 	}
@@ -953,4 +970,145 @@ void Game_Player::UpdatePan() {
 
 bool Game_Player::TriggerEventAt(int x, int y, bool triggered_by_decision_key, bool face_player) {
 	return CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_action }, x, y, triggered_by_decision_key, face_player);
+}
+
+void Game_Player::SetVehicleCollisionOverride(Game_Vehicle::Type type) {
+	vehicle_collision_override = type;
+	if (type != Game_Vehicle::Airship && IsFlying()) {
+		custom_airship_altitude = false;
+		remaining_ascent = 0;
+		remaining_descent = 0;
+		descend_to_water = false;
+		descend_water_type = Game_Vehicle::None;
+		SetFlying(false);
+	}
+}
+
+Game_Vehicle::Type Game_Player::GetVehicleCollisionOverride() const {
+	// If the player is actually aboard an RPG Maker vehicle, respect that first
+	if (IsAboard() || InVehicle()) {
+		return static_cast<Game_Vehicle::Type>(data()->vehicle);
+	}
+
+	// For Airship mode, only use Airship collision if the player is actively flying
+	if (vehicle_collision_override == Game_Vehicle::Airship) {
+		return IsFlying() ? Game_Vehicle::Airship : Game_Vehicle::None;
+	}
+
+	return vehicle_collision_override;
+}
+
+void Game_Player::SetCustomFlying(bool flying) {
+	custom_airship_altitude = false;
+	remaining_ascent = 0;
+	remaining_descent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	SetFlying(flying);
+	if (flying) {
+		vehicle_collision_override = Game_Vehicle::Airship;
+	} else if (vehicle_collision_override == Game_Vehicle::Airship) {
+		vehicle_collision_override = Game_Vehicle::None;
+	}
+}
+
+void Game_Player::StartCustomAscent() {
+	if (InVehicle() || IsAboard() || IsBoardingOrUnboarding()) {
+		return;
+	}
+	if (IsFlying() || IsAscending()) {
+		return;
+	}
+	SetCustomFlying(true);
+	custom_airship_altitude = true;
+	remaining_ascent = SCREEN_TILE_SIZE;
+}
+
+void Game_Player::StartCustomDescent() {
+	if (InVehicle() || IsAboard() || IsBoardingOrUnboarding()) {
+		return;
+	}
+	if (!IsFlying() || IsDescending()) {
+		return;
+	}
+	remaining_ascent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	remaining_descent = SCREEN_TILE_SIZE;
+}
+
+void Game_Player::StartCustomDescentToWater(Game_Vehicle::Type water_type) {
+	if (InVehicle() || IsAboard() || IsBoardingOrUnboarding()) {
+		return;
+	}
+	if (!IsFlying() || IsDescending()) {
+		return;
+	}
+	remaining_ascent = 0;
+	descend_to_water = true;
+	descend_water_type = water_type;
+	remaining_descent = SCREEN_TILE_SIZE;
+}
+
+void Game_Player::LandInWater(Game_Vehicle::Type water_type) {
+	SetCustomFlying(false);
+	SetVehicleCollisionOverride(water_type);
+}
+
+int Game_Player::GetAltitude() const {
+	if (InAirship()) {
+		auto* vehicle = GetVehicle();
+		return vehicle ? vehicle->GetAltitude() : 0;
+	}
+	if (!IsFlying() || !custom_airship_altitude) {
+		return 0;
+	} else if (IsAscending()) {
+		return (SCREEN_TILE_SIZE - remaining_ascent) / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else if (IsDescending()) {
+		return remaining_descent / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else {
+		return TILE_SIZE;
+	}
+}
+
+int Game_Player::GetScreenY(bool apply_jump) const {
+	if (apply_jump && !InVehicle()) {
+		return Game_Character::GetScreenY(apply_jump) - GetAltitude();
+	}
+	return Game_Character::GetScreenY(apply_jump);
+}
+
+
+bool Game_Player::AnimateCustomAscentDescent() {
+	if (IsAscending()) {
+		remaining_ascent -= 8;
+		return true;
+	} else if (IsDescending()) {
+		remaining_descent -= 8;
+		if (!IsDescending()) {
+			if (descend_to_water) {
+				auto landed_mode = Game_Map::CanLandInWater(GetX(), GetY(), descend_water_type);
+				descend_to_water = false;
+				descend_water_type = Game_Vehicle::None;
+				if (landed_mode != Game_Vehicle::None) {
+					LandInWater(landed_mode);
+				} else if (custom_airship_altitude) {
+					SetCustomFlying(false);
+					StartCustomAscent();
+				}
+			} else {
+				bool had_altitude = custom_airship_altitude;
+				SetCustomFlying(false);
+				if (!Game_Map::CanLandAirship(GetX(), GetY())) {
+					if (had_altitude) {
+						StartCustomAscent();
+					} else {
+						SetCustomFlying(true);
+					}
+				}
+			}
+		}
+		return true;
+	}
+	return false;
 }

@@ -23,6 +23,7 @@
 #include <string>
 #include <vector>
 #include "game_character.h"
+#include "game_vehicle.h"
 #include <lcf/rpg/event.h>
 #include <lcf/rpg/savemapevent.h>
 #include "game_interpreter_debug.h"
@@ -57,6 +58,7 @@ public:
 	 */
 	/** @{ */
 	Drawable::Z_t GetScreenZ(int x_offset, int y_offset) const override;
+	int GetScreenY(bool apply_jump = true) const override;
 	bool Move(int dir) override;
 	void UpdateNextMovementAction() override;
 	bool IsVisible() const override;
@@ -80,6 +82,73 @@ public:
 	 * @return event name.
 	 */
 	std::string_view GetName() const;
+
+/**
+	 * Gets the vehicle type override based on the event's name tag
+	 * ([BOAT], [SHIP], or [AIRSHIP]).
+	 *
+	 * @return vehicle type, or Game_Vehicle::None for normal walking.
+	 */
+	Game_Vehicle::Type GetVehicleType() const;
+
+	/**
+	 * Checks if the event has [Airship] in its name.
+	 *
+	 * @return true if event has [Airship] tag.
+	 */
+	bool IsAirshipEvent() const;
+
+	/**
+	 * Starts or stops flying mode on the event (without raising/lowering altitude).
+	 *
+	 * @param flying Whether the event is flying.
+	 */
+	void SetCustomFlying(bool flying);
+
+	/** @return true if the event has custom airship elevation enabled. */
+	bool HasCustomAirshipAltitude() const;
+
+	/** Starts airship ascent animation and sets flying state. */
+	void StartAscent();
+
+	/** Starts airship descent animation. */
+	void StartDescent();
+
+	/** @return true if event is currently ascending. */
+	bool IsAscending() const;
+
+	/** @return true if event is currently descending. */
+	bool IsDescending() const;
+
+	/** @return true if event is ascending or descending. */
+	bool IsAscendingOrDescending() const;
+
+	/** @return vertical pixel altitude while flying. */
+	int GetAltitude() const;
+
+	/** @return true if the event can land at its current coordinates. */
+	bool CanLand() const;
+
+	/** Starts airship descent animation into water. */
+	void StartDescentToWater(Game_Vehicle::Type water_type = Game_Vehicle::None);
+
+	/** @return Game_Vehicle::Boat or Ship if the event can land in water here, else None. */
+	Game_Vehicle::Type CanLandInWater(Game_Vehicle::Type water_type = Game_Vehicle::None) const;
+
+	/** Immediately lands the event into water with the specified vehicle mode. */
+	void LandInWater(Game_Vehicle::Type water_type);
+
+	/**
+	 * Sets the vehicle type override at runtime.
+	 *
+	 * @param type The vehicle type to assign.
+	 */
+	void SetVehicleType(Game_Vehicle::Type type);
+
+	/**
+	 * Clears the runtime override, reverting to checking the event name.
+	 */
+	void ResetVehicleType();
 
 	/** Clears waiting_execution flag */
 	void ClearWaitingForegroundExecution();
@@ -216,9 +285,20 @@ private:
 
 	void CheckCollisonOnMoveFailure();
 
+	bool descend_to_water = false;
+	Game_Vehicle::Type descend_water_type = Game_Vehicle::None;
+	Game_Vehicle::Type landed_vehicle_type = Game_Vehicle::None;
+
+	bool AnimateAscentDescent();
+	bool custom_airship_altitude = false;
+	int remaining_ascent = 0;
+	int remaining_descent = 0;
+
 	const lcf::rpg::Event* event = nullptr;
 	const lcf::rpg::EventPage* page = nullptr;
 	std::unique_ptr<Game_Interpreter_Map> interpreter;
+
+	std::optional<Game_Vehicle::Type> vehicle_type_override;
 
 	friend class Game_Interpreter_Inspector;
 };
@@ -229,6 +309,22 @@ inline int Game_Event::GetNumPages() const {
 
 inline bool Game_Event::IsVisible() const {
 	return GetActivePage() != nullptr && Game_Character::IsVisible();
+}
+
+inline bool Game_Event::IsAscending() const {
+	return remaining_ascent > 0;
+}
+
+inline bool Game_Event::IsDescending() const {
+	return remaining_descent > 0;
+}
+
+inline bool Game_Event::IsAscendingOrDescending() const {
+	return IsAscending() || IsDescending();
+}
+
+inline bool Game_Event::HasCustomAirshipAltitude() const {
+	return custom_airship_altitude;
 }
 
 #endif
