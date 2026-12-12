@@ -137,11 +137,11 @@ void Game_Vehicle::SyncWithRider(const Game_Character* rider) {
 	SetFacing(rider->GetFacing());
 	SetRemainingStep(rider->GetRemainingStep());
 
-//      if (true) { // TODO - PIXELMOVE
-        if (Player::game_config.allow_pixel_movement.Get()) {
+//		if (true) { // TODO - PIXELMOVE
+		if (Player::game_config.allow_pixel_movement.Get()) {
 		real_x = rider->real_x;
 		real_y = rider->real_y;
-        } // END - PIXELMOVE
+		} // END - PIXELMOVE
 
 
 
