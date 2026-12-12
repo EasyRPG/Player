@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.18...3.31 FATAL_ERROR)
+cmake_minimum_required(VERSION 3.22...4.4 FATAL_ERROR)
 
 project(EasyRPG_Player VERSION 0.8.1
 	DESCRIPTION "Interpreter for RPG Maker 2000/2003 games"
@@ -111,6 +111,12 @@ add_library(${PROJECT_NAME} OBJECT
 	src/drawable_mgr.h
 	src/dynrpg_easyrpg.cpp
 	src/dynrpg_easyrpg.h
+	src/dynrpg_params.cpp
+	src/dynrpg_params.h
+	src/dynrpg_particle_v1.cpp
+	src/dynrpg_particle_v1.h
+	src/dynrpg_particle_v2.cpp
+	src/dynrpg_particle_v2.h
 	src/dynrpg_textplugin.cpp
 	src/dynrpg_textplugin.h
 	src/enemyai.cpp
@@ -170,6 +176,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/game_config.h
 	src/game_config_game.cpp
 	src/game_config_game.h
+	src/game_constants.h
+	src/game_constants.cpp
 	src/game_destiny.cpp
 	src/game_destiny.h
 	src/game_dynrpg.cpp
@@ -401,6 +409,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/version.h
 	src/weather.cpp
 	src/weather.h
+	src/window.cpp
+	src/window.h
 	src/window_about.cpp
 	src/window_about.h
 	src/window_actorinfo.cpp
@@ -421,7 +431,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/window_command.h
 	src/window_command_horizontal.cpp
 	src/window_command_horizontal.h
-	src/window.cpp
+	src/window_debug_picture.cpp
+	src/window_debug_picture.h
 	src/window_equip.cpp
 	src/window_equip.h
 	src/window_equipitem.cpp
@@ -434,7 +445,6 @@ add_library(${PROJECT_NAME} OBJECT
 	src/window_gamelist.h
 	src/window_gold.cpp
 	src/window_gold.h
-	src/window.h
 	src/window_help.cpp
 	src/window_help.h
 	src/window_import_progress.cpp
@@ -550,7 +560,7 @@ elseif(AMIGA)
 elseif(PS4)
 	set(PLAYER_TARGET_PLATFORM "SDL2" CACHE STRING "Platform to compile for.")
 else()
-	set(PLAYER_TARGET_PLATFORM "SDL2" CACHE STRING "Platform to compile for. Options: SDL3 SDL2 SDL1 libretro")
+	set(PLAYER_TARGET_PLATFORM "SDL3" CACHE STRING "Platform to compile for. Options: SDL3 SDL2 SDL1 libretro")
 	set_property(CACHE PLAYER_TARGET_PLATFORM PROPERTY STRINGS SDL3 SDL2 SDL1 libretro)
 endif()
 set(PLAYER_BUILD_EXECUTABLE ON)
@@ -576,11 +586,16 @@ if(PLAYER_TARGET_PLATFORM STREQUAL "SDL3")
 	target_compile_definitions(${PROJECT_NAME} PUBLIC USE_SDL=3)
 
 	player_find_package(NAME SDL3
+		VERSION 3.4.0
 		TARGET SDL3::SDL3
 		REQUIRED)
 
 	if(ANDROID)
 		set(PLAYER_BUILD_EXECUTABLE OFF)
+	endif()
+
+	if(WIN32)
+		target_link_libraries(${PROJECT_NAME} "Dwmapi")
 	endif()
 elseif(PLAYER_TARGET_PLATFORM STREQUAL "SDL2")
 	target_sources(${PROJECT_NAME} PRIVATE
@@ -636,7 +651,7 @@ elseif(PLAYER_TARGET_PLATFORM STREQUAL "SDL1")
 		USE_SDL=1
 		EASYRPG_CONFIG_NAME="config_sdl1.ini")
 elseif(PLAYER_TARGET_PLATFORM STREQUAL "libretro")
-	target_compile_definitions(${PROJECT_NAME} PUBLIC PLAYER_UI=LibretroUi USE_LIBRETRO=1)
+	target_compile_definitions(${PROJECT_NAME} PUBLIC PLAYER_UI=LibretroUi USE_LIBRETRO)
 	set(PLAYER_BUILD_EXECUTABLE OFF)
 	add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/builds/libretro)
 	target_link_libraries(${PROJECT_NAME} retro_common)
@@ -746,7 +761,7 @@ elseif(PLAYER_AUDIO_BACKEND STREQUAL "AESND")
 	target_sources(${PROJECT_NAME} PRIVATE
 		src/platform/wii/audio.cpp
 		src/platform/wii/audio.h)
-	target_compile_definitions(${PROJECT_NAME} PUBLIC AUDIO_AESND=1)
+	target_compile_definitions(${PROJECT_NAME} PUBLIC AUDIO_AESND)
 elseif(PLAYER_AUDIO_BACKEND STREQUAL ${PLAYER_TARGET_PLATFORM})
 
 elseif(PLAYER_AUDIO_BACKEND STREQUAL "OFF")
@@ -863,16 +878,8 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
 endif()
 
 # Endianess check
-if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.20)
-	if(CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
-		target_compile_definitions(${PROJECT_NAME} PRIVATE WORDS_BIGENDIAN=1)
-	endif()
-else()
-	include(TestBigEndian)
-	test_big_endian(WORDS_BIGENDIAN)
-	if(WORDS_BIGENDIAN)
-		target_compile_definitions(${PROJECT_NAME} PRIVATE WORDS_BIGENDIAN=1)
-	endif()
+if(CMAKE_CXX_BYTE_ORDER STREQUAL "BIG_ENDIAN")
+	target_compile_definitions(${PROJECT_NAME} PRIVATE WORDS_BIGENDIAN)
 endif()
 
 # App Icon (for macOS)
@@ -1057,18 +1064,14 @@ if(PLAYER_HAS_AUDIO)
 	set(PLAYER_AUDIO_RESAMPLER "Auto" CACHE STRING "Audio resampler to use. Options: Auto speexdsp samplerate OFF")
 	set_property(CACHE PLAYER_AUDIO_RESAMPLER PROPERTY STRINGS Auto speexdsp samplerate OFF)
 
-	if(PLAYER_AUDIO_RESAMPLER STREQUAL "Auto")
-		set(PLAYER_AUDIO_RESAMPLER_IS_AUTO ON)
-	endif()
-
 	cmake_dependent_option(PLAYER_WITH_SPEEXDSP
 		"Use speexdsp as resampler when available." ON
-		"PLAYER_HAS_AUDIO;PLAYER_AUDIO_RESAMPLER_IS_AUTO" OFF)
+		[[PLAYER_AUDIO_RESAMPLER STREQUAL "Auto"]] OFF)
 	cmake_dependent_option(PLAYER_WITH_SAMPLERATE
 		"Use libsamplerate as resampler when available." ON
-		"PLAYER_HAS_AUDIO;PLAYER_AUDIO_RESAMPLER_IS_AUTO" OFF)
+		[[PLAYER_AUDIO_RESAMPLER STREQUAL "Auto"]] OFF)
 
-	if(PLAYER_AUDIO_RESAMPLER_IS_AUTO)
+	if(PLAYER_AUDIO_RESAMPLER STREQUAL "Auto")
 		player_find_package(NAME speexdsp
 			CONDITION PLAYER_WITH_SPEEXDSP
 			DEFINITION HAVE_LIBSPEEXDSP
@@ -1238,9 +1241,9 @@ if(PLAYER_BUILD_EXECUTABLE AND ${PLAYER_TARGET_PLATFORM} MATCHES "^SDL.*$" AND N
 
 		set_property(TARGET ${EXE_NAME} PROPERTY LINK_FLAGS
 			"-sALLOW_MEMORY_GROWTH -sMINIFY_HTML=0 -sMODULARIZE -sEXPORT_NAME=createEasyRpgPlayer \
-			 -sEXIT_RUNTIME --bind --pre-js ${PLAYER_JS_PREJS} --post-js ${PLAYER_JS_POSTJS} \
+			 -sEXIT_RUNTIME=0 --bind --pre-js ${PLAYER_JS_PREJS} --post-js ${PLAYER_JS_POSTJS} \
 			 -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=['$autoResumeAudioContext','$dynCall'] \
-			 -sEXPORTED_RUNTIME_METHODS=['FS'] \
+			 -sEXPORTED_RUNTIME_METHODS=['FS','HEAPU8'] \
 			 -sEXPORTED_FUNCTIONS=_main,_malloc,_free")
 		set_source_files_properties("src/platform/sdl/main.cpp" PROPERTIES
 			OBJECT_DEPENDS "${PLAYER_JS_PREJS};${PLAYER_JS_POSTJS};${PLAYER_JS_SHELL}")
@@ -1442,6 +1445,8 @@ else() # library
 			src/platform/libretro/audio.h
 			src/platform/libretro/clock.cpp
 			src/platform/libretro/clock.h
+			src/platform/libretro/filesystem_libretro.cpp
+			src/platform/libretro/filesystem_libretro.h
 			src/platform/libretro/input_buttons.cpp
 			src/platform/libretro/ui.cpp
 			src/platform/libretro/ui.h

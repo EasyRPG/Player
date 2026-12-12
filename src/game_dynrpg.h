@@ -20,6 +20,7 @@
 
 #include <cstdint>
 #include <locale>
+#include <optional>
 #include <vector>
 #include <sstream>
 #include <string>
@@ -27,10 +28,11 @@
 #include <unordered_map>
 #include "output.h"
 #include "utils.h"
+#include <lcf/rpg/eventcommand.h>
 
 // Headers
 namespace lcf::rpg {
-	class EventCommand;
+	class SaveEventExecFrame;
 }
 
 class DynRpgPlugin;
@@ -45,6 +47,18 @@ namespace DynRpg {
 
 	std::string ParseVarArg(std::string_view func_name, dyn_arg_list args, int index, bool& parse_okay);
 	std::string ParseCommand(std::string command, std::vector<std::string>& params);
+
+	/**
+	 * Strips the file extension from a path passed to a plugin.
+	 *
+	 * Plugins load their assets with RPG::Image::loadFromFile, which expects a
+	 * complete file name including the extension, while our FileFinder
+	 * looks the name up without one and adds the extension itself.
+	 *
+	 * @param file_name file name as passed to the plugin
+	 * @return file_name without an image extension
+	 */
+	std::string StripImageExtension(std::string file_name);
 
 	namespace detail {
 		template <typename T>
@@ -101,26 +115,48 @@ namespace DynRpg {
 		}
 
 		template <typename Tuple, std::size_t... I>
-		inline void parse_args(std::string_view func_name, dyn_arg_list in, Tuple& value, bool& parse_okay, std::index_sequence<I...>) {
-			(void)std::initializer_list<bool>{parse_arg(func_name, in, I, std::get<I>(value), parse_okay)...};
+		inline void parse_args(std::string_view func_name, dyn_arg_list in, int start_index, Tuple& value, bool& parse_okay, std::index_sequence<I...>) {
+			(void)std::initializer_list<bool>{parse_arg(func_name, in, start_index + static_cast<int>(I), std::get<I>(value), parse_okay)...};
 		}
 	}
 
-
 	template <typename... Targs>
-	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, bool* parse_okay = nullptr) {
+	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, int start_index, bool* parse_okay = nullptr) {
 		std::tuple<Targs...> t;
-		if (args.size() < sizeof...(Targs)) {
+		const size_t available = (start_index >= 0 && static_cast<size_t>(start_index) <= args.size())
+			? args.size() - static_cast<size_t>(start_index) : 0;
+		if (available < sizeof...(Targs)) {
 			if (parse_okay)
 				*parse_okay = false;
-			Output::Warning("{}: Got {} args (needs {} or more)", func_name, args.size(), sizeof...(Targs));
+			Output::Warning("{}: Got {} args (needs {} or more)", func_name, available, sizeof...(Targs));
 			return t;
 		}
 		bool okay = true;
-		detail::parse_args(func_name, args, t, okay, std::make_index_sequence<sizeof...(Targs)>{});
+		detail::parse_args(func_name, args, start_index, t, okay, std::make_index_sequence<sizeof...(Targs)>{});
 		if (parse_okay)
 			*parse_okay = okay;
 		return t;
+	}
+
+	template <typename... Targs>
+	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, bool* parse_okay = nullptr) {
+		return ParseArgs<Targs...>(func_name, args, 0, parse_okay);
+	}
+
+	template <typename Targ>
+	Targ ParseArg(std::string_view func_name, dyn_arg_list args, int index, bool* parse_okay = nullptr) {
+		Targ value{};
+		if (index < 0 || index >= static_cast<int>(args.size())) {
+			Output::Warning("{}: Argument index {} out of range", func_name, index);
+			if (parse_okay)
+				*parse_okay = false;
+			return value;
+		}
+		bool okay = true;
+		detail::parse_arg(func_name, args, index, value, okay);
+		if (parse_okay)
+			*parse_okay = okay;
+		return value;
 	}
 }
 
@@ -134,8 +170,26 @@ public:
 	void Load(int slot);
 	void Save(int slot);
 
+	/**
+	 * DynRPG onEventCommand: called before each event command is executed.
+	 * Plugins (e.g. DynParams) may rewrite the command, like DynRPG plugins
+	 * rewrite the script line in RPG_RT. The rewritten command replaces the
+	 * current command of the frame.
+	 *
+	 * @param interpreter interpreter running the command
+	 * @param frame its current frame, at the command about to be executed
+	 * @return the command as it was before a plugin rewrote it, none when
+	 *   unchanged. DynRPG restores it once the command was executed.
+	 */
+	std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame);
+
+	/** @return raw text of the DynRPG comment being invoked (e.g. "@func 1, 2") */
+	std::string_view GetCurrentComment() const { return current_comment; }
+
 private:
 	friend DynRpg::EasyRpgPlugin;
+
+	std::string current_comment;
 
 	bool Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter = nullptr);
 	void InitPlugins();
@@ -163,6 +217,12 @@ public:
 	virtual void Update() {}
 	virtual void Load(const std::vector<uint8_t>&) {}
 	virtual std::vector<uint8_t> Save() { return {}; }
+	/**
+	 * DynRPG onEventCommand, see Game_DynRpg::OnEventCommand
+	 *
+	 * @return the rewritten command, none to leave it unchanged
+	 */
+	virtual std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter&, lcf::rpg::SaveEventExecFrame&) { return {}; }
 
 protected:
 	Game_DynRpg& instance;

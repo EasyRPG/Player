@@ -20,6 +20,7 @@
 #include <ctime>
 #include <iomanip>
 #include <iostream>
+#include <lcf/scope_guard.h>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -28,6 +29,7 @@
 #include "async_handler.h"
 #include "game_dynrpg.h"
 #include "filefinder.h"
+#include "cache.h"
 #include "game_destiny.h"
 #include "game_map.h"
 #include "game_event.h"
@@ -46,7 +48,11 @@
 #include "game_interpreter_control_variables.h"
 #include "game_windows.h"
 #include "json_helper.h"
+#include "lcf/rpg/savepicture.h"
 #include "maniac_patch.h"
+#include "memory_management.h"
+#include "pixel_format.h"
+#include "options.h"
 #include "spriteset_map.h"
 #include "sprite_character.h"
 #include "scene_gameover.h"
@@ -69,6 +75,8 @@
 #include "transition.h"
 #include "baseui.h"
 #include "algo.h"
+#include "sprite_picture.h"
+#include "bitmap.h"
 
 using namespace Game_Interpreter_Shared;
 
@@ -87,6 +95,7 @@ Game_Interpreter::~Game_Interpreter() {
 
 // Clear.
 void Game_Interpreter::Clear() {
+	ResetDynRpgFrames(0);
 	_state = {};
 	_keyinput = {};
 	_async_op = {};
@@ -140,6 +149,7 @@ void Game_Interpreter::PushInternal(
 		Main_Data::game_player->SetEncounterCalling(false);
 	}
 
+	ResetDynRpgFrames(_state.stack.size());
 	_state.stack.push_back(std::move(frame));
 }
 
@@ -468,15 +478,19 @@ void Game_Interpreter::Update(bool reset_loop_count) {
 			const int key = _keyinput.CheckInput();
 			Main_Data::game_variables->Set(_keyinput.variable, key);
 			Game_Map::SetNeedRefreshForVarChange(_keyinput.variable);
-			if (key == 0) {
+			RuntimePatches::OnVariableChanged(_keyinput.variable);
+			// Content of KeyInput value might have changed due to a
+			// patch side effect -> Read it again
+			if (Main_Data::game_variables->Get(_keyinput.variable) == 0) {
 				++_keyinput.wait_frames;
 				break;
 			}
 			if (_keyinput.timed) {
 				// 10 per second
 				Main_Data::game_variables->Set(_keyinput.time_variable,
-						(_keyinput.wait_frames * 10) / Game_Clock::GetTargetGameFps());
+						(_keyinput.wait_frames * 10) / DEFAULT_FPS);
 				Game_Map::SetNeedRefreshForVarChange(_keyinput.time_variable);
+				RuntimePatches::OnVariableChanged(_keyinput.time_variable);
 			}
 			_keyinput.wait = false;
 		}
@@ -586,7 +600,7 @@ void Game_Interpreter::SkipToNextConditional(std::initializer_list<Cmd> codes, i
 	}
 
 	for (++index; index < static_cast<int>(list.size()); ++index) {
-		const auto& com = list[index];
+		const auto& com = ResolveEventCommand(list[index]);
 		if (com.indent > indent) {
 			continue;
 		}
@@ -599,8 +613,39 @@ void Game_Interpreter::SkipToNextConditional(std::initializer_list<Cmd> codes, i
 // Execute Command.
 bool Game_Interpreter::ExecuteCommand() {
 	auto& frame = GetFrame();
-	const auto& com = frame.commands[frame.current_command];
-	return ExecuteCommand(com);
+	const int frame_index = static_cast<int>(_state.stack.size()) - 1;
+	const int index = frame.current_command;
+
+	// DynRPG plugins (DynParams) may rewrite the command. Like DynRPG in RPG_RT,
+	// the original is restored once the command was executed, i.e. when another
+	// command runs: a command repeated until it is done stays rewritten.
+	if (_dynrpg_restore && (_dynrpg_restore->frame != frame_index || _dynrpg_restore->index != index)) {
+		RestoreDynRpgCommand();
+	}
+	auto original = Main_Data::game_dynrpg->OnEventCommand(*this, frame);
+	if (original && !_dynrpg_restore) {
+		_dynrpg_restore = DynRpgRestore{frame_index, index, std::move(*original)};
+	}
+
+	return ExecuteCommand(frame.commands[index]);
+}
+
+void Game_Interpreter::RestoreDynRpgCommand() {
+	auto restore = std::move(*_dynrpg_restore);
+	_dynrpg_restore.reset();
+
+	if (restore.frame < static_cast<int>(_state.stack.size())) {
+		auto& commands = _state.stack[restore.frame].commands;
+		if (restore.index < static_cast<int>(commands.size())) {
+			commands[restore.index] = std::move(restore.original);
+		}
+	}
+}
+
+void Game_Interpreter::ResetDynRpgFrames(int first_frame) {
+	if (_dynrpg_restore && _dynrpg_restore->frame >= first_frame) {
+		_dynrpg_restore.reset();
+	}
 }
 
 bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
@@ -804,12 +849,16 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandManiacChangePictureId, 6>(com);
 		case Cmd::Maniac_SetGameOption:
 			return CmdSetup<&Game_Interpreter::CommandManiacSetGameOption, 4>(com);
-		case Cmd::Maniac_ControlStrings:
-			return CmdSetup<&Game_Interpreter::CommandManiacControlStrings, 8>(com);
 		case Cmd::Maniac_CallCommand:
 			return CmdSetup<&Game_Interpreter::CommandManiacCallCommand, 6>(com);
+		case Cmd::Maniac_ControlStrings:
+			return CmdSetup<&Game_Interpreter::CommandManiacControlStrings, 8>(com);
 		case Cmd::Maniac_GetGameInfo:
 			return CmdSetup<&Game_Interpreter::CommandManiacGetGameInfo, 8>(com);
+		case Cmd::Maniac_EditPicture:
+			return CmdSetup<&Game_Interpreter::CommandManiacEditPicture, 8>(com);
+		case Cmd::Maniac_WritePicture:
+			return CmdSetup<&Game_Interpreter::CommandManiacWritePicture, 5>(com);
 		case Cmd::EasyRpg_SetInterpreterFlag:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetInterpreterFlag, 2>(com);
 		case Cmd::EasyRpg_ProcessJson:
@@ -870,17 +919,21 @@ std::vector<std::string> Game_Interpreter::GetChoices(int max_num_choices) {
 	auto& index = frame.current_command;
 
 	// Let's find the choices
-	int current_indent = list[index + 1].indent;
+	if (index + 1 >= static_cast<int>(list.size())) return {};
+
+	int current_indent = ResolveEventCommand(list[index + 1]).indent;
+
 	std::vector<std::string> s_choices;
 	for (int index_temp = index + 1; index_temp < static_cast<int>(list.size()); ++index_temp) {
-		const auto& com = list[index_temp];
+		const auto& com = ResolveEventCommand(list[index_temp]);
+
 		if (com.indent != current_indent) {
 			continue;
 		}
 
 		if (static_cast<Cmd>(com.code) == Cmd::ShowChoiceOption && com.parameters.size() > 0 && com.parameters[0] < max_num_choices) {
 			// Choice found
-			s_choices.push_back(ToString(list[index_temp].string));
+			s_choices.push_back(ToString(com.string));
 		}
 
 		if (static_cast<Cmd>(com.code) == Cmd::ShowChoiceEnd) {
@@ -920,29 +973,38 @@ bool Game_Interpreter::CommandShowMessage(lcf::rpg::EventCommand const& com) { /
 	++index;
 
 	// Check for continued lines via ShowMessage_2
-	while (index < static_cast<int>(list.size()) && static_cast<Cmd>(list[index].code) == Cmd::ShowMessage_2) {
-		// Add second (another) line
-		pm.PushLine(ToString(list[index].string));
-		++index;
+	while (index < static_cast<int>(list.size())) {
+		const auto& next_cmd = ResolveEventCommand(list[index]);
+
+		if (static_cast<Cmd>(next_cmd.code) == Cmd::ShowMessage_2) {
+			pm.PushLine(ToString(next_cmd.string));
+			++index;
+		}
+		else {
+			break;
+		}
 	}
 
 	// Handle Choices or number
 	if (index < static_cast<int>(list.size())) {
 		// If next event command is show choices
-		if (static_cast<Cmd>(list[index].code) == Cmd::ShowChoice) {
+		const auto& next_cmd = ResolveEventCommand(list[index]);
+
+		if (static_cast<Cmd>(next_cmd.code) == Cmd::ShowChoice) {
 			std::vector<std::string> s_choices = GetChoices(4);
 			// If choices fit on screen
 			if (static_cast<int>(s_choices.size()) <= (4 - pm.NumLines())) {
-				pm.SetChoiceCancelType(list[index].parameters[0]);
-				SetupChoices(s_choices, com.indent, pm);
+				pm.SetChoiceCancelType(next_cmd.parameters[0]);
+				SetupChoices(s_choices, next_cmd.indent, pm);
 				++index;
 			}
-		} else if (static_cast<Cmd>(list[index].code) == Cmd::InputNumber) {
-			// If next event command is input number
-			// If input number fits on screen
+		}
+		else if (static_cast<Cmd>(next_cmd.code) == Cmd::InputNumber) {
+			// If next event command is input number and
+			// input number fits on screen
 			if (pm.NumLines() < 4) {
-				int digits = list[index].parameters[0];
-				int variable_id = list[index].parameters[1];
+				int digits = next_cmd.parameters[0];
+				int variable_id = next_cmd.parameters[1];
 				pm.PushNumInput(variable_id, digits);
 				++index;
 			}
@@ -1057,37 +1119,39 @@ bool Game_Interpreter::CommandInputNumber(lcf::rpg::EventCommand const& com) { /
 }
 
 bool Game_Interpreter::CommandControlSwitches(lcf::rpg::EventCommand const& com) { // code 10210
-	{
-		int start, end;
-		bool target_eval_result = DecodeTargetEvaluationMode<
-			/* validate_patches */ true,
-			/* support_range_indirect */ false,
-			/* support_expressions */ false,
-			/* support_bitmask */ false,
-			/* support_scopes */ false
-		>(com, start, end);
-		if (!target_eval_result) {
-			Output::Warning("ControlSwitches: Unsupported target evaluation mode {}", com.parameters[0]);
-			return true;
-		}
+	int start, end;
+	bool target_eval_result = DecodeTargetEvaluationMode<
+		/* validate_patches */ true,
+		/* support_range_indirect */ false,
+		/* support_expressions */ false,
+		/* support_bitmask */ false,
+		/* support_scopes */ false
+	>(com, start, end);
+	if (!target_eval_result) {
+		Output::Warning("ControlSwitches: Unsupported target evaluation mode {}", com.parameters[0]);
+		return true;
+	}
 
-		int val = com.parameters[3];
+	int mode = com.parameters[3];
 
-		if (start == end) {
-			if (val < 2) {
-				Main_Data::game_switches->Set(start, val == 0);
-			} else {
-				Main_Data::game_switches->Flip(start);
-			}
-			Game_Map::SetNeedRefreshForSwitchChange(start);
+	if (start == end) {
+		if (mode == 0 || mode == 1) {
+			Main_Data::game_switches->Set(start, mode == 0);
+		} else if (mode == 2) {
+			Main_Data::game_switches->Flip(start);
 		} else {
-			if (val < 2) {
-				Main_Data::game_switches->SetRange(start, end, val == 0);
-			} else {
-				Main_Data::game_switches->FlipRange(start, end);
-			}
-			Game_Map::SetNeedRefresh(true);
+			Output::Debug("ControlSwitch: Unknown mode {}", mode);
 		}
+		Game_Map::SetNeedRefreshForSwitchChange(start);
+	} else {
+		if (mode == 0 || mode == 1) {
+			Main_Data::game_switches->SetRange(start, end, mode == 0);
+		} else if (mode == 2) {
+			Main_Data::game_switches->FlipRange(start, end);
+		} else {
+			Output::Debug("ControlSwitch: Unknown mode {}", mode);
+		}
+		Game_Map::SetNeedRefresh(true);
 	}
 	return true;
 }
@@ -1178,7 +1242,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 		case 10: {
 			// Switch (Maniac)
 			value = com.parameters[5];
-			if (com.parameters[6] == 1) {
+			if (com.parameters[6] == 0) {
 				value = Main_Data::game_switches->GetInt(value);
 			} else {
 				value = Main_Data::game_switches->GetInt(Main_Data::game_variables->Get(value));
@@ -1267,6 +1331,40 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 			// Expression (Maniac)
 			value = ManiacPatch::ParseExpression(MakeSpan(com.parameters).subspan(6, com.parameters[5]), *this);
 			break;
+		case 22: {
+			// Lerp (Maniac)
+			int mode = com.parameters[5];
+			int arg1 = ValueOrVariableBitfield(mode, 0, com.parameters[6]);
+			int arg2 = ValueOrVariableBitfield(mode, 1, com.parameters[7]);
+			int arg3 = ValueOrVariableBitfield(mode, 2, com.parameters[8]);
+			int arg4 = ValueOrVariableBitfield(mode, 3, com.parameters[9]);
+			value = ControlVariables::Lerp(arg1, arg2, arg3, arg4);
+			break;
+		}
+		case 23: {
+			// ArraySum (Maniac)
+			int mode = com.parameters[5];
+			int arg1 = ValueOrVariableBitfield(mode, 0, com.parameters[6]);
+			int arg2 = ValueOrVariableBitfield(mode, 1, com.parameters[7]);
+			value = ControlVariables::ArraySum(arg1, arg2);
+			break;
+		}
+		case 24: {
+			// ArrayMin (Maniac)
+			int mode = com.parameters[5];
+			int arg1 = ValueOrVariableBitfield(mode, 0, com.parameters[6]);
+			int arg2 = ValueOrVariableBitfield(mode, 1, com.parameters[7]);
+			value = ControlVariables::ArrayMin(arg1, arg2);
+			break;
+		}
+		case 25: {
+			// ArrayMax (Maniac)
+			int mode = com.parameters[5];
+			int arg1 = ValueOrVariableBitfield(mode, 0, com.parameters[6]);
+			int arg2 = ValueOrVariableBitfield(mode, 1, com.parameters[7]);
+			value = ControlVariables::ArrayMax(arg1, arg2);
+			break;
+		}
 		default:
 			Output::Warning("ControlVariables: Unsupported operand {}", operand);
 			return true;
@@ -1330,6 +1428,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 					break;
 			}
 			Game_Map::SetNeedRefreshForVarChange(start);
+			RuntimePatches::OnVariableChanged(start);
 		} else if (com.parameters[4] == 1) {
 			// Multiple variables - Direct variable lookup
 			int var_id = com.parameters[5];
@@ -1369,6 +1468,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 					break;
 			}
 			Game_Map::SetNeedRefresh(true);
+			RuntimePatches::OnVariableRangeChanged(start, end);
 		} else if (com.parameters[4] == 2) {
 			// Multiple variables - Indirect variable lookup
 			int var_id = com.parameters[5];
@@ -1408,6 +1508,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 					break;
 			}
 			Game_Map::SetNeedRefresh(true);
+			RuntimePatches::OnVariableRangeChanged(start, end);
 		} else if (com.parameters[4] == 3) {
 			// Multiple variables - random
 			int rmax = max(com.parameters[5], com.parameters[6]);
@@ -1448,6 +1549,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 					break;
 			}
 			Game_Map::SetNeedRefresh(true);
+			RuntimePatches::OnVariableRangeChanged(start, end);
 		} else {
 			// Multiple variables - constant
 			switch (operation) {
@@ -1486,6 +1588,7 @@ bool Game_Interpreter::CommandControlVariables(lcf::rpg::EventCommand const& com
 					break;
 			}
 			Game_Map::SetNeedRefresh(true);
+			RuntimePatches::OnVariableRangeChanged(start, end);
 		}
 	}
 
@@ -1538,19 +1641,20 @@ std::vector<Game_Actor*> Game_Interpreter::GetActors(int mode, int id) {
 	return actors;
 }
 
-Game_Character* Game_Interpreter::GetCharacter(int event_id, std::string_view origin) const {
+Game_Character* Game_Interpreter::GetCharacter(int event_id, std::string_view origin, bool silent) const {
 	if (event_id == Game_Character::CharThisEvent) {
 		event_id = GetThisEventId();
 		// Is a common event
 		if (event_id == 0) {
 			// With no map parent
+			// Still reported even when "silent" as this would hide a bug
 			Output::Warning("{}: Can't use ThisEvent in common event: Not called from a map event", origin);
 			return nullptr;
 		}
 	}
 
 	Game_Character* ch = Game_Character::GetCharacter(event_id, event_id);
-	if (!ch) {
+	if (!ch && !silent) {
 		Output::Warning("{}: Unknown event with id {}", origin, event_id);
 	}
 	return ch;
@@ -1949,6 +2053,7 @@ bool Game_Interpreter::CommandSimulatedAttack(lcf::rpg::EventCommand const& com)
 
 		if (com.parameters[6] != 0) {
 			Main_Data::game_variables->Set(com.parameters[7], result);
+			RuntimePatches::OnVariableChanged(com.parameters[7]);
 			Game_Map::SetNeedRefresh(true);
 		}
 	}
@@ -2054,6 +2159,13 @@ std::optional<bool> Game_Interpreter::HandleDynRpgScript(const lcf::rpg::EventCo
 			}
 		}
 
+		// DynRPG reads a comment as a whole: its other lines are appended after a
+		// line break and are never commands of their own, even starting with @
+		const bool dynrpg = Player::IsPatchDynRpg();
+		if (dynrpg && com.code == static_cast<int32_t>(Cmd::Comment_2)) {
+			return {};
+		}
+
 		auto& frame = GetFrame();
 		const auto& list = frame.commands;
 		auto& index = frame.current_command;
@@ -2062,13 +2174,16 @@ std::optional<bool> Game_Interpreter::HandleDynRpgScript(const lcf::rpg::EventCo
 
 		// Concat everything that is not another command or a new comment block
 		for (size_t i = index + 1; i < list.size(); ++i) {
-			const auto& cmd = list[i];
-			if (cmd.code == static_cast<uint32_t>(Cmd::Comment_2) &&
-					!cmd.string.empty() && cmd.string[0] != '@') {
-				command += ToString(cmd.string);
-			} else {
+			const auto& cmd = ResolveEventCommand(list[i]);
+			if (cmd.code != static_cast<uint32_t>(Cmd::Comment_2)) {
 				break;
 			}
+			if (dynrpg) {
+				command += "\r\n";
+			} else if (cmd.string.empty() || cmd.string[0] == '@') {
+				break;
+			}
+			command += ToString(cmd.string);
 		}
 
 		return Main_Data::game_dynrpg->Invoke(command, this);
@@ -2199,11 +2314,13 @@ bool Game_Interpreter::CommandChangeVehicleGraphic(lcf::rpg::EventCommand const&
 bool Game_Interpreter::CommandChangeSystemBGM(lcf::rpg::EventCommand const& com) { //code 10660
 	lcf::rpg::Music music;
 	int context = com.parameters[0];
-	music.name = ToString(com.string);
-	music.fadein = com.parameters[1];
-	music.volume = com.parameters[2];
-	music.tempo = com.parameters[3];
-	music.balance = com.parameters[4];
+
+	music.name = ToString(CommandStringOrVariableBitfield(com, 5, 0, 6));
+	music.fadein = ValueOrVariableBitfield(com, 5, 1, 1);
+	music.volume = ValueOrVariableBitfield(com, 5, 2, 2);
+	music.tempo = ValueOrVariableBitfield(com, 5, 3, 3);
+	music.balance = ValueOrVariableBitfield(com, 5, 4, 4);
+
 	Main_Data::game_system->SetSystemBGM(context, std::move(music));
 	return true;
 }
@@ -2211,18 +2328,22 @@ bool Game_Interpreter::CommandChangeSystemBGM(lcf::rpg::EventCommand const& com)
 bool Game_Interpreter::CommandChangeSystemSFX(lcf::rpg::EventCommand const& com) { //code 10670
 	lcf::rpg::Sound sound;
 	int context = com.parameters[0];
-	sound.name = ToString(com.string);
-	sound.volume = com.parameters[1];
-	sound.tempo = com.parameters[2];
-	sound.balance = com.parameters[3];
+
+	sound.name = ToString(CommandStringOrVariableBitfield(com, 4, 0, 5));
+	sound.volume = ValueOrVariableBitfield(com, 4, 1, 1);
+	sound.tempo = ValueOrVariableBitfield(com, 4, 2, 2);
+	sound.balance = ValueOrVariableBitfield(com, 4, 3, 3);
+
 	Main_Data::game_system->SetSystemSE(context, std::move(sound));
 	return true;
 }
 
 bool Game_Interpreter::CommandChangeSystemGraphics(lcf::rpg::EventCommand const& com) { // code 10680
-	Main_Data::game_system->SetSystemGraphic(ToString(CommandStringOrVariable(com, 2, 3)),
-			static_cast<lcf::rpg::System::Stretch>(com.parameters[0]),
-			static_cast<lcf::rpg::System::Font>(com.parameters[1]));
+	std::string name = ToString(CommandStringOrVariableBitfield(com, 2, 0, 3));
+
+	Main_Data::game_system->SetSystemGraphic(name,
+		static_cast<lcf::rpg::System::Stretch>(com.parameters[0]),
+		static_cast<lcf::rpg::System::Font>(com.parameters[1]));
 
 	return true;
 }
@@ -2241,6 +2362,7 @@ bool Game_Interpreter::CommandMemorizeLocation(lcf::rpg::EventCommand const& com
 	Main_Data::game_variables->Set(var_x, player->GetX());
 	Main_Data::game_variables->Set(var_y, player->GetY());
 	Game_Map::SetNeedRefreshForVarChange({var_map_id, var_x, var_y});
+	RuntimePatches::OnVariableChanged({var_map_id, var_x, var_y});
 	return true;
 }
 
@@ -2331,11 +2453,11 @@ bool Game_Interpreter::CommandChangeEventLocation(lcf::rpg::EventCommand const& 
 }
 
 bool Game_Interpreter::CommandTradeEventLocations(lcf::rpg::EventCommand const& com) { // Code 10870
-	int event1_id = com.parameters[0];
-	int event2_id = com.parameters[1];
+	int event1_id = ValueOrVariableBitfield(com, 2, 0, 0);
+	int event2_id = ValueOrVariableBitfield(com, 2, 1, 1);
 
-	Game_Character *event1 = GetCharacter(event1_id, "TradeEventLocations");
-	Game_Character *event2 = GetCharacter(event2_id, "TradeEventLocations");
+	Game_Character *event1 = GetCharacter(event1_id, "TradeEventLocations EV1");
+	Game_Character *event2 = GetCharacter(event2_id, "TradeEventLocations EV2");
 
 	if (event1 != nullptr && event2 != nullptr) {
 		auto m1 = event1->GetMapId();
@@ -2359,6 +2481,7 @@ bool Game_Interpreter::CommandStoreTerrainID(lcf::rpg::EventCommand const& com) 
 	int var_id = com.parameters[3];
 	Main_Data::game_variables->Set(var_id, Game_Map::GetTerrainTag(x, y));
 	Game_Map::SetNeedRefreshForVarChange(var_id);
+	RuntimePatches::OnVariableChanged(var_id);
 	return true;
 }
 
@@ -2369,6 +2492,7 @@ bool Game_Interpreter::CommandStoreEventID(lcf::rpg::EventCommand const& com) { 
 	auto* ev = Game_Map::GetEventAt(x, y, false);
 	Main_Data::game_variables->Set(var_id, ev ? ev->GetId() : 0);
 	Game_Map::SetNeedRefreshForVarChange(var_id);
+	RuntimePatches::OnVariableChanged(var_id);
 	return true;
 }
 
@@ -2798,10 +2922,7 @@ bool Game_Interpreter::CommandShowPicture(lcf::rpg::EventCommand const& com) { /
 			pic_id = ValueOrVariable(com.parameters[17], pic_id);
 		}
 		if (com.parameters[19] != 0) {
-			int var = 0;
-			if (Main_Data::game_variables->IsValid(com.parameters[19])) {
-				var = Main_Data::game_variables->Get(com.parameters[19]);
-			}
+			int var = Main_Data::game_variables->Get(com.parameters[19]);
 			params.name = PicPointerPatch::ReplaceName(params.name, var, com.parameters[18]);
 		}
 
@@ -3254,6 +3375,7 @@ bool Game_Interpreter::CommandKeyInputProc(lcf::rpg::EventCommand const& com) { 
 		// While waiting the variable is reset to 0 each frame.
 		Main_Data::game_variables->Set(var_id, 0);
 		Game_Map::SetNeedRefreshForVarChange(var_id);
+		RuntimePatches::OnVariableChanged(var_id);
 	}
 
 	if (wait && Game_Message::IsMessageActive()) {
@@ -3369,12 +3491,13 @@ bool Game_Interpreter::CommandKeyInputProc(lcf::rpg::EventCommand const& com) { 
 	int key = _keyinput.CheckInput();
 	Main_Data::game_variables->Set(_keyinput.variable, key);
 	Game_Map::SetNeedRefreshForVarChange(_keyinput.variable);
+	RuntimePatches::OnVariableChanged(_keyinput.variable);
 
 	return true;
 }
 
 bool Game_Interpreter::CommandChangeMapTileset(lcf::rpg::EventCommand const& com) { // code 11710
-	int chipset_id = com.parameters[0];
+	int chipset_id = ValueOrVariableBitfield(com, 1, 0, 0);
 
 	if (chipset_id == Game_Map::GetChipset()) {
 		return true;
@@ -3394,13 +3517,15 @@ bool Game_Interpreter::CommandChangeMapTileset(lcf::rpg::EventCommand const& com
 
 bool Game_Interpreter::CommandChangePBG(lcf::rpg::EventCommand const& com) { // code 11720
 	Game_Map::Parallax::Params params;
-	params.name = ToString(com.string);
+	params.name = ToString(CommandStringOrVariableBitfield(com, 6, 0, 7));
+
 	params.scroll_horz = com.parameters[0] != 0;
 	params.scroll_vert = com.parameters[1] != 0;
 	params.scroll_horz_auto = com.parameters[2] != 0;
-	params.scroll_horz_speed = com.parameters[3];
+	params.scroll_horz_speed = ValueOrVariableBitfield(com, 6, 4, 3);
+
 	params.scroll_vert_auto = com.parameters[4] != 0;
-	params.scroll_vert_speed = com.parameters[5];
+	params.scroll_vert_speed = ValueOrVariableBitfield(com, 6, 6, 5);
 
 	Game_Map::Parallax::ChangeBG(params);
 
@@ -3610,9 +3735,14 @@ bool Game_Interpreter::CommandConditionalBranch(lcf::rpg::EventCommand const& co
 			chara_id = ValueOrVariable(com.parameters[3], chara_id);
 		}
 
-		character = GetCharacter(chara_id, "ConditionalBranch");
-		if (character != NULL) {
-			result = character->GetFacing() == com.parameters[2];
+		if (Player::IsPatchManiac() && com.parameters[4] == 1) {
+			// Existance check
+			result = GetCharacter(chara_id, "ConditionalBranch", true) != nullptr;
+		} else {
+			character = GetCharacter(chara_id, "ConditionalBranch");
+			if (character) {
+				result = character->GetFacing() == com.parameters[2];
+			}
 		}
 		break;
 	}
@@ -3773,9 +3903,11 @@ bool Game_Interpreter::CommandJumpToLabel(lcf::rpg::EventCommand const& com) { /
 	int label_id = com.parameters[0];
 
 	for (int idx = 0; (size_t)idx < list.size(); idx++) {
-		if (static_cast<Cmd>(list[idx].code) != Cmd::Label)
+		const auto& next_cmd = ResolveEventCommand(list[idx]);
+
+		if (static_cast<Cmd>(next_cmd.code) != Cmd::Label)
 			continue;
-		if (list[idx].parameters.empty() || list[idx].parameters[0] != label_id)
+		if (next_cmd.parameters.empty() || next_cmd.parameters[0] != label_id)
 			continue;
 		index = idx;
 		break;
@@ -3855,19 +3987,19 @@ bool Game_Interpreter::CommandBreakLoop(lcf::rpg::EventCommand const& /* com */)
 
 	bool has_bug = !Player::IsPatchManiac();
 	if (!has_bug) {
-		SkipToNextConditional({ Cmd::EndLoop }, list[index].indent - 1);
+		SkipToNextConditional({ Cmd::EndLoop }, ResolveEventCommand(list[index]).indent - 1);
 		++index;
 		return true;
 	}
 
 	// This emulates an RPG_RT bug where break loop ignores scopes and
 	// unconditionally jumps to the next EndLoop command.
-	auto pcode = static_cast<Cmd>(list[index].code);
+	auto pcode = static_cast<Cmd>(ResolveEventCommand(list[index]).code);
 	for (++index; index < (int)list.size(); ++index) {
 		if (pcode == Cmd::EndLoop) {
 			break;
 		}
-		pcode = static_cast<Cmd>(list[index].code);
+		pcode = static_cast<Cmd>(ResolveEventCommand(list[index]).code);
 	}
 
 	return true;
@@ -3933,11 +4065,13 @@ bool Game_Interpreter::CommandEndLoop(lcf::rpg::EventCommand const& com) { // co
 
 	// Restart the loop
 	for (int idx = index; idx >= 0; idx--) {
-		if (list[idx].indent > indent)
+		const auto& next_cmd = ResolveEventCommand(list[idx]);
+
+		if (next_cmd.indent > indent)
 			continue;
-		if (list[idx].indent < indent)
+		if (next_cmd.indent < indent)
 			return false;
-		if (static_cast<Cmd>(list[idx].code) != Cmd::Loop)
+		if (static_cast<Cmd>(next_cmd.code) != Cmd::Loop)
 			continue;
 		index = idx;
 		break;
@@ -4205,9 +4339,27 @@ bool Game_Interpreter::CommandManiacGetGameInfo(lcf::rpg::EventCommand const& co
 			Main_Data::game_variables->Set(var + 1, Player::screen_height);
 			break;
 		case 3: // Get pixel info
-			// FIXME: figure out how 'Pixel info' works
-			Output::Warning("GetGameInfo: Option 'Pixel Info' not implemented.");
+		{
+			// [0] Packing: x pos, y pos, width, height
+			int pic_x = ValueOrVariableBitfield(com.parameters[0], 0, com.parameters[3]);
+			int pic_y = ValueOrVariableBitfield(com.parameters[0], 1, com.parameters[4]);
+			int pic_w = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[5]);
+			int pic_h = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[6]);
+			int dst_var_id = com.parameters[7];
+
+			// Bit 0: Ignore Alpha (return 0x00RRGGBB instead of 0xFFRRGGBB)
+			bool ignore_alpha = (com.parameters[2] & 1) != 0;
+
+			// Creates a snapshot of the current frame
+			BitmapRef screen = DisplayUi->CaptureScreen();
+			Rect frame_rect{pic_x, pic_y, pic_w, pic_h};
+
+			if (!ManiacPatch::WritePixelsFromBitmapToVariable(*screen, frame_rect, dst_var_id, ignore_alpha, *Main_Data::game_variables)) {
+				return true;
+			}
+
 			break;
+		}
 		case 4: // Get command interpreter state
 		{
 			// Parameter "Nest" in the English version of Maniacs
@@ -4555,6 +4707,8 @@ bool Game_Interpreter::CommandManiacShowStringPicture(lcf::rpg::EventCommand con
 	params.position_y = ValueOrVariableBitfield(com.parameters[0], 1, com.parameters[3]);
 	params.magnify_width = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[4]);
 	params.top_trans = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[5]);
+	// one transparency for the whole picture: the lower half stayed opaque
+	params.bottom_trans = params.top_trans;
 	params.red = com.parameters[6];
 	params.green = com.parameters[7];
 	params.blue = com.parameters[8];
@@ -4661,7 +4815,31 @@ bool Game_Interpreter::CommandManiacShowStringPicture(lcf::rpg::EventCommand con
 	}
 
 	params.system_name = components[2];
+	uint32_t var_id = 0;
+	auto mode = delims[1] - 1;
+	if (mode > 0) {
+		if (!ManiacPatch::DecodeStringToInt(params.system_name, var_id)) {
+			Output::Warning("ShowStringPic: Bad system name arg (id={}, arg={})", pic_id, components[2]);
+			return true;
+		}
+
+		params.system_name = Main_Data::game_strings->GetWithMode(
+			params.system_name, mode, var_id, *Main_Data::game_variables
+		);
+	}
+
 	text.font_name = components[3];
+	mode = delims[2] - 1;
+	if (mode > 0) {
+		if (!ManiacPatch::DecodeStringToInt(text.font_name, var_id)) {
+			Output::Warning("ShowStringPic: Bad font name arg (id={}, arg={})", pic_id, components[3]);
+			return true;
+		}
+
+		text.font_name = Main_Data::game_strings->GetWithMode(
+			text.font_name, mode, var_id, *Main_Data::game_variables
+		);
+	}
 
 	params.texts = {text};
 
@@ -4680,24 +4858,101 @@ bool Game_Interpreter::CommandManiacGetPictureInfo(lcf::rpg::EventCommand const&
 		return true;
 	}
 
-	int pic_id = ValueOrVariable(com.parameters[0], com.parameters[3]);
-	auto& pic = Main_Data::game_pictures->GetPicture(pic_id);
+	int pic_id = ValueOrVariableBitfield(com.parameters[0], 0, com.parameters[3]);
+	if (pic_id <= 0) {
+		Output::Warning("ManiacGetPictureInfo: Invalid picture ID {}", pic_id);
+		return true;
+	}
 
-	if (pic.IsRequestPending()) {
+	auto* picture = Main_Data::game_pictures->GetPicturePtr(pic_id);
+
+	int info_type = com.parameters[1];
+
+	auto error_handler = lcf::makeScopeGuard([&]() {
+		if (info_type != 3) {
+			// In case of missing image the non-pixel functions set the
+			// output variables to 0
+			Main_Data::game_variables->Set(com.parameters[4], 0);
+			Main_Data::game_variables->Set(com.parameters[5], 0);
+			Main_Data::game_variables->Set(com.parameters[6], 0);
+			Main_Data::game_variables->Set(com.parameters[7], 0);
+
+			for (int i = 4; i <= 7; ++i) {
+				Game_Map::SetNeedRefreshForVarChange(com.parameters[i]);
+			}
+		}
+	});
+
+	if (!picture || !picture->Exists()) {
+		// Disabled as this command can be used to check whether a picture
+		// exists, making this diagnostic very spammy
+		//Output::Debug("ManiacGetPictureInfo: Picture {} does not exist", pic_id);
+		return true;
+	}
+
+	if (picture->IsRequestPending()) {
 		// Cannot do anything useful here without the dimensions
-		pic.MakeRequestImportant();
+		error_handler.Dismiss();
+		picture->MakeRequestImportant();
 		_async_op = AsyncOp::MakeYieldRepeat();
 		return true;
 	}
 
-	const auto& data = pic.data;
+	if (!picture->sprite) {
+		Output::Debug("ManiacGetPictureInfo: Picture {} has no sprite", pic_id);
+		return true;
+	}
 
+	error_handler.Dismiss();
+
+	auto* sprite = picture->sprite.get();
+	sprite->RefreshPictureState();
+
+	const auto& data = picture->data;
+
+	// Type 3: Pixel Data Extraction
+	if (info_type == 3) {
+		auto bitmap = sprite->GetBitmap();
+		// Determine Spritesheet frame
+		auto src_rect = sprite->GetSrcRect();
+
+		// Packing: x pos, y pos, width, height, var_id
+		int pic_x = ValueOrVariableBitfield(com.parameters[0], 1, com.parameters[4]);
+		int pic_y = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[5]);
+		int pic_w = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[6]);
+		int pic_h = ValueOrVariableBitfield(com.parameters[0], 4, com.parameters[7]);
+		int dst_var_id = ValueOrVariableBitfield(com.parameters[0], 5, com.parameters[8]);
+
+		bool apply_effects = (com.parameters[2] & 1) != 0;
+		// Bit 0: Ignore Alpha (return 0x00RRGGBB instead of 0xFFRRGGBB)
+		bool ignore_alpha = (com.parameters[2] & 2) != 0;
+
+		Rect frame_rect = src_rect;
+		frame_rect.width = pic_w;
+		frame_rect.height = pic_h;
+		frame_rect.x += pic_x;
+		frame_rect.y += pic_y;
+
+		if (apply_effects && sprite->IsSpriteEffectActive()) {
+			// .dynamic: Reflect color tone, flash, and other effects
+			bitmap = sprite->RefreshBitmap();
+		}
+
+		if (!ManiacPatch::WritePixelsFromBitmapToVariable(*bitmap, frame_rect, dst_var_id, ignore_alpha, *Main_Data::game_variables)) {
+			return true;
+		}
+
+		Game_Map::SetNeedRefresh(true);
+		return true;
+	}
+
+	// Logic for Info Types 0, 1, 2
 	int x = 0;
 	int y = 0;
-	int width = pic.sprite ? pic.sprite->GetWidth() : 0;
-	int height = pic.sprite ? pic.sprite->GetHeight() : 0;
+	int width = sprite->GetWidth();
+	int height = sprite->GetHeight();
 
-	switch (com.parameters[1]) {
+	switch (info_type) {
 		case 0:
 			x = Utils::RoundTo<int>(data.current_x);
 			y = Utils::RoundTo<int>(data.current_y);
@@ -4714,9 +4969,14 @@ bool Game_Interpreter::CommandManiacGetPictureInfo(lcf::rpg::EventCommand const&
 			width = Utils::RoundTo<int>(width * data.finish_magnify / 100.0);
 			height = Utils::RoundTo<int>(height * data.maniac_finish_magnify_height / 100.0);
 			break;
+		default:
+			Output::Warning("ManiacGetPictureInfo: Unknown info type {}", info_type);
 	}
 
 	switch (com.parameters[2]) {
+		case 0:
+			// X/Y is center
+			break;
 		case 1:
 			// X/Y is top-left corner
 			x -= (width / 2);
@@ -4730,6 +4990,8 @@ bool Game_Interpreter::CommandManiacGetPictureInfo(lcf::rpg::EventCommand const&
 			height += y;
 			break;
 		}
+		default:
+			Output::Warning("ManiacGetPictureInfo: Unknown origin {}", com.parameters[2]);
 	}
 
 	Main_Data::game_variables->Set(com.parameters[4], x);
@@ -4737,7 +4999,9 @@ bool Game_Interpreter::CommandManiacGetPictureInfo(lcf::rpg::EventCommand const&
 	Main_Data::game_variables->Set(com.parameters[6], width);
 	Main_Data::game_variables->Set(com.parameters[7], height);
 
-	Game_Map::SetNeedRefresh(true);
+	for (int i = 4; i <= 7; ++i) {
+		Game_Map::SetNeedRefreshForVarChange(com.parameters[i]);
+	}
 
 	return true;
 }
@@ -4826,6 +5090,38 @@ bool Game_Interpreter::CommandManiacControlVarArray(lcf::rpg::EventCommand const
 			// Shift right
 			Main_Data::game_variables->BitShiftRightArray(target_a, last_target_a, target_b);
 			break;
+		case 16: {
+			// Dereference
+			// Argument order is swapped, left is what to deref and right where to assign to
+			int last_target_b = target_b + length - 1;
+			Main_Data::game_variables->DerefArray(target_b, last_target_b, target_a);
+			break;
+		}
+		case 17:
+			// Sort asc sync
+			Main_Data::game_variables->SortSyncRange(target_a, last_target_a, target_b, true);
+			break;
+		case 18:
+			// Sort desc sync
+			Main_Data::game_variables->SortSyncRange(target_a, last_target_a, target_b, false);
+			break;
+		case 19:
+			// Shuffle sync
+			Main_Data::game_variables->ShuffleSyncRange(target_a, last_target_a, target_b);
+			break;
+		case 20:
+			// Repeat / Fill
+			// target_b evaluates to the scalar value in Repeat
+			Main_Data::game_variables->SetRange(target_a, last_target_a, target_b);
+			break;
+		case 21:
+			// Reverse
+			Main_Data::game_variables->ReverseRange(target_a, last_target_a);
+			break;
+		case 22:
+			// Copy From (effectively SetArray mirrored)
+			Main_Data::game_variables->SetArray(target_a, last_target_a, target_b);
+			break;
 		default:
 			Output::Warning("ManiacControlVarArray: Unknown operation {}", op);
 	}
@@ -4879,7 +5175,7 @@ bool Game_Interpreter::CommandManiacRewriteMap(lcf::rpg::EventCommand const& com
 	}
 
 	int mode = com.parameters[0];
-	//bool is_replace_range = com.parameters[1] != 0; FIXME not implemented
+	bool is_replace_range = com.parameters[1] != 0;
 	bool is_upper_layer = com.parameters[2] != 0;
 
 	int tile_index = ValueOrVariableBitfield(mode, 0, com.parameters[3]);
@@ -4894,16 +5190,19 @@ bool Game_Interpreter::CommandManiacRewriteMap(lcf::rpg::EventCommand const& com
 	if (!scene)
 		return true;
 
-	if (is_upper_layer) {
-		for (auto y = y_start; y < y_start + height; ++y) {
-			for (auto x = x_start; x < x_start + width; ++x) {
-				scene->spriteset->ReplaceUpAt(x, y, tile_index);
+	for (auto y = y_start; y < y_start + height; ++y) {
+		for (auto x = x_start; x < x_start + width; ++x) {
+			int tid = tile_index;
+			if (is_replace_range) {
+				// Calculate offset based on row-major order
+				int var_offset = (y - y_start) * width + (x - x_start);
+				tid = Main_Data::game_variables->Get(tile_index + var_offset);
 			}
-		}
-	} else {
-		for (auto y = y_start; y < y_start + height; ++y) {
-			for (auto x = x_start; x < x_start + width; ++x) {
-				scene->spriteset->ReplaceDownAt(x, y, tile_index, disable_autotile);
+
+			if (is_upper_layer) {
+				scene->spriteset->ReplaceUpAt(x, y, tid);
+			} else {
+				scene->spriteset->ReplaceDownAt(x, y, tid, disable_autotile);
 			}
 		}
 	}
@@ -4969,12 +5268,105 @@ bool Game_Interpreter::CommandManiacControlGlobalSave(lcf::rpg::EventCommand con
 	return true;
 }
 
-bool Game_Interpreter::CommandManiacChangePictureId(lcf::rpg::EventCommand const&) {
+bool Game_Interpreter::CommandManiacChangePictureId(lcf::rpg::EventCommand const& com) {
+	/*
+		TPC Structure Reference:
+		@pic[target1].setId .move(target2, size) .ignoreError
+		@pic[target1].setId .swap(target2, size) .ignoreError
+		@pic[target1].setId .slide(distance, size) .ignoreError
+
+		Parameters:
+		[0] Operation: 0 = Move, 1 = Swap, 2 = Slide
+		[1] Packing:
+			Bits 0-3: Target 1 Mode (0: Const, 1: Var, 2: Indirect)
+			Bits 4-7: Size Mode (0: Const, 1: Var, 2: Indirect)
+			Bits 8-11: Object 2 / Distance Mode (0: Const, 1: Var, 2: Indirect)
+		[2] Target 1 Value
+		[3] Size Value
+		[4] Object 2 / Distance Value
+		[5] Ignore Error (1 = Ignore)
+	*/
+
 	if (!Player::IsPatchManiac()) {
 		return true;
 	}
 
-	Output::Warning("Maniac Patch: Command ChangePictureId not supported");
+	enum class Op {
+		Move,
+		Swap,
+		Slide
+	};
+
+	int op = com.parameters[0];
+	int from_id = ValueOrVariableBitfield(com, 1, 0, 2);
+	int size = ValueOrVariableBitfield(com, 1, 1, 3);
+	int arg = ValueOrVariableBitfield(com, 1, 2, 4); // Target 2 or Distance
+
+	bool ignore_error = com.parameters.size() > 5 && com.parameters[5] != 0;
+
+	if (size <= 0) {
+		return true;
+	}
+
+	auto& pictures = *Main_Data::game_pictures;
+
+	auto checkValidId = [&](int id, const char* msg) {
+		bool valid = id > 0;
+
+		if (!valid) {
+			auto outmsg = fmt::format("Maniac ChangePictureId {}: Invalid Picture ID {}", msg, id);
+			if (ignore_error) {
+				Output::DebugStr(outmsg);
+			} else {
+				Output::WarningStr(outmsg);
+			}
+		}
+
+		return valid;
+	};
+
+	if (op < 0 || op > 2) {
+		Output::Warning("Maniac ChangePictureId: Unknown operation {}", op);
+		return true;
+	}
+
+	auto operation = static_cast<Op>(op);
+
+	if (operation == Op::Slide) {
+		arg = from_id + arg;
+	}
+
+	auto func = (operation == Op::Swap)
+		? &Game_Pictures::SwapPicture
+		: &Game_Pictures::MovePicture;
+
+	for (int i = 0; i < size; ++i) {
+		int idx = i;
+
+		// Handle overlapping ranges
+		if (arg > from_id) {
+			idx = size - 1 - i;
+		}
+
+		int src_id = from_id + idx;
+		int dst_id = arg + idx;
+
+		if (!checkValidId(src_id, (
+			operation == Op::Move ? "Move (Source)" :
+			operation == Op::Swap ? "Swap (Source)" : "Slide (Source)"))) {
+				if (operation == Op::Swap) {
+					// Based on tests swapping with an invalid src is a no-op
+					continue;
+				}
+		}
+
+		checkValidId(dst_id, (
+			operation == Op::Move ? "Move (Dest)" :
+			operation == Op::Swap ? "Swap (Dest)" : "Slide (Dest)"));
+
+		(pictures.*func)(src_id, dst_id);
+	}
+
 	return true;
 }
 
@@ -4983,17 +5375,102 @@ bool Game_Interpreter::CommandManiacSetGameOption(lcf::rpg::EventCommand const& 
 		return true;
 	}
 
-	int operation = com.parameters[1];
-	//int value = ValueOrVariable(com.parameters[0], com.parameters[2]);
+	const auto option_type = com.parameters[1];
 
-	switch (operation) {
-		case 2: // Change Picture Limit (noop, we support arbitrary amount of pictures)
-			break;
-		default:
-			Output::Warning("Maniac SetGameOption: Operation {} not supported", operation);
+	switch (option_type) {
+	case 0: { // .runWhenInactive or .pauseWhenInactive
+		const bool run_when_inactive = (ValueOrVariable(com.parameters[0], com.parameters[2]) != 0);
+
+		if (DisplayUi) {
+			DisplayUi->SetPauseWhenFocusLost(!run_when_inactive);
+		}
+		return true;
 	}
+	case 1: { // FatalMix: .fatal fps, testPlayMode, fastForwardText
+		int fps = ValueOrVariable(com.parameters[0], com.parameters[2]); // Game Speed
+		const int test_play_mode = com.parameters[3] & 3; // 0: Keep, 1: Off, 2: On
+		const bool enable_fast_forward_text = (com.parameters[3] & 16) != 0;
 
-	return true;
+		// Implementation difference: We reset the frame rate when the game ends
+		if (fps > 0) {
+			Game_Clock::SetTargetGameFps(fps);
+		}
+
+		switch (test_play_mode) {
+		case 1:
+			Player::debug_flag = false;
+			break;
+		case 2:
+			Player::debug_flag = true;
+			break;
+		}
+
+		// Implementation difference: We always enable this while in TestPlay mode
+		// This option only configures the behaviour outside of TestPlay
+		Main_Data::game_system->SetFastForwardText(enable_fast_forward_text);
+		return true;
+	}
+	case 2: { // .picLimit limit
+		// Change Picture Limit (noop, we support arbitrary amount of pictures)
+		const int pic_limit = ValueOrVariable(com.parameters[0], com.parameters[2]);
+		Output::Debug("Maniac SetGameOption: Picture Limit set to {}", pic_limit);
+		return true;
+	}
+	case 3: { // .fullFrame, .oneFifth, .oneThird, .oneHalf
+		// Frame Skip
+		const int skip_mode = com.parameters[2];
+		int percentage = 100;
+		switch (skip_mode) {
+			case 1:
+				percentage = 20;
+				break; // 1/5
+			case 2:
+				percentage = 33;
+				break; // 1/3
+			case 3:
+				percentage = 50;
+				break; // 1/2
+		}
+		Player::SetFrameSkip(percentage);
+		return true;
+	}
+	case 4: { // .mouse.disableMsgProcession value
+		// Left Mouse button can continue messages
+		const bool enable_mouse_for_messages = (ValueOrVariable(com.parameters[0], com.parameters[2]) == 0);
+		Main_Data::game_system->SetMessageMouseEnabled(enable_mouse_for_messages);
+		return true;
+	}
+	case 5: { // .btlOrigin position
+		// Battle UI position
+		// 0: center, 1: topLeft, 2: bottomLeft, 3: topRight, 4: bottomRight,
+		// 5: top, 6: bottom, 7: left, 8: right
+		const int battle_origin = com.parameters[2];
+
+		// TODO: This sets the rendering location for the battle scene
+		// Needs modifying all the drawing code in the battle system
+		Output::Warning("Maniac SetGameOption: Reposition Battle UI (position: {}) not implemented.", battle_origin);
+		Main_Data::game_system->SetBattleOrigin(battle_origin);
+		return true;
+	}
+	case 6: { // .animLimit limit
+		// Battle Animation Limit
+		Output::Warning("Maniac SetGameOption: Battle Animation limit not implemented.");
+		return true;
+	}
+	case 7: { // .winFaceSize width, height
+		const int width = ValueOrVariable(com.parameters[0], com.parameters[2]);
+		const int height = ValueOrVariable(com.parameters[0], com.parameters[3]);
+
+		Output::Warning("Maniac SetGameOption: Custom WinFaceSize ({}x{}) not implemented.", width, height);
+		// TODO: Values must be used in OnFaceReady. Maniacs appears to not hardcode 4 faces per line so this needs
+		// further testing
+		Main_Data::game_system->SetMessageFaceSize(width, height);
+		return true;
+	}
+	default:
+		Output::Warning("Maniac SetGameOption: Unknown Operation {}", static_cast<int>(option_type));
+		return true;
+	}
 }
 
 bool Game_Interpreter::CommandManiacControlStrings(lcf::rpg::EventCommand const& com) {
@@ -5290,9 +5767,219 @@ bool Game_Interpreter::CommandManiacControlStrings(lcf::rpg::EventCommand const&
 	return true;
 }
 
-bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& com) {
+bool Game_Interpreter::CommandManiacEditPicture(lcf::rpg::EventCommand const& com) {
 	if (!Player::IsPatchManiac()) {
 		return true;
+	}
+
+	int pic_id = ValueOrVariableBitfield(com.parameters[0], 0, com.parameters[1]);
+	if (pic_id <= 0) {
+		Output::Warning("ManiacEditPicture: Invalid picture ID {}", pic_id);
+		return true;
+	}
+
+	auto* picture = Main_Data::game_pictures->GetPicturePtr(pic_id);
+
+	if (!picture || !picture->Exists()) {
+		Output::Debug("ManiacEditPicture: Picture {} does not exist", pic_id);
+		return true;
+	}
+
+	if (picture->IsRequestPending()) {
+		picture->MakeRequestImportant();
+		_async_op = AsyncOp::MakeYieldRepeat();
+		return true;
+	}
+
+	if (!picture->sprite) {
+		Output::Debug("ManiacEditPicture: Picture {} has no sprite", pic_id);
+		return true;
+	}
+
+	auto* sprite = picture->sprite.get();
+	sprite->RefreshPictureState();
+	Rect src_rect = sprite->GetSrcRect();
+
+	auto bitmap = sprite->GetBitmap();
+
+	BitmapRef writable_bitmap = bitmap;
+
+	if (picture->IsWindowAttached()) {
+		// If this is a Window (String Picture), the visual content is generated by the Window class.
+		// We force a refresh/draw cycle here to ensure we read the actual text/window graphics.
+		const auto& window = Main_Data::game_windows->GetWindow(pic_id);
+		if (window.window) {
+			bitmap->Clear();
+			window.window->Draw(*bitmap);
+		}
+	} else if (picture->IsCanvas()) {
+		// no-op
+	} else {
+		// Must be copied to avoid modifiying the original picture
+		writable_bitmap = Bitmap::Create(*bitmap, bitmap->GetRect(), true);
+		writable_bitmap->SetId(fmt::format("Canvas://{}", bitmap->GetId()));
+		sprite->SetBitmap(writable_bitmap);
+		sprite->SetSrcRect(src_rect);
+	}
+
+	picture->data.name = {};
+	picture->data.easyrpg_type = lcf::rpg::SavePicture::EasyRpgType_canvas;
+
+	// Packing: x pos, y pos, width, height, var_id
+	int pic_x = ValueOrVariableBitfield(com.parameters[0], 1, com.parameters[2]);
+	int pic_y = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[3]);
+	int pic_w = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[4]);
+	int pic_h = ValueOrVariableBitfield(com.parameters[0], 4, com.parameters[5]);
+	int start_var_id = ValueOrVariableBitfield(com.parameters[0], 5, com.parameters[6]);
+
+	int flags = com.parameters[7];
+	// When no flag is set the area is cleared and a OP_OVER blit occurs
+	bool flag_opaq = (flags & 1) != 0; // Blit with OP_SRC
+	bool flag_skip_trans = (flags & 2) != 0; // Blit with OP_OVER
+
+	bool clear_dst = !flag_opaq && !flag_skip_trans;
+	bool ignore_alpha = flag_opaq;
+
+	// Calculate Spritesheet Offset
+	// Operations are relative to the currently active cell
+	Rect frame_rect = src_rect;
+	frame_rect.x += pic_x;
+	frame_rect.y += pic_y;
+	frame_rect.width = pic_w;
+	frame_rect.height = pic_h;
+
+	if (ManiacPatch::WritePixelsFromVariableToBitmap(*writable_bitmap, frame_rect, start_var_id, clear_dst, ignore_alpha, *Main_Data::game_variables)) {
+		sprite->SetDirty(true);
+	}
+
+	return true;
+}
+
+bool Game_Interpreter::CommandManiacWritePicture(lcf::rpg::EventCommand const& com) {
+	if (!Player::IsPatchManiac()) {
+		return true;
+	}
+
+	/*
+	TPC Structure Reference:
+	@img.save .screen .dst "filename"
+	@img.save .pic ID .static/.dynamic .opaq .dst "filename"
+
+	Parameters:
+	[0] Packing:
+		Bits 0-3: Picture ID Mode (0: Const, 1: Var, 2: Indirect)
+		Bits 4-7: Filename Mode (0: Literal, 1: String/Variable)
+	[1] Target Type: 0 = Screen, 1 = Picture
+	[2] Picture ID (Value)
+	[3] Filename ID (Value if not literal)
+	[4] Flags:
+		Bit 0: Dynamic (1) / Static (0)
+		Bit 1: Opaque (1)
+	*/
+
+	int target_type = com.parameters[1];
+
+	std::string filename = ToString(CommandStringOrVariableBitfield(com, 0, 1, 3));
+
+	if (filename.empty()) {
+		Output::Warning("ManiacSaveImage: Filename is empty");
+		return true;
+	}
+
+	// Decode Flags
+	int flags = com.parameters[4];
+	bool apply_effects = (flags & 1) != 0;
+	bool is_opaque = (flags & 2) != 0;
+
+	// Prepare Bitmap
+	BitmapRef bitmap;
+
+	Rect src_rect;
+
+	if (target_type == 0) {
+		// Target: Screen (.screen)
+		bitmap = DisplayUi->CaptureScreen();
+		src_rect = bitmap->GetRect();
+	} else if (target_type == 1) {
+		// Target: Picture (.pic)
+		int pic_id = ValueOrVariableBitfield(com, 0, 0, 2);
+
+		if (pic_id <= 0) {
+			Output::Warning("ManiacWriteImage: Invalid picture ID {}", pic_id);
+			return true;
+		}
+
+		auto* picture = Main_Data::game_pictures->GetPicturePtr(pic_id);
+
+		if (!picture || !picture->Exists()) {
+			Output::Debug("ManiacWriteImage: Picture {} does not exist", pic_id);
+			return true;
+		}
+
+		if (picture->IsRequestPending()) {
+			picture->MakeRequestImportant();
+			_async_op = AsyncOp::MakeYieldRepeat();
+			return true;
+		}
+
+		if (!picture->sprite) {
+			Output::Debug("ManiacWriteImage: Picture {} has no sprite", pic_id);
+			return true;
+		}
+
+		auto& sprite = picture->sprite;
+		sprite->RefreshPictureState();
+
+		bitmap = picture->sprite->GetBitmap();
+
+		// Determine Spritesheet frame
+		src_rect = sprite->GetSrcRect();
+
+		// Retrieve bitmap
+		// Cannot change transparency of images that are not reloadable from a file (window and canvas)
+		// Appears to match Maniacs behaviour
+		if (picture->IsNormalPicture()) {
+			// Fetch picture with correct transparency
+			bitmap = Cache::Picture(picture->data.name, !is_opaque);
+		}
+
+		if (bitmap) {
+			if (apply_effects && sprite->IsSpriteEffectActive()) {
+				// .dynamic: Reflect color tone, flash, and other effects
+				bitmap = sprite->RefreshBitmap();
+			}
+		}
+	} else {
+		Output::Warning("ManiacSaveImage: Unsupported target type {}", target_type);
+		return true;
+	}
+
+	// Save logic
+	if (bitmap) {
+		// Save to disk
+		// Ensure 'filename' has a valid extension (.png).
+		if (!EndsWith(Utils::LowerCase(filename), ".png")) {
+			filename += ".png";
+		}
+
+		auto img_out = FileFinder::OpenWrite(filename);
+		if (img_out) {
+			bitmap->WritePNG(img_out, src_rect);
+			// Not ideal but figuring out the exact cache entry is complicated
+			Cache::Invalidate("Picture");
+		} else {
+			Output::Warning("ManiacSaveImage: Failed to open file for writing: {}", filename);
+		}
+	} else {
+		Output::Debug("ManiacSaveImage: Nothing to save (Target {})", target_type);
+	}
+
+	return true;
+}
+
+const lcf::rpg::EventCommand& Game_Interpreter::ResolveEventCommand(const lcf::rpg::EventCommand& com) {
+	if (static_cast<Cmd>(com.code) != Cmd::Maniac_CallCommand || !Player::IsPatchManiac()) {
+		return com;
 	}
 
 	enum class ProcessingMode {
@@ -5306,10 +5993,13 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 	std::vector<int32_t> values;
 
 	// Create command with basic parameters
-	lcf::rpg::EventCommand cmd;
+	lcf::rpg::EventCommand& cmd = resolved_cmd;
 	cmd.code = ValueOrVariableBitfield(com.parameters[0], 0, com.parameters[1]);
 
 	cmd.string = lcf::DBString(CommandStringOrVariableBitfield(com, 0, 3, 4));
+
+	// Preserve the indentation level so loops and branches can find their pairs
+	cmd.indent = com.indent;
 
 	// Determine processing mode
 	auto processing_mode = static_cast<ProcessingMode>((com.parameters[0] >> 4) & 0b1111);
@@ -5348,14 +6038,15 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 	}
 	default:
 		Output::Warning("Call Command: Unsupported Processing Mode: {}", static_cast<int>(processing_mode));
-		return true;
+		return com;
 	}
 
 	// Finalize command parameters
 	cmd.parameters = lcf::DBArray<int32_t>(values.begin(), values.end());
 
 	// Debug output
-	/*Output::Warning("Processing mode: {}", static_cast<int>(processing_mode));
+	/*
+	Output::Warning("Processing mode: {}", static_cast<int>(processing_mode));
 	Output::Warning("Command code: {}", cmd.code);
 	Output::Warning("Command string: {}", cmd.string);
 	std::string params_str;
@@ -5363,13 +6054,40 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 		params_str += " " + std::to_string(param);
 	}
 	Output::Warning("Command parameters:{}", params_str);
-	Output::Info("--------------------\n");*/
+	Output::Info("--------------------\n");
+	*/
 
-	// Our implementation pushes a new frame containing the command instead of invoking it directly.
-	// This is incompatible to Maniacs but has a better compatibility with our code.
-	Push<ExecutionType::Eval, EventType::None>({ cmd }, GetCurrentEventId(), 0);
+	return cmd;
+}
 
-	return true;
+bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& com) {
+	if (!Player::IsPatchManiac()) {
+		return true;
+	}
+
+	const auto& cmd = ResolveEventCommand(com);
+
+	switch (static_cast<Cmd>(cmd.code)) {
+		case Cmd::JumpToLabel:
+		case Cmd::Label:
+		case Cmd::Loop:
+		case Cmd::BreakLoop:
+		case Cmd::EndLoop:
+		case Cmd::EndEventProcessing:
+		case Cmd::EraseEvent:
+			// Everything that is flow control must (unfortunately) run inside
+			// current frame
+			return ExecuteCommand(cmd);
+		default: {
+			// In all other cases our implementation is incompatible to Maniacs
+			// and pushes a new frame containing the command instead of invoking
+			// it directly. Is safer to do.
+			auto new_cmd = cmd;
+			new_cmd.indent = 0; // reset the indent
+			Push<ExecutionType::Eval, EventType::None>({ new_cmd }, GetCurrentEventId(), 0);
+			return true;
+		}
+	}
 }
 
 bool Game_Interpreter::CommandEasyRpgSetInterpreterFlag(lcf::rpg::EventCommand const& com) {
@@ -5483,6 +6201,7 @@ bool Game_Interpreter::CommandEasyRpgProcessJson(lcf::rpg::EventCommand const& c
 	}
 
 #ifndef HAVE_NLOHMANN_JSON
+	(void)com;
 	Output::Warning("CommandEasyRpgProcessJson: JSON not supported on this platform");
 	return true;
 #else

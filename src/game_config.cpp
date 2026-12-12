@@ -112,11 +112,16 @@ Game_Config Game_Config::Create(CmdlineParser& cp) {
 	cfg.input.gamepad_swap_ab_and_xy.Set(true);
 #endif
 
-#if defined(USE_CUSTOM_FILEBUF) || defined(USE_LIBRETRO)
-	// Disable logging by default on
+#if defined(USE_CUSTOM_FILEBUF) || defined(USE_LIBRETRO) || defined(__EMSCRIPTEN__)
+	// Disable logging to file by default on
 	// - platforms with slow IO or bad FS drivers
 	// - libretro because the frontend handles the logging
+	// - emscripten because this is written to a temporary FS
 	cfg.player.log_enabled.Set(false);
+#endif
+
+#if defined(__EMSCRIPTEN__)
+	cfg.player.screenshot_scale.Set(4);
 #endif
 
 	cp.Rewind();
@@ -346,13 +351,10 @@ Filesystem_Stream::OutputStream& Game_Config::GetLogFileOutput() {
 			return noop_stream;
 		}
 
-#ifndef ANDROID
-		// Make Directory not supported on Android, assume the path exists
 		if (!FileFinder::Root().MakeDirectory(FileFinder::GetPathAndFilename(path).first, true)) {
 			print_err();
 			return noop_stream;
 		}
-#endif
 
 		logging.handle = FileFinder::Root().OpenOutputStream(path, std::ios_base::out | std::ios_base::app);
 
