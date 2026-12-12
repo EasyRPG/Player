@@ -56,8 +56,7 @@ void Sprite_AirshipShadow::RecreateShadow() {
 	GetBitmap()->Blit(0, 0, *system, Rect(128+16,32,16,16), opacity);
 }
 
-void Sprite_AirshipShadow::Draw(Bitmap &dst) {
-
+void Sprite_AirshipShadow::Draw(Bitmap& dst) {
 	if (event) {
 		const int altitude = event->GetAltitude();
 		const int max_altitude = TILE_SIZE;
@@ -72,21 +71,22 @@ void Sprite_AirshipShadow::Draw(Bitmap &dst) {
 	}
 
 	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
-	const int altitude = airship->GetAltitude();
+	const int altitude = Main_Data::game_player->InAirship()
+		? airship->GetAltitude()
+		: Main_Data::game_player->GetAltitude();
 	const int max_altitude = TILE_SIZE;
-	const double opacity = (double)altitude / max_altitude;
-	SetOpacity(opacity * 255);
+	const double opacity = static_cast<double>(altitude) / max_altitude;
+	SetOpacity(static_cast<int>(opacity * (Main_Data::game_player->InAirship() ? 255 : Main_Data::game_player->GetOpacity())));
 
 	SetX(Main_Data::game_player->GetScreenX() + x_offset);
-	SetY(Main_Data::game_player->GetScreenY() + y_offset + Main_Data::game_player->GetJumpHeight());
+	SetY(Main_Data::game_player->GetScreenY(false) + y_offset);
 
 	Sprite::Draw(dst);
 }
 
 void Sprite_AirshipShadow::Update() {
-
 	if (event) {
-		if (!event->IsVisible() || !event->IsFlying()) {
+		if (!event->IsVisible() || !event->IsFlying() || !event->HasCustomAirshipAltitude()) {
 			SetVisible(false);
 			return;
 		}
@@ -97,14 +97,16 @@ void Sprite_AirshipShadow::Update() {
 		return;
 	}
 
-	if (!Main_Data::game_player->InAirship()) {
+	if (!Main_Data::game_player->InAirship() && (!Main_Data::game_player->IsFlying() || !Main_Data::game_player->HasCustomAirshipAltitude() || !Main_Data::game_player->IsVisible())) {
 		SetVisible(false);
 		return;
 	}
 	SetVisible(true);
 
-	Game_Vehicle* airship = Game_Map::GetVehicle(Game_Vehicle::Airship);
+	Game_Character* target = Main_Data::game_player->InAirship()
+		? static_cast<Game_Character*>(Game_Map::GetVehicle(Game_Vehicle::Airship))
+		: static_cast<Game_Character*>(Main_Data::game_player.get());
 
 	// Synchronized with airship priority
-	SetZ(airship->GetScreenZ(x_offset, y_offset) - 1);
+	SetZ(target->GetScreenZ(x_offset, y_offset) - 1);
 }

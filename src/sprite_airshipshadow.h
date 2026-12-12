@@ -37,6 +37,7 @@ public:
 	void Draw(Bitmap& dst) override;
 	void Update();
 	void RecreateShadow();
+	Game_Event* GetEvent() const { return event; }
 
 private:
 	int x_offset = 0;

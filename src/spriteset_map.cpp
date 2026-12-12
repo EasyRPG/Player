@@ -274,6 +274,20 @@ void Spriteset_Map::CreateAirshipShadowSprite(bool create_x_clone, bool create_y
 	}
 }
 
+void Spriteset_Map::EnsureAirshipShadowSprite(Game_Event* event) {
+	if (!event) {
+		return;
+	}
+
+	for (const auto& shadow : airship_shadows) {
+		if (shadow->GetEvent() == event) {
+			return; // Shadow already exists
+		}
+	}
+
+	CreateAirshipShadowSprite(need_x_clone, need_y_clone, event);
+}
+
 void Spriteset_Map::OnTilemapSpriteReady(FileRequestResult*) {
 	if (!Game_Map::GetChipsetName().empty()) {
 		tilemap->SetChipset(Cache::Chipset(Game_Map::GetChipsetName()));

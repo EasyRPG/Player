@@ -294,6 +294,21 @@ namespace Game_Map {
 	bool CanLandAirship(int x, int y, const Game_Event* ignore_event = nullptr);
 
 	/**
+	 * Checks if a flying character can land in water at (x,y).
+	 *
+	 * @param x tile x.
+	 * @param y tile y.
+	 * @param preferred_type Game_Vehicle::Boat, Ship, or None to auto-detect.
+	 * @param ignore_event Event to ignore during collision checks (when an event is landing).
+	 * @return Game_Vehicle::Boat or Ship if landable, otherwise Game_Vehicle::None.
+	 */
+	Game_Vehicle::Type CanLandInWater(
+		int x, int y,
+		Game_Vehicle::Type preferred_type = Game_Vehicle::None,
+		const Game_Event* ignore_event = nullptr
+		);
+
+	/**
 	 * Gets if possible to embark the boat or ship at (x,y)
 	 *
 	 * @param player the player

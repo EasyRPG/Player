@@ -98,6 +98,16 @@ public:
 	 */
 	bool IsAirshipEvent() const;
 
+	/**
+	 * Starts or stops flying mode on the event (without raising/lowering altitude).
+	 *
+	 * @param flying Whether the event is flying.
+	 */
+	void SetCustomFlying(bool flying);
+
+	/** @return true if the event has custom airship elevation enabled. */
+	bool HasCustomAirshipAltitude() const;
+
 	/** Starts airship ascent animation and sets flying state. */
 	void StartAscent();
 
@@ -118,6 +128,27 @@ public:
 
 	/** @return true if the event can land at its current coordinates. */
 	bool CanLand() const;
+
+	/** Starts airship descent animation into water. */
+	void StartDescentToWater(Game_Vehicle::Type water_type = Game_Vehicle::None);
+
+	/** @return Game_Vehicle::Boat or Ship if the event can land in water here, else None. */
+	Game_Vehicle::Type CanLandInWater(Game_Vehicle::Type water_type = Game_Vehicle::None) const;
+
+	/** Immediately lands the event into water with the specified vehicle mode. */
+	void LandInWater(Game_Vehicle::Type water_type);
+
+	/**
+	 * Sets the vehicle type override at runtime.
+	 *
+	 * @param type The vehicle type to assign.
+	 */
+	void SetVehicleType(Game_Vehicle::Type type);
+
+	/**
+	 * Clears the runtime override, reverting to checking the event name.
+	 */
+	void ResetVehicleType();
 
 	/** Clears waiting_execution flag */
 	void ClearWaitingForegroundExecution();
@@ -254,13 +285,20 @@ private:
 
 	void CheckCollisonOnMoveFailure();
 
+	bool descend_to_water = false;
+	Game_Vehicle::Type descend_water_type = Game_Vehicle::None;
+	Game_Vehicle::Type landed_vehicle_type = Game_Vehicle::None;
+
 	bool AnimateAscentDescent();
+	bool custom_airship_altitude = false;
 	int remaining_ascent = 0;
 	int remaining_descent = 0;
 
 	const lcf::rpg::Event* event = nullptr;
 	const lcf::rpg::EventPage* page = nullptr;
 	std::unique_ptr<Game_Interpreter_Map> interpreter;
+
+	std::optional<Game_Vehicle::Type> vehicle_type_override;
 
 	friend class Game_Interpreter_Inspector;
 };
@@ -283,6 +321,10 @@ inline bool Game_Event::IsDescending() const {
 
 inline bool Game_Event::IsAscendingOrDescending() const {
 	return IsAscending() || IsDescending();
+}
+
+inline bool Game_Event::HasCustomAirshipAltitude() const {
+	return custom_airship_altitude;
 }
 
 #endif

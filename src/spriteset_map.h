@@ -104,6 +104,8 @@ public:
 	/** @return y offset for the rendering of the tilemap and events */
 	int GetRenderOy() const;
 
+	void EnsureAirshipShadowSprite(Game_Event* event);
+
 protected:
 	std::unique_ptr<Tilemap> tilemap;
 	std::unique_ptr<Plane> panorama;

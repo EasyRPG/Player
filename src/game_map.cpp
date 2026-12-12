@@ -991,6 +991,91 @@ bool Game_Map::CanLandAirship(int x, int y, const Game_Event* ignore_event) {
 			return false;
 		}
 	}
+	return true;
+}
+
+Game_Vehicle::Type Game_Map::CanLandInWater(
+		int x, int y,
+		Game_Vehicle::Type preferred_type,
+		const Game_Event* ignore_event
+		) {
+	if (!Game_Map::IsValid(x, y)) {
+		return Game_Vehicle::None;
+	}
+
+	const auto* terrain = lcf::ReaderUtil::GetElement(lcf::Data::terrains, GetTerrainTag(x, y));
+	if (!terrain) {
+		Output::Warning("CanLandInWater: Invalid terrain at ({}, {})", x, y);
+		return Game_Vehicle::None;
+	}
+
+	Game_Vehicle::Type result = Game_Vehicle::None;
+	if (preferred_type == Game_Vehicle::Boat) {
+		if (terrain->boat_pass) {
+			result = Game_Vehicle::Boat;
+		}
+	} else if (preferred_type == Game_Vehicle::Ship) {
+		if (terrain->ship_pass) {
+			result = Game_Vehicle::Ship;
+		}
+	} else {
+		if (terrain->boat_pass) {
+			result = Game_Vehicle::Boat;
+		} else if (terrain->ship_pass) {
+			result = Game_Vehicle::Ship;
+		}
+	}
+
+	if (result == Game_Vehicle::None) {
+		return Game_Vehicle::None;
+	}
+
+	int tile_index = x + y * GetTilesX();
+	int tile_id = map->upper_layer[tile_index] - BLOCK_F;
+	tile_id = map_info.upper_tiles[tile_id];
+	if ((passages_up[tile_id] & Passable::Above) == 0) {
+		return Game_Vehicle::None;
+	}
+
+	for (auto& ev: events) {
+		if (&ev == ignore_event) {
+			continue;
+		}
+		if (!ev.IsActive() || ev.GetActivePage() == nullptr || ev.GetThrough()) {
+			continue;
+		}
+		if (ev.IsInPosition(x, y)) {
+			if (ev.GetLayer() == lcf::rpg::EventPage::Layers_below && ev.HasTileSprite()) {
+				int event_tile_id = ev.GetTileId();
+				if ((passages_up[event_tile_id] & Passable::Above) == 0) {
+					return Game_Vehicle::None;
+				}
+			} else if (ev.GetLayer() == lcf::rpg::EventPage::Layers_same) {
+				return Game_Vehicle::None;
+			}
+		}
+	}
+
+	if (ignore_event) {
+		if (ignore_event->GetLayer() == lcf::rpg::EventPage::Layers_same
+				&& !ignore_event->GetThrough()
+				&& Main_Data::game_player->IsInPosition(x, y)) {
+			return Game_Vehicle::None;
+		}
+		auto& airship = vehicles[Game_Vehicle::Airship - 1];
+		if (airship.IsInCurrentMap() && airship.IsInPosition(x, y)) {
+			return Game_Vehicle::None;
+		}
+	}
+
+	for (auto vid: { Game_Vehicle::Boat, Game_Vehicle::Ship }) {
+		auto& vehicle = vehicles[vid - 1];
+		if (vehicle.IsInCurrentMap() && vehicle.IsInPosition(x, y)) {
+			return Game_Vehicle::None;
+		}
+	}
+
+	return result;
 }
 
 bool Game_Map::CanEmbarkShip(Game_Player& player, int x, int y) {
