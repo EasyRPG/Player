@@ -199,6 +199,11 @@ void Game_DynRpg::InitPlugins() {
 	plugins_loaded = true;
 }
 
+bool Game_DynRpg::HasPluginDll(std::string_view name) {
+	auto fs = FileFinder::Game();
+	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+}
+
 std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& args) {
 	if (command.empty()) {
 		// Not a DynRPG function (empty comment)

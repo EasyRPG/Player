@@ -171,6 +171,12 @@ public:
 	void Save(int slot);
 
 	/**
+	 * @return whether the game has the plugin DynPlugins/<name>.dll: plugins
+	 *   that change the game without being called by a comment only run then
+	 */
+	static bool HasPluginDll(std::string_view name);
+
+	/**
 	 * DynRPG onEventCommand: called before each event command is executed.
 	 * Plugins (e.g. DynParams) may rewrite the command, like DynRPG plugins
 	 * rewrite the script line in RPG_RT. The rewritten command replaces the
