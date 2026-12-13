@@ -275,7 +275,7 @@ void Game_Map::SetupFromSave(
 			if (is_cloned_evt && CloneMapEvent(
 				save_ev.easyrpg_clone_map_id, save_ev.easyrpg_clone_event_id,
 				save_ev.position_x, save_ev.position_y,
-				save_ev.ID, "")) { // FIXME: Customized event names for saved events aren't part of liblcf/SaveMapEvent at the moment & thus cannot be restored
+				save_ev.ID, save_ev.easyrpg_clone_event_name)) {
 				if (auto new_event = GetEvent(save_ev.ID); new_event != nullptr) {
 					new_event->SetSaveData(save_ev);
 				}
