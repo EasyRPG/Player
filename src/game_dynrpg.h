@@ -189,6 +189,13 @@ public:
 	static bool HasPluginDll(std::string_view name);
 
 	/**
+	 * RPG::battleSpeed of the DynRPG patch: the ATB gauges of all battlers
+	 * fill at this percentage of their speed. 100 unless a plugin sets it.
+	 * Loads the plugins.
+	 */
+	int GetBattleSpeed();
+
+	/**
 	 * DynRPG onFrame: called once per frame, in every scene.
 	 *
 	 * @param scene the current scene
@@ -268,6 +275,8 @@ public:
 	 * @return the rewritten command, none to leave it unchanged
 	 */
 	virtual std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter&, lcf::rpg::SaveEventExecFrame&) { return {}; }
+	/** See Game_DynRpg::GetBattleSpeed, none to leave it */
+	virtual std::optional<int> GetBattleSpeed() { return {}; }
 	/** See Game_DynRpg::OnNewGame */
 	virtual void OnNewGame() {}
 	/** DynRPG onLoadGame: a game was loaded, after Load() got the plugin's save data */

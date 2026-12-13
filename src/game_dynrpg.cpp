@@ -218,6 +218,16 @@ bool Game_DynRpg::HasPluginDll(std::string_view name) {
 	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
 }
 
+int Game_DynRpg::GetBattleSpeed() {
+	InitPlugins();
+	for (auto& plugin : plugins) {
+		if (auto speed = plugin->GetBattleSpeed()) {
+			return *speed;
+		}
+	}
+	return 100;
+}
+
 void Game_DynRpg::OnFrame(Scene::SceneType scene) {
 	if (!Player::IsPatchDynRpg() || !Main_Data::game_variables) {
 		return;
