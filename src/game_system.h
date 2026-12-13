@@ -27,6 +27,7 @@
 #include <lcf/rpg/system.h>
 #include <lcf/rpg/savesystem.h>
 #include "color.h"
+#include "player.h"
 #include "transition.h"
 #include "string_view.h"
 #include "async_handler.h"
@@ -568,6 +569,12 @@ inline bool Game_System::IsLoadedThisFrame() const {
 }
 
 inline Game_System::AtbMode Game_System::GetAtbMode() {
+	if (data.atb_mode == lcf::rpg::SaveSystem::AtbMode_atb_unspecified) {
+		return Player::IsEnglish() ?
+			lcf::rpg::SaveSystem::AtbMode_atb_wait :
+			lcf::rpg::SaveSystem::AtbMode_atb_active;
+	}
+
 	return static_cast<Game_System::AtbMode>(data.atb_mode);
 }
 
@@ -576,7 +583,8 @@ inline void Game_System::SetAtbMode(AtbMode m) {
 }
 
 inline void Game_System::ToggleAtbMode() {
-	data.atb_mode = !data.atb_mode;
+	data.atb_mode = (GetAtbMode() == lcf::rpg::SaveSystem::AtbMode_atb_active ?
+		lcf::rpg::SaveSystem::AtbMode_atb_wait : lcf::rpg::SaveSystem::AtbMode_atb_active);
 }
 
 inline const lcf::rpg::Music& Game_System::GetBeforeBattleMusic() {
