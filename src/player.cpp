@@ -389,6 +389,9 @@ void Player::Update(bool update_scene) {
 		if (Main_Data::game_ineluki) {
 			Main_Data::game_ineluki->Update();
 		}
+		if (Main_Data::game_dynrpg) {
+			Main_Data::game_dynrpg->OnFrame(Scene::instance->type);
+		}
 		RuntimePatches::OnUpdate();
 		Scene::instance->Update();
 	}
@@ -1313,6 +1316,7 @@ void Player::SetupNewGame() {
 	Main_Data::game_system->SetAtbMode(static_cast<Game_System::AtbMode>(lcf::Data::battlecommands.easyrpg_default_atb_mode));
 
 	Main_Data::game_party->SetupNewGame();
+	Main_Data::game_dynrpg->OnNewGame();
 	SetupPlayerSpawn();
 	Scene::Push(std::make_shared<Scene_Map>(0));
 }

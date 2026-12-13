@@ -27,6 +27,7 @@
 #include <tuple>
 #include <unordered_map>
 #include "output.h"
+#include "scene.h"
 #include "utils.h"
 #include <lcf/rpg/eventcommand.h>
 
@@ -35,8 +36,10 @@ namespace lcf::rpg {
 	class SaveEventExecFrame;
 }
 
+class Bitmap;
 class DynRpgPlugin;
 class Game_Interpreter;
+class Rect;
 
 using dyn_arg_list = const Span<std::string>;
 using dynfunc = bool(*)(dyn_arg_list);
@@ -167,14 +170,36 @@ class Game_DynRpg {
 public:
 	bool Invoke(std::string_view command, Game_Interpreter* interpreter = nullptr);
 	void Update();
+
+	/**
+	 * Loads the DynRPG data of a save, then calls DynRPG onLoadGame.
+	 *
+	 * @param slot save slot
+	 */
 	void Load(int slot);
 	void Save(int slot);
+
+	/** DynRPG onNewGame: a new game was started. */
+	void OnNewGame();
 
 	/**
 	 * @return whether the game has the plugin DynPlugins/<name>.dll: plugins
 	 *   that change the game without being called by a comment only run then
 	 */
 	static bool HasPluginDll(std::string_view name);
+
+	/**
+	 * DynRPG onFrame: called once per frame, in every scene.
+	 *
+	 * @param scene the current scene
+	 */
+	void OnFrame(Scene::SceneType scene);
+
+	/**
+	 * DynRPG onSystemBackgroundDrawn: the background behind the windows of
+	 * a menu was drawn, plugins may draw their own over it.
+	 */
+	void OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst);
 
 	/**
 	 * DynRPG onEventCommand: called before each event command is executed.
@@ -199,6 +224,7 @@ private:
 
 	bool Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter = nullptr);
 	void InitPlugins();
+	void LoadPluginData(int slot);
 
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
 
@@ -229,6 +255,14 @@ public:
 	 * @return the rewritten command, none to leave it unchanged
 	 */
 	virtual std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter&, lcf::rpg::SaveEventExecFrame&) { return {}; }
+	/** See Game_DynRpg::OnNewGame */
+	virtual void OnNewGame() {}
+	/** DynRPG onLoadGame: a game was loaded, after Load() got the plugin's save data */
+	virtual void OnLoadGame() {}
+	/** See Game_DynRpg::OnFrame */
+	virtual void OnFrame(Scene::SceneType) {}
+	/** See Game_DynRpg::OnSystemBackgroundDrawn, rect is the area that was drawn */
+	virtual void OnSystemBackgroundDrawn(Bitmap&, const Rect&) {}
 
 protected:
 	Game_DynRpg& instance;

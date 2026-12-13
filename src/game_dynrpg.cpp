@@ -22,8 +22,10 @@
 #include "game_strings.h"
 #include "game_variables.h"
 #include "main_data.h"
+#include "options.h"
 #include "output.h"
 #include "player.h"
+#include "rect.h"
 
 #include <cstring>
 #include <fstream>
@@ -199,9 +201,60 @@ void Game_DynRpg::InitPlugins() {
 	plugins_loaded = true;
 }
 
+void Game_DynRpg::OnNewGame() {
+	if (!Player::IsPatchDynRpg()) {
+		return;
+	}
+	InitPlugins();
+	for (auto& plugin : plugins) {
+		plugin->OnNewGame();
+	}
+}
+
 bool Game_DynRpg::HasPluginDll(std::string_view name) {
 	auto fs = FileFinder::Game();
 	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+}
+
+void Game_DynRpg::OnFrame(Scene::SceneType scene) {
+	if (!Player::IsPatchDynRpg() || !Main_Data::game_variables) {
+		return;
+	}
+	InitPlugins();
+	for (auto& plugin : plugins) {
+		plugin->OnFrame(scene);
+	}
+}
+
+void Game_DynRpg::OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst) {
+	if (plugins.empty()) {
+		return;
+	}
+	Rect rect;
+	switch (scene) {
+		case Scene::Menu:
+		case Scene::Item:
+		case Scene::Skill:
+		case Scene::Equip:
+		case Scene::ActorTarget:
+		case Scene::Status:
+		case Scene::Order:
+		case Scene::End:
+		case Scene::Shop:
+		case Scene::Name:
+			rect = Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, MENU_HEIGHT);
+			break;
+		case Scene::Save:
+		case Scene::Load:
+			// DynRPG: "In the save/load menu, there is only the small part at the top drawn"
+			rect = Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, 32);
+			break;
+		default:
+			return;
+	}
+	for (auto& plugin : plugins) {
+		plugin->OnSystemBackgroundDrawn(dst, rect);
+	}
 }
 
 std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& args) {
@@ -445,7 +498,14 @@ void Game_DynRpg::Load(int slot) {
 	}
 
 	InitPlugins();
+	LoadPluginData(slot);
 
+	for (auto& plugin : plugins) {
+		plugin->OnLoadGame();
+	}
+}
+
+void Game_DynRpg::LoadPluginData(int slot) {
 	std::string filename = get_filename(slot);
 
 	auto in = FileFinder::Save().OpenInputStream(filename);
