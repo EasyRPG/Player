@@ -19,6 +19,7 @@
 #include "game_interpreter_control_variables.h"
 #include "game_actors.h"
 #include "game_enemyparty.h"
+#include "game_event.h"
 #include "game_ineluki.h"
 #include "game_interpreter.h"
 #include "game_party.h"
@@ -206,7 +207,13 @@ int ControlVariables::Event(int op, int event_id, const Game_BaseInterpreterCont
 			}
 			case 6:
 				// Event ID
-				return Player::IsPatchManiac() ? interpreter.GetThisEventId() : 0;
+				if (!Player::IsPatchManiac()) {
+					return 0;
+				}
+				if (character->GetType() == Game_Character::Event) {
+					return static_cast<Game_Event*>(character)->GetId();
+				}
+				return event_id; // Player or Vehicle
 		}
 
 		Output::Warning("ControlVariables::Event: Unknown op {}", op);
