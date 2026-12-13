@@ -5963,8 +5963,10 @@ bool Game_Interpreter::CommandManiacWritePicture(lcf::rpg::EventCommand const& c
 		auto img_out = FileFinder::OpenWrite(filename);
 		if (img_out) {
 			bitmap->WritePNG(img_out, src_rect);
-			// Not ideal but figuring out the exact cache entry is complicated
-			Cache::Invalidate("Picture");
+			// Not ideal (uses first folder in the path) but figuring out the
+			// exact cache entry is complicated
+			std::string cache_prefix = FileFinder::SplitPath(FileFinder::MakeCanonical(filename)).front();
+			Cache::Invalidate(cache_prefix);
 		} else {
 			Output::Warning("ManiacSaveImage: Failed to open file for writing: {}", filename);
 		}
