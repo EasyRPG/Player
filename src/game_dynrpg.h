@@ -217,6 +217,19 @@ public:
 	/** @return raw text of the DynRPG comment being invoked (e.g. "@func 1, 2") */
 	std::string_view GetCurrentComment() const { return current_comment; }
 
+	/**
+	 * @return the frame of the event running a plugin call, at the comment
+	 *   (RPG::EventScriptData of DynRPG: plugins may read the next commands
+	 *   and move to another one)
+	 */
+	static lcf::rpg::SaveEventExecFrame& GetFrame(Game_Interpreter& interpreter);
+
+	/**
+	 * @return eventId of the DynRPG callbacks for the event running a plugin
+	 *   call: the map event, minus the ID of a common event, 0 for a battle event
+	 */
+	static int GetEventId(Game_Interpreter& interpreter);
+
 private:
 	friend DynRpg::EasyRpgPlugin;
 

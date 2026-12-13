@@ -19,6 +19,8 @@
 #include "game_dynrpg.h"
 #include "filefinder.h"
 #include "game_actors.h"
+#include "game_interpreter.h"
+#include "game_interpreter_shared.h"
 #include "game_strings.h"
 #include "game_variables.h"
 #include "main_data.h"
@@ -255,6 +257,22 @@ void Game_DynRpg::OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst) {
 	for (auto& plugin : plugins) {
 		plugin->OnSystemBackgroundDrawn(dst, rect);
 	}
+}
+
+lcf::rpg::SaveEventExecFrame& Game_DynRpg::GetFrame(Game_Interpreter& interpreter) {
+	return interpreter.GetFrame();
+}
+
+int Game_DynRpg::GetEventId(Game_Interpreter& interpreter) {
+	const auto& frame = GetFrame(interpreter);
+	if (frame.event_id > 0) {
+		return frame.event_id;
+	}
+	using EventType = Game_Interpreter_Shared::EventType;
+	if ((frame.maniac_event_info >> 4) == static_cast<int>(EventType::CommonEvent)) {
+		return -frame.maniac_event_id;
+	}
+	return 0;
 }
 
 std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& args) {
