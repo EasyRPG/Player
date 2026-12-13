@@ -38,6 +38,7 @@
 
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_gameclock.h"
+#include "dynrpg_kazelos.h"
 #include "dynrpg_textplugin.h"
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
@@ -245,6 +246,7 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV1>(true);
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
+		AddPlugin<DynRpg::KazeLosPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
 	}
 
