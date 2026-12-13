@@ -41,11 +41,23 @@
 #include <lcf/rpg/savevehiclelocation.h>
 #include <lcf/rpg/savecommonevent.h>
 
+#include "tilemap_layer.h"
+
 class FileRequestAsync;
 struct BattleArgs;
 
 // These are in sixteenths of a pixel.
 constexpr int SCREEN_TILE_SIZE = 256;
+
+const int INPUT4_VALUES[4] = { 2,6,8,4 };
+// const int INPUT8_VALUES[8] = { 2,6,8,4,1,3,7,9 };
+// const int INPUT8_VALUES[8] = { 7,8,9,6,3,2,1,4 };  // works North/South, but reverses East/West
+// const int INPUT8_VALUES[8] = { 8,9,6,3,2,1,4,7 };  // works North/South, but reverses East/West
+const int INPUT8_VALUES[8] = {1,2,3,6,9,8,7,4};
+
+//  1 = DownLeft, 2 = Down, 3 = DownRight, 4 = Left, 6 = Right, 7 = UpLeft, 8 = Up, 9 = UpRight
+
+
 
 class MapUpdateAsyncContext {
 public:
@@ -78,6 +90,12 @@ private:
  * Game_Map namespace
  */
 namespace Game_Map {
+
+
+	bool WouldCollideWithCharacter(const Game_Character& self, const Game_Character& other, bool self_conflict); // TODO - PIXELMOVE
+
+
+
 	/**
 	 * Initialize Game_Map.
 	 */
@@ -277,7 +295,7 @@ namespace Game_Map {
 	 * specific event IDs to ignore.
 	 * @return See CheckWay or MakeWay.
 	 */
-	 bool CheckOrMakeWayEx(const Game_Character& self,
+	bool CheckOrMakeWayEx(const Game_Character& self,
 			int from_x, int from_y,
 			int to_x, int to_y,
 			bool check_events_and_vehicles,
@@ -428,6 +446,9 @@ namespace Game_Map {
 
 	/** @return battle encounter steps. */
 	int GetEncounterSteps();
+
+	int GetMoveDirection(int d);
+	int GetGraphicDirection(int d);
 
 	/**
 	 * Sets battle encounter steps.
@@ -752,6 +773,12 @@ namespace Game_Map {
 	void SetNeedRefreshForVarChange(int var_id);
 	void SetNeedRefreshForSwitchChange(std::initializer_list<int> switch_ids);
 	void SetNeedRefreshForVarChange(std::initializer_list<int> var_ids);
+
+
+	int GetTileID(int x, int y, int layer);
+	TilemapLayer* GetTilemap(int i);
+
+
 
 	namespace Parallax {
 		struct Params {
