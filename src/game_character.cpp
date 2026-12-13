@@ -25,6 +25,7 @@
 #include "game_system.h"
 #include "input.h"
 #include "main_data.h"
+#include "map_data.h"
 #include "game_message.h"
 #include "drawable.h"
 #include "player.h"
@@ -650,34 +651,35 @@ bool Game_Character::MoveVector(c2v vector) {
 }
 
 bool Game_Character::MoveVector(float vx, float vy) {
-	//if (abs(vx) <= Epsilon && abs(vy) <= Epsilon) {
-	//	return false;
-	//}
-
 	auto& player = Main_Data::game_player;
-	auto player_x = player->GetX();
-	auto player_y = player->GetY();
 
-	bool vehicle = Main_Data::game_player->InVehicle();
-	bool airship = Main_Data::game_player->InAirship();
-	bool flying = Main_Data::game_player->IsFlying();
-	bool boarding = Main_Data::game_player->IsBoardingOrUnboarding();
-	bool isAboard = Main_Data::game_player->IsAboard();
+	if (!GetThrough()) {
+		int current_tile_x = Game_Map::RoundX(static_cast<int>(floor(real_x + 0.5f)));
+		int current_tile_y = Game_Map::RoundY(static_cast<int>(floor(real_y + 0.5f)));
+
+		if (IsFlying()) {
+			// Airships respect airship passability instead of ground passability
+			if (!Game_Map::IsPassableTile(this, 0x0F, current_tile_x, current_tile_y)) {
+				return false;
+			}
+		} else {
+			// Standard RPG Maker rule: if currently standing on a fully impassable tile, freeze movement.
+			// Using individual direction checks ensures a tile is truly blocked in all directions before freezing.
+			bool p_up = Game_Map::IsPassableTile(this, Passable::Up, current_tile_x, current_tile_y);
+			bool p_down = Game_Map::IsPassableTile(this, Passable::Down, current_tile_x, current_tile_y);
+			bool p_left = Game_Map::IsPassableTile(this, Passable::Left, current_tile_x, current_tile_y);
+			bool p_right = Game_Map::IsPassableTile(this, Passable::Right, current_tile_x, current_tile_y);
+
+			if (!p_up && !p_down && !p_left && !p_right) {
+				return false;
+			}
+		}
+	}
+	bool boarding = player->IsBoardingOrUnboarding();
 	bool ascending = Game_Map::GetVehicle(Game_Vehicle::Airship)->IsAscending();
 	bool descending = Game_Map::GetVehicle(Game_Vehicle::Airship)->IsDescending();
-	bool airshipUse = Game_Map::GetVehicle(Game_Vehicle::Airship)->IsInUse();
 
-	auto boatFront = Game_Map::GetVehicle(Game_Vehicle::Boat)->GetDirection();
-	auto playerFront = Main_Data::game_player->GetDirection();
-	auto airshipFront = Game_Map::GetVehicle(Game_Vehicle::Airship)->GetDirection();
-
-	auto MapID = Main_Data::game_player->GetMapId();
-
-	if (boarding || ascending || IsJumping() || descending) { // this is to try and stop events from going to NaNland.
-		return false;
-	}
-
-	if (!GetThrough() && !IsFlying() && !Game_Map::IsPassableTile(this, 0x0F, Game_Map::RoundX(GetX()), Game_Map::RoundY(GetY()))) {
+	if (boarding || ascending || IsJumping() || descending) {
 		return false;
 	}
 
@@ -690,167 +692,179 @@ bool Game_Character::MoveVector(float vx, float vy) {
 	}
 
 	UpdateFacing();
-	SetRemainingStep(1); //little hack to make the character step anim
+	SetRemainingStep(1); // little hack to make the character step anim
+
 	float last_x = real_x;
 	float last_y = real_y;
 	real_x += vx;
 	real_y += vy;
+
 	if (GetThrough()) {
 		return true;
-	}
-	c2Circle self;
-	c2Circle other;
-	c2Circle hero;
-	self.p = c2V(real_x + 0.5, real_y + 0.5);
-	self.r = 0.5;
-	other.r = 0.5;
-	c2AABB tile;
-
-	c2Manifold manifold;
-
-	/*
-	c2Poly poly;
-	poly.count = 4;
-	poly.verts[0] = c2V(0, 0);
-	poly.verts[1] = c2V(1, 0);
-	poly.verts[2] = c2V(1, 1);
-	poly.verts[3] = c2V(0, 1);
-	c2MakePoly(&poly);
-	c2x transform = c2xIdentity();
-	//
-	c2Poly poly;
-	poly.count = 3;
-	poly.verts[0] = c2V(0, 1);
-	poly.verts[1] = c2V(1, 0);
-	poly.verts[2] = c2V(1, 1);
-	c2MakePoly(&poly);
-	c2x transform = c2xIdentity();
-	transform.p = c2V(14, 16);
-	c2CircletoPolyManifold(self, &poly, &transform, &manifold);
-	if (manifold.count > 0) {
-		self.p.x -= manifold.n.x * manifold.depths[0];
-		self.p.y -= manifold.n.y * manifold.depths[0];
-	}
-	transform.p = c2V(15, 15);
-	c2CircletoPolyManifold(self, &poly, &transform, &manifold);
-	if (manifold.count > 0) {
-		self.p.x -= manifold.n.x * manifold.depths[0];
-		self.p.y -= manifold.n.y * manifold.depths[0];
-	}
-	transform.p = c2V(16, 14);
-	c2CircletoPolyManifold(self, &poly, &transform, &manifold);
-	if (manifold.count > 0) {
-		self.p.x -= manifold.n.x * manifold.depths[0];
-		self.p.y -= manifold.n.y * manifold.depths[0];
-	}
-	*/
-
-	//Test Collision With Events
-	for (auto& ev : Game_Map::GetEvents()) {
-		if (!Game_Map::WouldCollideWithCharacter(*this, ev, false)) {
-			continue;
-		}
-		other.p.x = ev.real_x + 0.5;
-		other.p.y = ev.real_y + 0.5;
-		c2CircletoCircleManifold(self, other, &manifold);
-		if (manifold.count > 0) {
-			self.p.x -= manifold.n.x * manifold.depths[0];
-			self.p.y -= manifold.n.y * manifold.depths[0];
-		}
-	}
-	//Test Collision With Player
-
-	if (Game_Map::WouldCollideWithCharacter(*this, *Main_Data::game_player, false) && !Main_Data::game_player->IsFlying()) {
-		other.p.x = player->real_x + 0.5;
-		other.p.y = player->real_y + 0.5;
-		c2CircletoCircleManifold(self, other, &manifold);
-		if (manifold.count > 0) {
-			self.p.x -= manifold.n.x * manifold.depths[0];
-			self.p.y -= manifold.n.y * manifold.depths[0];
-			// Now, check if this collision should trigger an event.
-			// This only applies if 'this' character is an event bumping into the player.
-			if (GetType() == Game_Character::Event) {
-				Game_Event* self_as_event = static_cast<Game_Event*>(this);
-
-				// Check for "Event Touch" on the "Same as Hero" layer
-				if (self_as_event->GetTrigger() == lcf::rpg::EventPage::Trigger_collision &&
-					self_as_event->GetLayer() == lcf::rpg::EventPage::Layers_same &&
-					!Game_Map::GetInterpreter().IsRunning())
-				{
-					// Collision is confirmed, trigger the event!
-					self_as_event->ScheduleForegroundExecution(false, true);
-				}
-			}
-		}
-	}
-	//Test Collision With Map - Map collision has high priority, so it is tested last
-
-	// MODIFIED: Airships that are flying should ignore map collision entirely.
-	if (IsFlying()) {
-		real_x = self.p.x - 0.5f;
-		real_y = self.p.y - 0.5f;
-
-		if (Game_Map::LoopHorizontal()) {
-			const float map_width_f = static_cast<float>(Game_Map::GetTilesX());
-			// Use fmod to wrap the coordinate into the [-map_width, map_width] range
-			real_x = fmod(real_x, map_width_f);
-			// If the result is negative, add map_width to bring it into the [0, map_width] range
-			if (real_x < 0.0f) {
-				real_x += map_width_f;
-			}
-		} else if (this == Main_Data::game_player.get()) {
-			// If not looping, clamp to map bounds (0 to Width - 1)
-			float map_width_f = static_cast<float>(Game_Map::GetTilesX());
-			if (real_x < 0.0f) real_x = 0.0f;
-			if (real_x > map_width_f - 1.0f) real_x = map_width_f - 1.0f;
-		}
-
-		if (Game_Map::LoopVertical()) {
-			const float map_height_f = static_cast<float>(Game_Map::GetTilesY());
-			real_y = fmod(real_y, map_height_f);
-			if (real_y < 0.0f) {
-				real_y += map_height_f;
-			}
-		} else if (this == Main_Data::game_player.get()) {
-			// If not looping, clamp to map bounds (0 to Height - 1)
-			float map_height_f = static_cast<float>(Game_Map::GetTilesY());
-			if (real_y < 0.0f) real_y = 0.0f;
-			if (real_y > map_height_f - 1.0f) real_y = map_height_f - 1.0f;
-		}
-
-		SetX(round(real_x));
-		SetY(round(real_y));
-
-		// Check for landing possibility with decision key
-		if (Input::IsTriggered(Input::DECISION) && GetType() == Game_Character::Player) {
-			Game_Map::GetVehicle(Game_Vehicle::Airship)->StartDescent();
-		}
-
-		return true; // Skip all further map collision checks
 	}
 
 	int map_width = Game_Map::GetTilesX();
 	int map_height = Game_Map::GetTilesY();
 
+	c2Circle self;
+	c2Circle other;
+	self.p = c2V(real_x + 0.5f, real_y + 0.5f);
+	self.r = 0.5f;
+	other.r = 0.5f;
+
+	c2Manifold manifold;
+
+	// Test Collision With Events
+	for (auto& ev : Game_Map::GetEvents()) {
+		if (!Game_Map::WouldCollideWithCharacter(*this, ev, false)) {
+			continue;
+		}
+		other.p.x = ev.real_x + 0.5f;
+		other.p.y = ev.real_y + 0.5f;
+		c2CircletoCircleManifold(self, other, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+		}
+	}
+
+	// Test Collision With Player
+	if (Game_Map::WouldCollideWithCharacter(*this, *player, false)
+			&& !player->IsFlying()
+			&& !(player->IsAboard() && this == player->GetVehicle())) {
+		other.p.x = player->real_x + 0.5f;
+		other.p.y = player->real_y + 0.5f;
+		c2CircletoCircleManifold(self, other, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+
+			// Check for "Event Touch" on the "Same as Hero" layer
+			if (GetType() == Game_Character::Event) {
+				Game_Event* self_as_event = static_cast<Game_Event*>(this);
+				if (self_as_event->GetTrigger() == lcf::rpg::EventPage::Trigger_collision &&
+					self_as_event->GetLayer() == lcf::rpg::EventPage::Layers_same &&
+					!Game_Map::GetInterpreter().IsRunning()) {
+					self_as_event->ScheduleForegroundExecution(false, true);
+				}
+			}
+		}
+	}
+
+	// Test Collision With Vehicles
+	for (auto vid : { Game_Vehicle::Boat, Game_Vehicle::Ship, Game_Vehicle::Airship }) {
+		auto* vehicle_other = Game_Map::GetVehicle(vid);
+		if (!vehicle_other || !vehicle_other->IsInCurrentMap()) {
+			continue;
+		}
+		if (this == player.get()) {
+			if (player->IsAboard()) {
+				if (player->GetVehicle() == vehicle_other) {
+					continue;
+				}
+			} else if (vid == Game_Vehicle::Airship) {
+				continue;
+			}
+		}
+		if (!Game_Map::WouldCollideWithCharacter(*this, *vehicle_other, false)) {
+			continue;
+		}
+		other.p.x = vehicle_other->real_x + 0.5f;
+		other.p.y = vehicle_other->real_y + 0.5f;
+		c2CircletoCircleManifold(self, other, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+		}
+	}
+
+	// Test Collision With Map - Map collision has high priority, so it is tested last
+
+	// Airships that are flying respect map passability and landing rules
+	if (IsFlying()) {
+		// 1. Calculate potential position (using self.p.x/y which has been adjusted for event collisions)
+		float next_x = self.p.x - 0.5f;
+		float next_y = self.p.y - 0.5f;
+
+		// 2. Wrap/Clamp logic
+		if (Game_Map::LoopHorizontal()) {
+			next_x = fmod(next_x, (float)map_width);
+			if (next_x < 0.0f) next_x += (float)map_width;
+		} else if (this == player.get()) {
+			next_x = std::max(0.0f, std::min(next_x, (float)map_width - 1.0f));
+		}
+
+		if (Game_Map::LoopVertical()) {
+			next_y = fmod(next_y, (float)map_height);
+			if (next_y < 0.0f) next_y += (float)map_height;
+		} else if (this == player.get()) {
+			next_y = std::max(0.0f, std::min(next_y, (float)map_height - 1.0f));
+		}
+
+		// 3. Test Passability via the map grid
+		int tile_x = static_cast<int>(round(next_x));
+		int tile_y = static_cast<int>(round(next_y));
+
+		// Map loop handling for indices
+		if (Game_Map::LoopHorizontal()) tile_x = (tile_x % map_width + map_width) % map_width;
+		if (Game_Map::LoopVertical()) tile_y = (tile_y % map_height + map_height) % map_height;
+
+		// IMPORTANT: Instead of returning false (freezing), we check if passable.
+		// If NOT passable, we reset the character's real_x/y to the state BEFORE this move,
+		// effectively stopping the airship at the boundary without crashing the state machine.
+		if (Game_Map::IsPassableTile(this, 0x0F, tile_x, tile_y)) {
+			real_x = next_x;
+			real_y = next_y;
+		} else {
+			// Collision detected: stop movement but return true (don't break the loop)
+			real_x = last_x;
+			real_y = last_y;
+		}
+
+		SetX(static_cast<int>(round(real_x)));
+		SetY(static_cast<int>(round(real_y)));
+
+		// Check for landing possibility with decision key
+		if (Input::IsTriggered(Input::DECISION) && GetType() == Game_Character::Player) {
+			if (Game_Map::CanLandAirship(GetX(), GetY())) {
+				Game_Map::GetVehicle(Game_Vehicle::Airship)->StartDescent();
+			} else {
+				Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Buzzer));
+			}
+		}
+
+		// Return true because we successfully "resolved" the movement attempt (either moved or stopped at wall)
+		return true;
+	}
+
 	// Clamp the player's position to the map boundaries on non-looping maps.
-	// This check applies to the player directly and when in a vehicle.
-	if (Player::game_config.allow_pixel_movement.Get() && this == Main_Data::game_player.get()) {
+	if (Player::game_config.allow_pixel_movement.Get() && this == player.get()) {
 		if (!Game_Map::LoopHorizontal()) {
-			float map_width_f = static_cast<float>(Game_Map::GetTilesX());
-			// Clamp the center of the character so its edges (radius 0.5) don't go past the map boundary.
+			float map_width_f = static_cast<float>(map_width);
 			self.p.x = std::max(0.5f, std::min(self.p.x, map_width_f - 0.5f));
 		}
 
 		if (!Game_Map::LoopVertical()) {
-			float map_height_f = static_cast<float>(Game_Map::GetTilesY());
+			float map_height_f = static_cast<float>(map_height);
 			self.p.y = std::max(0.5f, std::min(self.p.y, map_height_f - 0.5f));
 		}
 	}
 
-	int left = floor(self.p.x - 0.5f);
-	int right = floor((self.p.x - 0.5f) + 1.0f);
-	int top = floor(self.p.y - 0.5f);
-	int bottom = floor((self.p.y - 0.5f) + 1.0f);
+	int left = static_cast<int>(floor(self.p.x - 0.5f));
+	int right = static_cast<int>(floor((self.p.x - 0.5f) + 1.0f));
+	int top = static_cast<int>(floor(self.p.y - 0.5f));
+	int bottom = static_cast<int>(floor((self.p.y - 0.5f) + 1.0f));
+
+	float prev_px = last_x + 0.5f;
+	float prev_py = last_y + 0.5f;
+
+	auto resolve_aabb = [&](const c2AABB& aabb) {
+		c2CircletoAABBManifold(self, aabb, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+		}
+	};
 
 	for (int y = top; y <= bottom; y++) {
 		for (int x = left; x <= right; x++) {
@@ -864,19 +878,70 @@ bool Game_Character::MoveVector(float vx, float vy) {
 				tile_y = (tile_y % map_height + map_height) % map_height;
 			}
 
-			// MODIFIED: Use IsPassableTile, which already contains all the logic for
-			// different vehicles. We check passability from all cardinal directions (0x0F)
-			// as a proxy for "can this character be on this tile at all?".
-			if (!Game_Map::IsPassableTile(&(*this), 0x0F, tile_x, tile_y)) {
+			bool pass_up = Game_Map::IsPassableTile(this, Passable::Up, tile_x, tile_y);
+			bool pass_down = Game_Map::IsPassableTile(this, Passable::Down, tile_x, tile_y);
+			bool pass_left = Game_Map::IsPassableTile(this, Passable::Left, tile_x, tile_y);
+			bool pass_right = Game_Map::IsPassableTile(this, Passable::Right, tile_x, tile_y);
+
+			// Tile is fully blocked in all directions
+			if (!pass_up && !pass_down && !pass_left && !pass_right) {
 				c2AABB tile_aabb;
-				tile_aabb.min = c2V(x, y);
-				tile_aabb.max = c2V(x + 1, y + 1);
-				c2CircletoAABBManifold(self, tile_aabb, &manifold);
-				if (manifold.count > 0) {
-					// Simplified collision resolution
-					self.p.x -= manifold.n.x * manifold.depths[0];
-					self.p.y -= manifold.n.y * manifold.depths[0];
+				tile_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y));
+				tile_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 1));
+				resolve_aabb(tile_aabb);
+				continue;
+			}
+
+			// Top edge restriction (line Y = y)
+			if (!pass_up) {
+				c2AABB edge_aabb;
+				if (prev_py >= static_cast<float>(y)) {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y) - 1.0f);
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y));
+				} else {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 1));
 				}
+				resolve_aabb(edge_aabb);
+			}
+
+			// Bottom edge restriction (line Y = y + 1)
+			if (!pass_down) {
+				c2AABB edge_aabb;
+				if (prev_py <= static_cast<float>(y + 1)) {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y + 1));
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 2));
+				} else {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 1));
+				}
+				resolve_aabb(edge_aabb);
+			}
+
+			// Left edge restriction (line X = x)
+			if (!pass_left) {
+				c2AABB edge_aabb;
+				if (prev_px >= static_cast<float>(x)) {
+					edge_aabb.min = c2V(static_cast<float>(x) - 1.0f, static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x), static_cast<float>(y + 1));
+				} else {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 1));
+				}
+				resolve_aabb(edge_aabb);
+			}
+
+			// Right edge restriction (line X = x + 1)
+			if (!pass_right) {
+				c2AABB edge_aabb;
+				if (prev_px <= static_cast<float>(x + 1)) {
+					edge_aabb.min = c2V(static_cast<float>(x + 1), static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x + 2), static_cast<float>(y + 1));
+				} else {
+					edge_aabb.min = c2V(static_cast<float>(x), static_cast<float>(y));
+					edge_aabb.max = c2V(static_cast<float>(x + 1), static_cast<float>(y + 1));
+				}
+				resolve_aabb(edge_aabb);
 			}
 		}
 	}
@@ -885,29 +950,27 @@ bool Game_Character::MoveVector(float vx, float vy) {
 	real_y = self.p.y - 0.5f;
 
 	if (Game_Map::LoopHorizontal()) {
-		const float map_width_f = static_cast<float>(Game_Map::GetTilesX());
-		// Use fmod to wrap the coordinate into the [-map_width, map_width] range
+		const float map_width_f = static_cast<float>(map_width);
 		real_x = fmod(real_x, map_width_f);
-		// If the result is negative, add map_width to bring it into the [0, map_width] range
 		if (real_x < 0.0f) {
 			real_x += map_width_f;
 		}
 	}
 
 	if (Game_Map::LoopVertical()) {
-		const float map_height_f = static_cast<float>(Game_Map::GetTilesY());
+		const float map_height_f = static_cast<float>(map_height);
 		real_y = fmod(real_y, map_height_f);
 		if (real_y < 0.0f) {
 			real_y += map_height_f;
 		}
 	}
 
-	SetX(round(real_x));
-	SetY(round(real_y));
+	SetX(static_cast<int>(round(real_x)));
+	SetY(static_cast<int>(round(real_y)));
 
 	if (abs(real_x - last_x) <= Epsilon && abs(real_y - last_y) <= Epsilon) {
 		SetRemainingStep(0);
-		return false; // If there is no expressive change, treat as no movement.
+		return false;
 	}
 
 	return true;

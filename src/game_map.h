@@ -295,7 +295,7 @@ namespace Game_Map {
 	 * specific event IDs to ignore.
 	 * @return See CheckWay or MakeWay.
 	 */
-	 bool CheckOrMakeWayEx(const Game_Character& self,
+	bool CheckOrMakeWayEx(const Game_Character& self,
 			int from_x, int from_y,
 			int to_x, int to_y,
 			bool check_events_and_vehicles,

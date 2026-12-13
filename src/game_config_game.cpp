@@ -266,6 +266,7 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 		patch_override = true;
 	}
 }
+}
 
 void Game_ConfigGame::PrintActivePatches() {
 	std::vector<std::string> patches;

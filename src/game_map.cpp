@@ -2344,14 +2344,6 @@ void Game_Map::Parallax::ClearChangedBG() {
 	ChangeBG(params);
 }
 
-bool Game_Map::Parallax::FakeXPosition() {
-	return parallax_fake_x;
-}
-
-bool Game_Map::Parallax::FakeYPosition() {
-	return parallax_fake_y;
-}
-
 int Game_Map::GetTileID(int x, int y, int layer) {
 	int tile_index = x + y * GetTilesX();
 	int tile_raw_id = map->lower_layer[tile_index];

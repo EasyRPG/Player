@@ -83,6 +83,12 @@ void Game_Vehicle::SetSaveData(lcf::rpg::SaveVehicleLocation save) {
 	data()->vehicle = type;
 
 	SanitizeData(TypeNames[type]);
+
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		real_x = (float)GetX();
+		real_y = (float)GetY();
+	}
+
 }
 
 bool Game_Vehicle::IsInCurrentMap() const {

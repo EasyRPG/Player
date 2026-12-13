@@ -555,84 +555,60 @@ bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_d
 
 	bool result = false;
 
-	/*
-	for (auto& ev: Game_Map::GetEvents()) {
-		const auto trigger = ev.GetTrigger();
-		if (ev.IsActive()
-				&& ev.GetX() == GetX()
-				&& ev.GetY() == GetY()
-				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
-				&& trigger.has_value()
-				&& triggers[*trigger]) {
-			SetEncounterCalling(false);
-			result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
-		}
-	}
-	*/
-
-	int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-	int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-
-	//if (true) {
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		c2Circle self;
 		c2Circle other;
 
-		self.p = c2V(real_x, real_y); // Use the float position
-		self.r = 0.3f; // See Part 2 below for explanation of this change
+		self.p = c2V(real_x, real_y);
+		self.r = 0.3f;
 		other.r = 0.4f;
 
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 			other.p = c2V(static_cast<float>(ev.GetX()), static_cast<float>(ev.GetY()));
 			if (ev.IsActive()
-				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
-				&& trigger >= 0
-				&& triggers[trigger]
+				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
+				&& trigger.has_value()
+				&& triggers[*trigger]
 				&& c2CircletoCircle(self, other)) {
 				SetEncounterCalling(false);
 				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
 		}
-	} else { // Standard tile-based logic
+	} else {
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 			if (ev.IsActive()
 				&& ev.GetX() == GetX()
 				&& ev.GetY() == GetY()
-				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same // This function is ONLY for different-layer events
-				&& trigger >= 0
-				&& triggers[trigger]) {
+				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
+				&& trigger.has_value()
+				&& triggers[*trigger]) {
 				SetEncounterCalling(false);
 				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
 		}
-	} // END - PIXELMOVE
+	}
 
 	return result;
 }
 
-// CORRECTED and FINAL CheckEventTriggerThere function
 bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool triggered_by_decision_key, bool face_player) {
 	if (InAirship()) {
 		return false;
 	}
 	bool result = false;
 
-	// *** NEW PIXEL MOVEMENT LOGIC ***
 	if (Player::game_config.allow_pixel_movement.Get()) {
-		// Define an "interaction box" in front of the player
 		c2AABB interaction_box;
-		const float box_width_half = 0.3f;  // A bit less than half a tile wide
-		const float box_depth = 0.4f;       // Extends half a tile forward
-		const float offset = 0.3f;          // Starts slightly in front of the player center
+		const float box_width_half = 0.3f;
+		const float box_depth = 0.4f;
+		const float offset = 0.3f;
 
-		// Get the player's float position and direction
 		float px = real_x;
 		float py = real_y;
 		int dir = GetDirection();
 
-		// Position the interaction box based on player's direction
 		if (dir == Up) {
 			interaction_box.min = c2V(px - box_width_half, py - offset - box_depth);
 			interaction_box.max = c2V(px + box_width_half, py - offset);
@@ -650,16 +626,14 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 
-			// Only check same-layer events that match the trigger type
 			if (ev.IsActive()
 				&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
-				&& trigger >= 0
-				&& triggers[trigger])
+				&& trigger.has_value()
+				&& triggers[*trigger])
 			{
-				// Check for collision between the event's circle and the player's interaction box
 				c2Circle event_circle;
 				event_circle.p = c2V(ev.real_x, ev.real_y);
-				event_circle.r = 0.4f; // Event's hitbox is a full tile
+				event_circle.r = 0.4f;
 
 				if (c2CircletoAABB(event_circle, interaction_box)) {
 					SetEncounterCalling(false);
@@ -668,22 +642,17 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 			}
 		}
 	} else {
-		// --- Original Tile-Based Logic ---
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 			if (ev.IsActive()
-					&& ev.GetX() == x
-					&& ev.GetY() == y
-					&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
-					&& trigger >= 0
-					&& triggers[trigger]) {
+				&& ev.GetX() == x
+				&& ev.GetY() == y
+				&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+				&& trigger.has_value()
+				&& triggers[*trigger]) {
 				SetEncounterCalling(false);
 				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
-				&& trigger.has_value()
-				&& triggers[*trigger]) {
-			SetEncounterCalling(false);
-			result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 		}
 	}
 	return result;
