@@ -23,6 +23,8 @@
 namespace DynRpg {
 	class TextPlugin : public DynRpgPlugin {
 	public:
+		static constexpr const char* dll_name = "DynTextPlugin";
+
 		TextPlugin(Game_DynRpg& instance);
 		~TextPlugin() override;
 

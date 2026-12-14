@@ -28,6 +28,8 @@ class ParticleEffectV2;
 namespace DynRpg {
 	class ParticleV2 : public DynRpgPlugin {
 	public:
+		static constexpr const char* dll_name = "KazeParticles";
+
 		explicit ParticleV2(Game_DynRpg& instance);
 
 		bool Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) override;

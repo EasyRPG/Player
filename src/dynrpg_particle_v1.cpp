@@ -267,7 +267,7 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 	}
 }
 
-DynRpg::ParticleV1::ParticleV1(Game_DynRpg& instance) : DynRpgPlugin("ParticleSystemV1", instance) {}
+DynRpg::ParticleV1::ParticleV1(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {}
 
 bool DynRpg::ParticleV1::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yield*/,
 	Game_Interpreter* /*interpreter*/) {

@@ -31,6 +31,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <lcf/inireader.h>
 #include <lcf/rpg/saveeventexecframe.h>
 
 #include "dynrpg_easyrpg.h"
@@ -194,10 +195,11 @@ void Game_DynRpg::InitPlugins() {
 	}
 
 	if (Player::IsPatchDynRpg()) {
-		plugins.emplace_back(new DynRpg::TextPlugin(*this));
-		plugins.emplace_back(new DynRpg::ParticleV1(*this));
-		plugins.emplace_back(new DynRpg::ParticleV2(*this));
-		plugins.emplace_back(new DynRpg::ParamsPlugin(*this));
+		// true: plugins called by comments, on unless DynRPG.ini turns them off
+		AddPlugin<DynRpg::TextPlugin>(true);
+		AddPlugin<DynRpg::ParticleV1>(true);
+		AddPlugin<DynRpg::ParticleV2>(true);
+		AddPlugin<DynRpg::ParamsPlugin>(true);
 	}
 
 	plugins_loaded = true;
@@ -221,9 +223,21 @@ void Game_DynRpg::OnNewGame() {
 	}
 }
 
-bool Game_DynRpg::HasPluginDll(std::string_view name) {
+bool Game_DynRpg::HasPlugin(std::string_view name, bool by_comment) {
 	auto fs = FileFinder::Game();
-	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+	if (!fs) {
+		return by_comment;
+	}
+
+	if (auto is = fs.OpenFile("DynRPG.ini")) {
+		lcf::INIReader ini(is);
+		if (ini.HasSection(name)) {
+			return ini.GetBoolean(name, "Enabled", true);
+		}
+	}
+
+	// As RPG_RT, which loads the DLLs of DynPlugins
+	return by_comment || !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
 }
 
 bool Game_DynRpg::OnSetVariable(int id, int value) {

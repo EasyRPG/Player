@@ -820,7 +820,7 @@ void Stream::StreamToEnd(uint16_t idx) {
 	std::swap(pfx_ref[simul_cnt], pfx_ref[idx]);
 }
 
-DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin("KazeParticles", instance) {
+DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	ParticleEffectV2::CreateTrigLut();
 }
 

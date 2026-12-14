@@ -189,10 +189,19 @@ public:
 	void OnNewGame();
 
 	/**
-	 * @return whether the game has the plugin DynPlugins/<name>.dll: plugins
-	 *   that change the game without being called by a comment only run then
+	 * Whether a plugin runs for the game.
+	 * DynRPG.ini decides when it has the section of the plugin: [<name>]
+	 * turns it on, unless the section has Enabled=0.
+	 * Without the section, a plugin that changes the game without being
+	 * called by a comment is on when the game has DynPlugins/<name>.dll, as
+	 * with RPG_RT, and a plugin that only acts when a comment calls it
+	 * (by_comment) is on.
+	 * So a new game doesn't need a DLL file, and a game can turn a plugin off.
+	 *
+	 * @param name name of the DLL without extension, also the section
+	 * @param by_comment the plugin only acts when a comment calls it
 	 */
-	static bool HasPluginDll(std::string_view name);
+	static bool HasPlugin(std::string_view name, bool by_comment = false);
 
 	/**
 	 * DynRPG onSetVariable: called before the engine writes a variable,
@@ -267,6 +276,16 @@ private:
 
 	bool Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter = nullptr);
 	void InitPlugins();
+
+	/**
+	 * Adds a plugin when the game uses it (see HasPlugin).
+	 *
+	 * @tparam T the plugin: T::dll_name is the name of its DLL and of its
+	 *   section in DynRPG.ini
+	 * @param by_comment the plugin only acts when a comment calls it
+	 */
+	template <typename T>
+	void AddPlugin(bool by_comment = false);
 	void LoadPluginData(int slot);
 
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
@@ -318,5 +337,12 @@ protected:
 private:
 	std::string identifier;
 };
+
+template <typename T>
+void Game_DynRpg::AddPlugin(bool by_comment) {
+	if (HasPlugin(T::dll_name, by_comment)) {
+		plugins.emplace_back(new T(*this));
+	}
+}
 
 #endif

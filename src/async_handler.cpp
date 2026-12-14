@@ -198,7 +198,7 @@ void AsyncHandler::CreateRequestMapping(const std::string& file) {
 			}
 		}
 
-		// Same for the DLLs of the DynRPG plugins (Game_DynRpg::HasPluginDll)
+		// Same for the DLLs of the DynRPG plugins (Game_DynRpg::HasPlugin)
 		bool has_dynplugins = false;
 		for (const auto& item: file_mapping) {
 			if (StartsWith(item.first, "dynplugins/") && EndsWith(item.first, ".dll")) {
