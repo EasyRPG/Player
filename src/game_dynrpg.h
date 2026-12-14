@@ -276,6 +276,16 @@ private:
 
 	bool Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter = nullptr);
 	void InitPlugins();
+
+	/**
+	 * Adds a plugin when the game uses it (see HasPlugin).
+	 *
+	 * @tparam T the plugin: T::dll_name is the name of its DLL and of its
+	 *   section in DynRPG.ini
+	 * @param by_comment the plugin only acts when a comment calls it
+	 */
+	template <typename T>
+	void AddPlugin(bool by_comment = false);
 	void LoadPluginData(int slot);
 
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
@@ -327,5 +337,12 @@ protected:
 private:
 	std::string identifier;
 };
+
+template <typename T>
+void Game_DynRpg::AddPlugin(bool by_comment) {
+	if (HasPlugin(T::dll_name, by_comment)) {
+		plugins.emplace_back(new T(*this));
+	}
+}
 
 #endif

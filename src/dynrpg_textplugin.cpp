@@ -446,7 +446,7 @@ static bool RemoveAll(dyn_arg_list) {
 	return true;
 }
 
-DynRpg::TextPlugin::TextPlugin(Game_DynRpg& instance) : DynRpgPlugin("DynTextPlugin", instance) {
+DynRpg::TextPlugin::TextPlugin(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	default_pic_id = 1;
 	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
 		lcf::INIReader ini(is);

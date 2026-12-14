@@ -195,19 +195,11 @@ void Game_DynRpg::InitPlugins() {
 	}
 
 	if (Player::IsPatchDynRpg()) {
-		// Plugins called by comments: on unless DynRPG.ini turns them off
-		if (HasPlugin("DynTextPlugin", true)) {
-			plugins.emplace_back(new DynRpg::TextPlugin(*this));
-		}
-		if (HasPlugin("ParticleSystemV1", true)) {
-			plugins.emplace_back(new DynRpg::ParticleV1(*this));
-		}
-		if (HasPlugin("KazeParticles", true)) {
-			plugins.emplace_back(new DynRpg::ParticleV2(*this));
-		}
-		if (HasPlugin("DynParams", true)) {
-			plugins.emplace_back(new DynRpg::ParamsPlugin(*this));
-		}
+		// true: plugins called by comments, on unless DynRPG.ini turns them off
+		AddPlugin<DynRpg::TextPlugin>(true);
+		AddPlugin<DynRpg::ParticleV1>(true);
+		AddPlugin<DynRpg::ParticleV2>(true);
+		AddPlugin<DynRpg::ParamsPlugin>(true);
 	}
 
 	plugins_loaded = true;

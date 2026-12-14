@@ -58,6 +58,8 @@ namespace DynRpg {
 	 */
 	class ParamsPlugin : public DynRpgPlugin {
 	public:
+		static constexpr const char* dll_name = "DynParams";
+
 		explicit ParamsPlugin(Game_DynRpg& instance);
 
 		bool Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) override;

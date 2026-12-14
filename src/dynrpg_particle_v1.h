@@ -29,6 +29,8 @@ class ParticleEffectV1;
 namespace DynRpg {
 	class ParticleV1 : public DynRpgPlugin {
 	public:
+		static constexpr const char* dll_name = "ParticleSystemV1";
+
 		ParticleV1(Game_DynRpg& instance);
 
 		bool Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) override;
