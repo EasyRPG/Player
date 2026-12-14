@@ -57,7 +57,27 @@ void Sprite_Character::Draw(Bitmap &dst) {
 }
 
 void Sprite_Character::Update() {
-	if (tile_id != character->GetTileId() ||
+	if (auto aurora_bmp = character->GetAuroraBitmap()) {
+		tile_id = character->GetTileId();
+		character_name = character->GetSpriteName();
+		character_index = character->GetSpriteIndex();
+		refresh_bitmap = false;
+
+		if (GetBitmap() != aurora_bmp) {
+			SetBitmap(aurora_bmp);
+			if (!character_name.empty()) {
+				auto rect = GetCharacterRect(character_name, character_index, aurora_bmp->GetRect());
+				chara_width = rect.width / 3;
+				chara_height = rect.height / 4;
+				SetOx(chara_width / 2);
+				SetOy(chara_height);
+				SetSpriteRect(rect);
+			} else {
+				SetOx(aurora_bmp->GetWidth() / 2);
+				SetOy(aurora_bmp->GetHeight());
+			}
+		}
+	} else if (tile_id != character->GetTileId() ||
 		character_name != character->GetSpriteName() ||
 		character_index != character->GetSpriteIndex() ||
 		refresh_bitmap

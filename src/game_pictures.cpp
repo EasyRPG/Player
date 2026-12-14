@@ -866,3 +866,23 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 	// Must be last (invalidates references)
 	std::swap(*src_pic, *dst_pic);
 }
+
+void Game_Pictures::Picture::AttachAuroraSheet(BitmapRef bmp) {
+	request_id = {};
+	CreateSprite();
+	if (data.map_layer == 0 && data.battle_layer == 0) {
+		data.map_layer = 7;
+	}
+	if (data.current_magnify <= 0.0) {
+		data.current_magnify = 100.0;
+		data.finish_magnify = 100.0;
+		data.maniac_current_magnify_height = 100.0;
+		data.maniac_finish_magnify_height = 100.0;
+	}
+	if (data.name.empty()) {
+		data.name = "<AuroraSheet>";
+	}
+	sprite->SetBitmap(std::move(bmp));
+	sprite->OnPictureShow();
+	sprite->SetVisible(true);
+}

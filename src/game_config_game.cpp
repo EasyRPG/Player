@@ -89,6 +89,7 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 		}
 		if (cp.ParseNext(arg, 0, "--no-patch")) {
 			patch_support.Set(false);
+			patch_destiny.Lock(false);
 			patch_dynrpg.Lock(false);
 			patch_maniac.Lock(false);
 			patch_unlock_pics.Lock(false);
@@ -105,6 +106,11 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 		}
 		if (cp.ParseNext(arg, 0, {"--patch-easyrpg", "--no-patch-easyrpg"})) {
 			patch_easyrpg.Set(arg.ArgIsOn());
+			patch_override = true;
+			continue;
+		}
+		if (cp.ParseNext(arg, 0, {"--patch-destiny", "--no-patch-destiny"})) {
+			patch_destiny.Set(arg.ArgIsOn());
 			patch_override = true;
 			continue;
 		}
@@ -180,7 +186,9 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 			// For backwards compatibility only
 			for (int i = 0; i < arg.NumValues(); ++i) {
 				const auto& v = arg.Value(i);
-				if (v == "dynrpg") {
+				if (v == "destiny") {
+					patch_destiny.Set(true);
+				} else if (v == "dynrpg") {
 					patch_dynrpg.Set(true);
 				} else if (v == "maniac") {
 					patch_maniac.Set(true);
@@ -217,6 +225,10 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 	fake_resolution.FromIni(ini);
 
 	if (patch_easyrpg.FromIni(ini)) {
+		patch_override = true;
+	}
+
+	if (patch_destiny.FromIni(ini)) {
 		patch_override = true;
 	}
 

@@ -127,6 +127,7 @@ public:
 		void OnMapScrolled(int dx, int dy);
 
 		void AttachWindow(const Window_Base& window);
+		void AttachAuroraSheet(BitmapRef bmp);
 		void LoadCanvas();
 		lcf::rpg::SavePicture OnSave() const;
 

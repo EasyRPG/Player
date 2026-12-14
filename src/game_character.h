@@ -29,6 +29,7 @@
 #include <lcf/rpg/savemapeventbase.h>
 #include "drawable.h"
 #include "utils.h"
+#include "memory_management.h"
 
 /**
  * Game_Character class.
@@ -924,6 +925,9 @@ public:
 	static constexpr int GetDxFromDirection(int dir);
 	static constexpr int GetDyFromDirection(int dir);
 
+	BitmapRef GetAuroraBitmap() const { return aurora_bitmap; }
+	void SetAuroraBitmap(BitmapRef bmp) { aurora_bitmap = std::move(bmp); }
+
 protected:
 	explicit Game_Character(Type type, lcf::rpg::SaveMapEventBase* d);
 	/** Check for and fix incorrect data after loading save game */
@@ -934,6 +938,8 @@ protected:
 	virtual void UpdateAnimation();
 	virtual void UpdateNextMovementAction() = 0;
 	virtual void UpdateMovement(int amount);
+
+	BitmapRef aurora_bitmap;
 
 	void SetMaxStopCountForStep();
 	void SetMaxStopCountForTurn();
