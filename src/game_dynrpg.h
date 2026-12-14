@@ -168,6 +168,12 @@ namespace DynRpg {
  */
 class Game_DynRpg {
 public:
+	/**
+	 * With the DynRPG patch, the plugins see the writes of the variables of
+	 * Main_Data::game_variables (see OnSetVariable): create it after them.
+	 */
+	Game_DynRpg();
+
 	bool Invoke(std::string_view command, Game_Interpreter* interpreter = nullptr);
 	void Update();
 
@@ -187,6 +193,23 @@ public:
 	 *   that change the game without being called by a comment only run then
 	 */
 	static bool HasPluginDll(std::string_view name);
+
+	/**
+	 * DynRPG onSetVariable: called before the engine writes a variable,
+	 * whatever writes it (event commands, battle, input...).
+	 * Plugins writing variables themselves don't trigger it, see SetVariable.
+	 *
+	 * @param id variable written
+	 * @param value its new value
+	 * @return false when a plugin prevents the write
+	 */
+	bool OnSetVariable(int id, int value);
+
+	/**
+	 * Writes a variable as a plugin does (RPG::variables[id] = value):
+	 * without calling OnSetVariable.
+	 */
+	void SetVariable(int id, int value);
 
 	/**
 	 * RPG::battleSpeed of the DynRPG patch: the ATB gauges of all battlers
@@ -249,6 +272,7 @@ private:
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
 
 	bool plugins_loaded = false;
+	bool plugin_write = false;
 
 	// Registered DynRpg Plugins
 	std::vector<std::unique_ptr<DynRpgPlugin>> plugins;
@@ -275,6 +299,8 @@ public:
 	 * @return the rewritten command, none to leave it unchanged
 	 */
 	virtual std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter&, lcf::rpg::SaveEventExecFrame&) { return {}; }
+	/** See Game_DynRpg::OnSetVariable, false prevents the write */
+	virtual bool OnSetVariable(int, int) { return true; }
 	/** See Game_DynRpg::GetBattleSpeed, none to leave it */
 	virtual std::optional<int> GetBattleSpeed() { return {}; }
 	/** See Game_DynRpg::OnNewGame */

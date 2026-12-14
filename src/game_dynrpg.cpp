@@ -203,6 +203,14 @@ void Game_DynRpg::InitPlugins() {
 	plugins_loaded = true;
 }
 
+Game_DynRpg::Game_DynRpg() {
+	if (Player::IsPatchDynRpg() && Main_Data::game_variables) {
+		Main_Data::game_variables->SetWriteHook([](int id, int value) {
+			return !Main_Data::game_dynrpg || Main_Data::game_dynrpg->OnSetVariable(id, value);
+		});
+	}
+}
+
 void Game_DynRpg::OnNewGame() {
 	if (!Player::IsPatchDynRpg()) {
 		return;
@@ -216,6 +224,25 @@ void Game_DynRpg::OnNewGame() {
 bool Game_DynRpg::HasPluginDll(std::string_view name) {
 	auto fs = FileFinder::Game();
 	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+}
+
+bool Game_DynRpg::OnSetVariable(int id, int value) {
+	if (plugin_write) {
+		return true;
+	}
+	InitPlugins();
+	for (auto& plugin : plugins) {
+		if (!plugin->OnSetVariable(id, value)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+void Game_DynRpg::SetVariable(int id, int value) {
+	plugin_write = true;
+	Main_Data::game_variables->Set(id, value);
+	plugin_write = false;
 }
 
 int Game_DynRpg::GetBattleSpeed() {
