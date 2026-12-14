@@ -229,24 +229,15 @@ bool Game_DynRpg::HasPlugin(std::string_view name, bool by_comment) {
 		return by_comment;
 	}
 
-	// INIReader can't tell whether a section exists: look for its header.
-	// As in the ini parser, an indented line continues the value before it
-	bool has_section = false;
 	if (auto is = fs.OpenFile("DynRPG.ini")) {
-		const std::string header = "[" + Utils::LowerCase(name) + "]";
-		std::string line;
-		while (!has_section && Utils::ReadLine(is, line)) {
-			has_section = StartsWith(line, '[') && Utils::LowerCase(Utils::TrimWhitespace(line)) == header;
+		lcf::INIReader ini(is);
+		if (ini.HasSection(name)) {
+			return ini.GetBoolean(name, "Enabled", true);
 		}
 	}
-	if (!has_section) {
-		// As RPG_RT, which loads the DLLs of DynPlugins
-		return by_comment || !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
-	}
 
-	auto is = fs.OpenFile("DynRPG.ini");
-	lcf::INIReader ini(is);
-	return ini.GetBoolean(name, "Enabled", true);
+	// As RPG_RT, which loads the DLLs of DynPlugins
+	return by_comment || !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
 }
 
 bool Game_DynRpg::OnSetVariable(int id, int value) {
