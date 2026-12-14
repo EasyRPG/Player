@@ -24,6 +24,7 @@
 #define EP_UNLIKELY(x) __builtin_expect(!!(x), 0)
 
 #define EP_ALWAYS_INLINE __attribute__((always_inline)) inline
+#define EP_NOINLINE __attribute__((noinline))
 
 #elif _MSC_VER
 
@@ -31,6 +32,7 @@
 #define EP_UNLIKELY(x) x
 
 #define EP_ALWAYS_INLINE __forceinline
+#define EP_NOINLINE __declspec(noinline)
 
 #else
 
@@ -38,6 +40,7 @@
 #define EP_UNLIKELY(x) x
 
 #define EP_ALWAYS_INLINE inline
+#define EP_NOINLINE
 
 #endif
 

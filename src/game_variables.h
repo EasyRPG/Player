@@ -172,8 +172,14 @@ private:
 		void WriteRangeVariable(const int first_id, const int last_id, int var_id, F&& op);
 	template <typename F>
 		void WriteArray(const int first_id_a, const int last_id_a, const int first_id_b, F&& op);
+	// Variants of WriteRange and WriteArray with a write hook: out of line,
+	// so that the loops without a hook stay small enough to be inlined
+	template <typename V, typename F>
+		EP_NOINLINE void WriteRangeHook(const int first_id, const int last_id, V&& value, F&& op);
+	template <typename F>
+		EP_NOINLINE void WriteArrayHook(const int first_id_a, const int last_id_a, const int first_id_b, F&& op);
 
-	void Write(int index, Var_t value);
+	EP_ALWAYS_INLINE void Write(int index, Var_t value);
 
 	Variables_t _variables;
 	WriteHook write_hook;
@@ -199,7 +205,7 @@ inline void Game_Variables::SetWriteHook(WriteHook hook) {
 	write_hook = std::move(hook);
 }
 
-inline void Game_Variables::Write(int index, Var_t value) {
+EP_ALWAYS_INLINE void Game_Variables::Write(int index, Var_t value) {
 	// The hook may write variables too: index the vector after it
 	if (EP_UNLIKELY(write_hook) && !write_hook(index + 1, value)) {
 		return;
