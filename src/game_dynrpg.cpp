@@ -195,10 +195,19 @@ void Game_DynRpg::InitPlugins() {
 	}
 
 	if (Player::IsPatchDynRpg()) {
-		plugins.emplace_back(new DynRpg::TextPlugin(*this));
-		plugins.emplace_back(new DynRpg::ParticleV1(*this));
-		plugins.emplace_back(new DynRpg::ParticleV2(*this));
-		plugins.emplace_back(new DynRpg::ParamsPlugin(*this));
+		// Plugins called by comments: on unless DynRPG.ini turns them off
+		if (HasPlugin("DynTextPlugin", true)) {
+			plugins.emplace_back(new DynRpg::TextPlugin(*this));
+		}
+		if (HasPlugin("ParticleSystemV1", true)) {
+			plugins.emplace_back(new DynRpg::ParticleV1(*this));
+		}
+		if (HasPlugin("KazeParticles", true)) {
+			plugins.emplace_back(new DynRpg::ParticleV2(*this));
+		}
+		if (HasPlugin("DynParams", true)) {
+			plugins.emplace_back(new DynRpg::ParamsPlugin(*this));
+		}
 	}
 
 	plugins_loaded = true;
@@ -222,15 +231,10 @@ void Game_DynRpg::OnNewGame() {
 	}
 }
 
-bool Game_DynRpg::HasPluginDll(std::string_view name) {
-	auto fs = FileFinder::Game();
-	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
-}
-
-bool Game_DynRpg::HasPlugin(std::string_view name) {
+bool Game_DynRpg::HasPlugin(std::string_view name, bool by_comment) {
 	auto fs = FileFinder::Game();
 	if (!fs) {
-		return false;
+		return by_comment;
 	}
 
 	// INIReader can't tell whether a section exists: look for its header.
@@ -244,7 +248,8 @@ bool Game_DynRpg::HasPlugin(std::string_view name) {
 		}
 	}
 	if (!has_section) {
-		return HasPluginDll(name);
+		// As RPG_RT, which loads the DLLs of DynPlugins
+		return by_comment || !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
 	}
 
 	auto is = fs.OpenFile("DynRPG.ini");

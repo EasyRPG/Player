@@ -189,21 +189,19 @@ public:
 	void OnNewGame();
 
 	/**
-	 * @return whether the game has the plugin DynPlugins/<name>.dll: plugins
-	 *   that change the game without being called by a comment only run then
-	 */
-	static bool HasPluginDll(std::string_view name);
-
-	/**
-	 * Whether the game uses a plugin that changes the game without being
-	 * called by a comment. DynRPG.ini decides when it has the section of the
-	 * plugin: [<name>] turns it on, unless the section has Enabled=0. Without
-	 * the section, the plugin is on when the game has its DLL (HasPluginDll).
+	 * Whether a plugin runs for the game.
+	 * DynRPG.ini decides when it has the section of the plugin: [<name>]
+	 * turns it on, unless the section has Enabled=0.
+	 * Without the section, a plugin that changes the game without being
+	 * called by a comment is on when the game has DynPlugins/<name>.dll, as
+	 * with RPG_RT, and a plugin that only acts when a comment calls it
+	 * (by_comment) is on.
 	 * So a new game doesn't need a DLL file, and a game can turn a plugin off.
 	 *
 	 * @param name name of the DLL without extension, also the section
+	 * @param by_comment the plugin only acts when a comment calls it
 	 */
-	static bool HasPlugin(std::string_view name);
+	static bool HasPlugin(std::string_view name, bool by_comment = false);
 
 	/**
 	 * DynRPG onSetVariable: called before the engine writes a variable,
