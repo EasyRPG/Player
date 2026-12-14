@@ -35,6 +35,7 @@
 #include "player.h"
 #include <lcf/data.h>
 #include "game_clock.h"
+#include "game_dynrpg.h"
 #include "translation.h"
 
 using namespace std::chrono_literals;
@@ -159,6 +160,7 @@ namespace {
 			Battlecharset,
 			Battleweapon,
 			Frame,
+			DynRpgAsset,
 			END
 		};
 
@@ -167,6 +169,7 @@ namespace {
 	using DummyRenderer = BitmapRef(*)();
 
 	template<Material::Type T> BitmapRef DrawCheckerboard();
+	template<Material::Type T> BitmapRef CreateEmpty();
 
 	BitmapRef DummySystem() {
 		return Bitmap::Create(system_h, sizeof(system_h), true, Bitmap::Flag_System | Bitmap::Flag_ReadOnly);
@@ -198,6 +201,8 @@ namespace {
 		{ "BattleCharSet", DrawCheckerboard<Material::Battlecharset>, true, 144, 144, 384, 384, true, false },
 		{ "BattleWeapon", DrawCheckerboard<Material::Battleweapon>, true, 192, 192, 512, 512, true, false },
 		{ "Frame", DrawCheckerboard<Material::Frame>, true, 320, 320, 240, 240, true, true },
+		// No directory: the path starts at the game folder. A missing image is empty, not a checkerboard over the screen
+		{ "", CreateEmpty<Material::DynRpgAsset>, true, 1, 640, 1, 480, false, true },
 	};
 
 	template<Material::Type T>
@@ -372,6 +377,11 @@ BitmapRef Cache::Charset(std::string_view file) {
 
 BitmapRef Cache::Chipset(std::string_view file) {
 	return LoadBitmap<Material::Chipset>(file);
+}
+
+BitmapRef Cache::DynRpgAsset(std::string_view file, bool transparent) {
+	// Plugins differ in whether they pass the extension
+	return LoadBitmap<Material::DynRpgAsset>(DynRpg::StripImageExtension(ToString(file)), transparent);
 }
 
 BitmapRef Cache::Faceset(std::string_view file) {
