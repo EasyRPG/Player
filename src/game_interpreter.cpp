@@ -6069,12 +6069,17 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 
 	switch (static_cast<Cmd>(cmd.code)) {
 		case Cmd::JumpToLabel:
-		case Cmd::Label:
 		case Cmd::Loop:
 		case Cmd::BreakLoop:
 		case Cmd::EndLoop:
 		case Cmd::EndEventProcessing:
 		case Cmd::EraseEvent:
+		case Cmd::ConditionalBranch:
+		case Cmd::ConditionalBranch_B:
+		case Cmd::ShowChoice:
+		case Cmd::EnemyEncounter:
+		case Cmd::OpenShop:
+		case Cmd::ShowInn:
 			// Everything that is flow control must (unfortunately) run inside
 			// current frame
 			return ExecuteCommand(cmd);
