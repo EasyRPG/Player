@@ -195,6 +195,17 @@ public:
 	static bool HasPluginDll(std::string_view name);
 
 	/**
+	 * Whether the game uses a plugin that changes the game without being
+	 * called by a comment. DynRPG.ini decides when it has the section of the
+	 * plugin: [<name>] turns it on, unless the section has Enabled=0. Without
+	 * the section, the plugin is on when the game has its DLL (HasPluginDll).
+	 * So a new game doesn't need a DLL file, and a game can turn a plugin off.
+	 *
+	 * @param name name of the DLL without extension, also the section
+	 */
+	static bool HasPlugin(std::string_view name);
+
+	/**
 	 * DynRPG onSetVariable: called before the engine writes a variable,
 	 * whatever writes it (event commands, battle, input...).
 	 * Plugins writing variables themselves don't trigger it, see SetVariable.

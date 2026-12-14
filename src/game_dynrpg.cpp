@@ -31,6 +31,7 @@
 
 #include <cstring>
 #include <fstream>
+#include <lcf/inireader.h>
 #include <lcf/rpg/saveeventexecframe.h>
 
 #include "dynrpg_easyrpg.h"
@@ -224,6 +225,31 @@ void Game_DynRpg::OnNewGame() {
 bool Game_DynRpg::HasPluginDll(std::string_view name) {
 	auto fs = FileFinder::Game();
 	return fs && !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+}
+
+bool Game_DynRpg::HasPlugin(std::string_view name) {
+	auto fs = FileFinder::Game();
+	if (!fs) {
+		return false;
+	}
+
+	// INIReader can't tell whether a section exists: look for its header.
+	// As in the ini parser, an indented line continues the value before it
+	bool has_section = false;
+	if (auto is = fs.OpenFile("DynRPG.ini")) {
+		const std::string header = "[" + Utils::LowerCase(name) + "]";
+		std::string line;
+		while (!has_section && Utils::ReadLine(is, line)) {
+			has_section = StartsWith(line, '[') && Utils::LowerCase(Utils::TrimWhitespace(line)) == header;
+		}
+	}
+	if (!has_section) {
+		return HasPluginDll(name);
+	}
+
+	auto is = fs.OpenFile("DynRPG.ini");
+	lcf::INIReader ini(is);
+	return ini.GetBoolean(name, "Enabled", true);
 }
 
 bool Game_DynRpg::OnSetVariable(int id, int value) {
