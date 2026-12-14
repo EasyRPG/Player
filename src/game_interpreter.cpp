@@ -2113,7 +2113,7 @@ bool Game_Interpreter::CommandEndEventProcessing(lcf::rpg::EventCommand const& /
 				Scene::instance->SetRequestedScene(std::make_shared<Scene_Load>());
 				return true;
 			case 2:
-				Player::exit_flag = true;
+				_async_op = AsyncOp::MakeExitGame();
 				return true;
 		}
 	}
