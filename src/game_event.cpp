@@ -36,6 +36,9 @@
 #include <cassert>
 #include <optional>
 
+#include "scene_map.h"
+#include "spriteset_map.h"
+
 Game_Event::Game_Event(int map_id, const lcf::rpg::Event* event) :
 	Game_EventBase(Event),
 	event(event)
@@ -61,6 +64,13 @@ void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save)
 	// 2k Savegames have 0 for the mapid for compatibility with RPG_RT.
 	auto map_id = GetMapId();
 	*data() = std::move(save);
+
+	custom_airship_altitude = false;
+	remaining_ascent = 0;
+	remaining_descent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	landed_vehicle_type = Game_Vehicle::None;
 
 	data()->ID = event->ID;
 	SetMapId(map_id);
@@ -577,6 +587,189 @@ void Game_Event::MoveTypeAwayFromPlayer() {
 	MoveTypeTowardsOrAwayPlayer(false);
 }
 
+Game_Vehicle::Type Game_Event::GetVehicleType() const {
+	Game_Vehicle::Type type = Game_Vehicle::None;
+	if (vehicle_type_override.has_value()) {
+		type = *vehicle_type_override;
+	} else {
+		std::string lower_name = Utils::LowerCase(GetName());
+		if (lower_name.find("[boat]") != std::string::npos) {
+			type = Game_Vehicle::Boat;
+		} else if (lower_name.find("[ship]") != std::string::npos) {
+			type = Game_Vehicle::Ship;
+		} else if (lower_name.find("[airship]") != std::string::npos) {
+			type = Game_Vehicle::Airship;
+		}
+	}
+
+	if (type == Game_Vehicle::Airship && !IsFlying()) {
+		return landed_vehicle_type;
+	}
+	return type;
+}
+
+bool Game_Event::IsAirshipEvent() const {
+	if (vehicle_type_override.has_value()) {
+		return *vehicle_type_override == Game_Vehicle::Airship;
+	}
+	std::string lower_name = Utils::LowerCase(GetName());
+	return lower_name.find("[airship]") != std::string::npos;
+}
+
+void Game_Event::SetVehicleType(Game_Vehicle::Type type) {
+	vehicle_type_override = type;
+	landed_vehicle_type = Game_Vehicle::None;
+
+	if (type == Game_Vehicle::Airship) {
+		auto scene = Scene::Find(Scene::Map);
+		if (scene) {
+			static_cast<Scene_Map*>(scene.get())->spriteset->EnsureAirshipShadowSprite(this);
+		}
+	} else if (IsFlying()) {
+		custom_airship_altitude = false;
+		SetFlying(false);
+		remaining_ascent = 0;
+		remaining_descent = 0;
+		descend_to_water = false;
+		descend_water_type = Game_Vehicle::None;
+	}
+}
+
+void Game_Event::ResetVehicleType() {
+	vehicle_type_override.reset();
+	landed_vehicle_type = Game_Vehicle::None;
+	if (IsAirshipEvent()) {
+		auto scene = Scene::Find(Scene::Map);
+		if (scene) {
+			static_cast<Scene_Map*>(scene.get())->spriteset->EnsureAirshipShadowSprite(this);
+		}
+	} else if (IsFlying()) {
+		custom_airship_altitude = false;
+		SetFlying(false);
+		remaining_ascent = 0;
+		remaining_descent = 0;
+		descend_to_water = false;
+		descend_water_type = Game_Vehicle::None;
+	}
+}
+
+void Game_Event::SetCustomFlying(bool flying) {
+	if (flying && !IsAirshipEvent()) {
+		return;
+	}
+	custom_airship_altitude = false;
+	remaining_ascent = 0;
+	remaining_descent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	landed_vehicle_type = Game_Vehicle::None;
+	SetFlying(flying);
+}
+
+void Game_Event::StartAscent() {
+	if (!IsAirshipEvent() || IsFlying() || IsAscending()) {
+		return;
+	}
+	SetCustomFlying(true);
+	custom_airship_altitude = true;
+	remaining_ascent = SCREEN_TILE_SIZE;
+}
+
+void Game_Event::StartDescent() {
+	if (!IsAirshipEvent() || !IsFlying() || IsDescending()) {
+		return;
+	}
+	remaining_ascent = 0;
+	descend_to_water = false;
+	descend_water_type = Game_Vehicle::None;
+	remaining_descent = SCREEN_TILE_SIZE;
+}
+
+void Game_Event::StartDescentToWater(Game_Vehicle::Type water_type) {
+	if (!IsAirshipEvent() || !IsFlying() || IsDescending()) {
+		return;
+	}
+	remaining_ascent = 0;
+	descend_to_water = true;
+	descend_water_type = water_type;
+	remaining_descent = SCREEN_TILE_SIZE;
+}
+
+int Game_Event::GetAltitude() const {
+	if (!IsFlying() || !custom_airship_altitude) {
+		return 0;
+	} else if (IsAscending()) {
+		return (SCREEN_TILE_SIZE - remaining_ascent) / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else if (IsDescending()) {
+		return remaining_descent / (SCREEN_TILE_SIZE / TILE_SIZE);
+	} else {
+		return TILE_SIZE;
+	}
+}
+
+int Game_Event::GetScreenY(bool apply_jump) const {
+	if (apply_jump) {
+		return Game_Character::GetScreenY(apply_jump) - GetAltitude();
+	}
+	return Game_Character::GetScreenY(apply_jump);
+}
+
+bool Game_Event::CanLand() const {
+	return Game_Map::CanLandAirship(GetX(), GetY(), this);
+}
+
+Game_Vehicle::Type Game_Event::CanLandInWater(Game_Vehicle::Type water_type) const {
+	return Game_Map::CanLandInWater(GetX(), GetY(), water_type, this);
+}
+
+void Game_Event::LandInWater(Game_Vehicle::Type water_type) {
+	SetCustomFlying(false);
+	landed_vehicle_type = water_type;
+}
+
+bool Game_Event::AnimateAscentDescent() {
+	if (!IsAirshipEvent()) {
+		custom_airship_altitude = false;
+		remaining_ascent = 0;
+		remaining_descent = 0;
+		descend_to_water = false;
+		descend_water_type = Game_Vehicle::None;
+		return false;
+	}
+
+	if (IsAscending()) {
+		remaining_ascent -= 8;
+		return true;
+	} else if (IsDescending()) {
+		remaining_descent -= 8;
+		if (!IsDescending()) {
+			if (descend_to_water) {
+				auto landed_mode = CanLandInWater(descend_water_type);
+				descend_to_water = false;
+				descend_water_type = Game_Vehicle::None;
+				if (landed_mode != Game_Vehicle::None) {
+					LandInWater(landed_mode);
+				} else if (custom_airship_altitude) {
+					SetCustomFlying(false);
+					StartAscent();
+				}
+			} else {
+				bool had_altitude = custom_airship_altitude;
+				SetCustomFlying(false);
+				if (!CanLand()) {
+					if (had_altitude) {
+						StartAscent();
+					} else {
+						SetCustomFlying(true);
+					}
+				}
+			}
+		}
+		return true;
+	}
+	return false;
+}
+
 AsyncOp Game_Event::Update(bool resume_async) {
 	if (!data()->active || (!resume_async && page == NULL)) {
 		return {};
@@ -605,7 +798,15 @@ AsyncOp Game_Event::Update(bool resume_async) {
 		}
 	}
 
-	Game_Character::Update();
+	if (AnimateAscentDescent()) {
+		if (IsActive() && !IsProcessed()) {
+			SetProcessed(true);
+			UpdateFlash();
+			UpdateAnimation();
+		}
+	} else {
+		Game_Character::Update();
+	}
 
 	return {};
 }
