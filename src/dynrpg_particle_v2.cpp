@@ -28,13 +28,16 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+#include <lcf/inireader.h>
 
 #include "async_handler.h"
 #include "bitmap.h"
 #include "cache.h"
 #include "drawable.h"
 #include "drawable_mgr.h"
+#include "filefinder.h"
 #include "game_battle.h"
 #include "game_map.h"
 #include "game_switches.h"
@@ -73,6 +76,7 @@ public:
 	virtual void SetTexture(const std::string& filename);
 	virtual void UnloadTexture();
 	void UseScreenRelative(bool enabled);
+	void FixRedBlueSwapping(bool enabled);
 	virtual void SetGeneratingFunction(const std::string&) {}
 	void SetGravityDirection(float angle, float factor);
 	void SetAccelerationPoint(float x, float y, float factor);
@@ -85,6 +89,7 @@ protected:
 	explicit ParticleEffectV2(Type type);
 
 	bool is_screen_relative = false;
+	bool fix_red_blue_swapping = false;
 
 	int r0 = 50;
 	int rand_r = 0;
@@ -144,7 +149,7 @@ private:
 float ParticleEffectV2::sin_lut[32];
 
 ParticleEffectV2::ParticleEffectV2(Type type) : Drawable(Priority_Frame + 1), type(type) {
-	da = 255.0f / fade;
+	da = static_cast<float>(255 / fade);
 	image = Bitmap::Create(1, 1, true);
 
 	DrawableMgr::Register(this);
@@ -187,6 +192,11 @@ void ParticleEffectV2::SetGrowth(float ini_size, float end_size) {
 
 void ParticleEffectV2::UseScreenRelative(bool enabled) {
 	is_screen_relative = enabled;
+}
+
+void ParticleEffectV2::FixRedBlueSwapping(bool enabled) {
+	fix_red_blue_swapping = enabled;
+	toned_textures.fill(nullptr);
 }
 
 void ParticleEffectV2::SetAmount(int new_amount) {
@@ -244,7 +254,8 @@ void ParticleEffectV2::SetTimeout(int new_fade, int new_delay) {
 	}
 	fade = static_cast<uint8_t>(new_fade);
 	delay = static_cast<uint8_t>(new_delay);
-	da = 255.0f / new_fade;
+	// An integer division in the DLL
+	da = static_cast<float>(255 / new_fade);
 	ds = (s1 - s0) / new_fade;
 	UpdateColor();
 }
@@ -262,23 +273,22 @@ void ParticleEffectV2::SetColor1(uint8_t r_val, uint8_t g_val, uint8_t b_val) {
 void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity) {
 	auto& texture = toned_textures[age];
 	if (!texture) {
-		// The plugin sets the tone of the image to the color (100: unchanged,
-		// 200 and above: maximum). The default color (255, 255, 255) makes the
-		// texture white.
-		// Fixed compared to the source of the plugin: it swaps red and blue here
+		// The DLL uses the color as the tone of the image: 100 leaves it unchanged,
+		// 200 and above is the maximum. The default color (255, 255, 255) makes the
+		// texture white. It also swaps red and blue, only for textures
 		// (linear_fade_texture reads the color in the wrong byte order).
 		const Color& color = palette[age];
-		const Tone tone(color.red * 128 / 100, color.green * 128 / 100, color.blue * 128 / 100, 128);
+		const int red = fix_red_blue_swapping ? color.red : color.blue;
+		const int blue = fix_red_blue_swapping ? color.blue : color.red;
+		const Tone tone(red * 128 / 100, color.green * 128 / 100, blue * 128 / 100, 128);
 		texture = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
 		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 	}
 
-	// Fixed compared to the source of the plugin: it doesn't center the texture on
-	// the particle (it moves it by size / 2 instead of width * size / 2)
-	const float width = image->GetWidth() * size;
-	const float height = image->GetHeight() * size;
-	const Rect dst_rect(static_cast<int>(x - width / 2), static_cast<int>(y - height / 2),
-		static_cast<int>(width), static_cast<int>(height));
+	// Not centered on the particle, as in the DLL: the offset doesn't include the
+	// size of the image
+	const Rect dst_rect(static_cast<int>(x - size / 2), static_cast<int>(y - size / 2),
+		static_cast<int>(image->GetWidth() * size), static_cast<int>(image->GetHeight() * size));
 	if (!dst_rect.IsEmpty()) {
 		dst.StretchBlit(dst_rect, *texture, texture->GetRect(), Opacity(opacity));
 	}
@@ -501,7 +511,8 @@ void Burst::Draw(Bitmap& dst) {
 	const int cam_y = is_screen_relative ? 0 : Game_Map::GetDisplayY() / 16;
 
 	for (int i = 0; i < simul_cnt; ++i) {
-		const int age = itr[i];
+		// Update already counted the frame that is drawn: the first one has age 0
+		const int age = std::max(itr[i] - 1, 0);
 		if (age >= fade) {
 			continue;
 		}
@@ -866,6 +877,11 @@ void Stream::StreamToEnd(uint16_t idx) {
 
 DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	ParticleEffectV2::CreateTrigLut();
+
+	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
+		lcf::INIReader ini(is);
+		fix_red_blue_swapping = ini.GetBoolean(dll_name, "FixRedBlueSwapping", false);
+	}
 }
 
 bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yield*/,
@@ -893,11 +909,16 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 		}
 		std::string kind = type;
 		std::transform(kind.begin(), kind.end(), kind.begin(), ::tolower);
+		std::unique_ptr<ParticleEffectV2> new_effect;
 		if (!kind.compare(0, 5, "burst")) {
-			pfx_list[tag] = std::make_unique<Burst>();
+			new_effect = std::make_unique<Burst>();
 		} else if (!kind.compare(0, 6, "stream")) {
-			pfx_list[tag] = std::make_unique<Stream>();
+			new_effect = std::make_unique<Stream>();
+		} else {
+			return true;
 		}
+		new_effect->FixRedBlueSwapping(fix_red_blue_swapping);
+		pfx_list[tag] = std::move(new_effect);
 		return true;
 	}
 	if (func == "pfx_destroy_effect") {

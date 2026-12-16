@@ -26,6 +26,16 @@
 class ParticleEffectV2;
 
 namespace DynRpg {
+	/**
+	 * Particle Effects V2 by Kazesui (KazeParticles.dll).
+	 *
+	 * Behaves as the DLL. A setting of DynRPG.ini, which the DLL doesn't have,
+	 * fixes a mistake of it:
+	 *
+	 *   [KazeParticles]
+	 *   FixRedBlueSwapping=1   The DLL swaps red and blue of the color of textured
+	 *                          particles (pfx_set_texture).
+	 */
 	class ParticleV2 : public DynRpgPlugin {
 	public:
 		static constexpr const char* dll_name = "KazeParticles";
@@ -39,6 +49,7 @@ namespace DynRpg {
 		using EffectMap = std::map<std::string, std::unique_ptr<ParticleEffectV2>>;
 
 		EffectMap pfx_list;
+		bool fix_red_blue_swapping = false;
 	};
 }
 

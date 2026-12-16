@@ -27,11 +27,24 @@
 class ParticleEffectV1;
 
 namespace DynRpg {
+	/**
+	 * Particle Effects V1 by Kazesui (ParticleEffects.dll).
+	 *
+	 * Behaves as the DLL. A setting of DynRPG.ini, which the DLL doesn't have,
+	 * fixes a mistake of it:
+	 *
+	 *   [ParticleEffects]
+	 *   FixColorNormalization=1   The colors are 0 to 255, as in the readme: 255
+	 *                             leaves the image of the particles unchanged.
+	 *                             The DLL uses them as a tone: 100 is unchanged and
+	 *                             200 the maximum, so 100 to 255 look the same on
+	 *                             the default, nearly white image.
+	 */
 	class ParticleV1 : public DynRpgPlugin {
 	public:
-		static constexpr const char* dll_name = "ParticleSystemV1";
+		static constexpr const char* dll_name = "ParticleEffects";
 
-		ParticleV1(Game_DynRpg& instance);
+		explicit ParticleV1(Game_DynRpg& instance);
 
 		bool Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) override;
 		void Update() override;
@@ -41,6 +54,7 @@ namespace DynRpg {
 
 		EffectList effects;
 		bool do_draw = true;
+		bool fix_color_normalization = false;
 	};
 }
 
