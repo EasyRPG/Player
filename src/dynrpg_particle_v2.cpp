@@ -262,18 +262,23 @@ void ParticleEffectV2::SetColor1(uint8_t r_val, uint8_t g_val, uint8_t b_val) {
 void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity) {
 	auto& texture = toned_textures[age];
 	if (!texture) {
-		// The plugin sets the tone of the image (100: unchanged, 200 and above:
-		// maximum) to the color, with red and blue swapped. The default color
-		// (255, 255, 255) makes the texture white.
+		// The plugin sets the tone of the image to the color (100: unchanged,
+		// 200 and above: maximum). The default color (255, 255, 255) makes the
+		// texture white.
+		// Fixed compared to the source of the plugin: it swaps red and blue here
+		// (linear_fade_texture reads the color in the wrong byte order).
 		const Color& color = palette[age];
-		const Tone tone(color.blue * 128 / 100, color.green * 128 / 100, color.red * 128 / 100, 128);
+		const Tone tone(color.red * 128 / 100, color.green * 128 / 100, color.blue * 128 / 100, 128);
 		texture = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
 		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 	}
 
-	// Not centered: the plugin only moves the image by half of the factor
-	const Rect dst_rect(static_cast<int>(x - size / 2), static_cast<int>(y - size / 2),
-		static_cast<int>(image->GetWidth() * size), static_cast<int>(image->GetHeight() * size));
+	// Fixed compared to the source of the plugin: it doesn't center the texture on
+	// the particle (it moves it by size / 2 instead of width * size / 2)
+	const float width = image->GetWidth() * size;
+	const float height = image->GetHeight() * size;
+	const Rect dst_rect(static_cast<int>(x - width / 2), static_cast<int>(y - height / 2),
+		static_cast<int>(width), static_cast<int>(height));
 	if (!dst_rect.IsEmpty()) {
 		dst.StretchBlit(dst_rect, *texture, texture->GetRect(), Opacity(opacity));
 	}
