@@ -561,8 +561,24 @@ public:
 	void SetTimeout(int fade, int delay) override;
 	void SetGeneratingFunction(const std::string& type) override;
 	void SetPosition(const std::string& tag, int x_pos, int y_pos);
+	void FixStreamPosition(bool enabled);
 
 private:
+	/** Particles of a stream to draw: those of n frames, starting with the frame z */
+	struct Block {
+		uint16_t idx;
+		uint8_t n;
+		uint8_t z;
+		/** Age of the particles of the first frame */
+		uint8_t age;
+	};
+
+	bool fix_stream_position = false;
+
+	/**
+	 * pfx_ref has the streams in this order: the starting ones until simul_beg, the
+	 * running ones until simul_run and the stopping ones until simul_cnt.
+	 */
 	uint16_t simul_beg = 0;
 	uint16_t simul_run = 0;
 	uint16_t simul_cnt = 0;
@@ -572,6 +588,7 @@ private:
 	std::vector<uint8_t> itr, end_cnt;
 	std::vector<int16_t> str_x, str_y;
 	std::vector<uint16_t> pfx_ref;
+	std::vector<Block> blocks;
 
 	std::map<std::string, int> pfx_tag;
 
@@ -617,10 +634,7 @@ void Stream::Reallocate(bool preserve) {
 	for (uint16_t i = 0; i < simul_max; ++i) {
 		pfx_ref[i] = i;
 	}
-	simul_beg = 0;
-	simul_run = 0;
-	simul_cnt = 0;
-	pfx_tag.clear();
+	Clear();
 }
 
 void Stream::Start(int x0, int y0, const std::string& tag) {
@@ -675,6 +689,7 @@ void Stream::Clear() {
 	simul_beg = 0;
 	simul_run = 0;
 	simul_cnt = 0;
+	blocks.clear();
 	pfx_tag.clear();
 }
 
@@ -741,8 +756,15 @@ void Stream::SetPosition(const std::string& tag, int x_pos, int y_pos) {
 		return;
 	}
 
-	str_x[probe] = static_cast<int16_t>(x_pos);
-	str_y[probe] = static_cast<int16_t>(y_pos);
+	// The DLL takes the place of the stream in pfx_ref for the stream itself. This is
+	// another stream once their order has changed, which happens when they have started.
+	const auto moved = fix_stream_position ? probe : std::distance(pfx_ref.begin(), it);
+	str_x[moved] = static_cast<int16_t>(x_pos);
+	str_y[moved] = static_cast<int16_t>(y_pos);
+}
+
+void Stream::FixStreamPosition(bool enabled) {
+	fix_stream_position = enabled;
 }
 
 void Stream::SetAmount(int new_amount) {
@@ -761,6 +783,8 @@ void Stream::SetTimeout(int new_fade, int new_delay) {
 }
 
 void Stream::Update() {
+	blocks.clear();
+
 	if (simul_cnt <= 0) {
 		return;
 	}
@@ -783,56 +807,57 @@ void Stream::Update() {
 		}
 	}
 
-	// Starting
-	for (int i = 0; i < simul_beg; ++i) {
+	int i = 0;
+
+	// Starting. A stream that is stopped here remains here until it has started.
+	for (; i < simul_beg; ++i) {
 		const uint16_t idx = pfx_ref[i];
 		if (itr[idx] < fade) {
 			const uint8_t z = fade - itr[idx] - 1;
 			(this->*init)(z * amount + idx * block_size, (z + 1) * amount + idx * block_size, idx);
 			++itr[idx];
+			blocks.push_back({idx, itr[idx], z, 0});
 		} else {
 			StartToStream(static_cast<uint16_t>(i--));
 		}
 	}
 
 	// Running
-	for (int i = simul_beg; i < simul_run; ++i) {
+	for (; i < simul_run; ++i) {
 		const uint16_t idx = pfx_ref[i];
 		const uint8_t z = fade - itr[idx] - 1;
 		itr[idx] = (itr[idx] + 1) % fade;
 		(this->*init)(z * amount + idx * block_size, (z + 1) * amount + idx * block_size, idx);
+		blocks.push_back({idx, fade, z, 0});
 	}
 
 	// Stopping
-	for (int i = simul_run; i < simul_cnt; ++i) {
+	for (; i < simul_cnt; ++i) {
 		const uint16_t idx = pfx_ref[i];
-		if (end_cnt[idx] == 0) {
-			StreamToEnd(static_cast<uint16_t>(i--));
-		} else {
+		const uint8_t z = (fade - itr[idx]) % fade;
+		blocks.push_back({idx, end_cnt[idx], z, static_cast<uint8_t>(fade - end_cnt[idx])});
+		if (end_cnt[idx] > 0) {
 			--end_cnt[idx];
+		}
+		if (end_cnt[idx] == 0) {
+			StreamToEnd(static_cast<uint16_t>(i));
 		}
 	}
 }
 
 void Stream::Draw(Bitmap& dst) {
-	if (simul_cnt <= 0) {
-		return;
-	}
-
 	const int cam_x = is_screen_relative ? 0 : Game_Map::GetDisplayX() / 16;
 	const int cam_y = is_screen_relative ? 0 : Game_Map::GetDisplayY() / 16;
 	const int block_size = amount * fade;
 
-	auto draw_block = [&](uint16_t idx, uint8_t n, uint8_t z, uint8_t c0) {
-		for (uint8_t i = 0; i < n; ++i) {
-			const int age = i + c0;
-			if (age >= fade) {
-				continue;
-			}
+	for (const Block& block : blocks) {
+		for (int i = 0; i < block.n; ++i) {
+			const int age = i + block.age;
+			const int z = (block.z + i) % fade;
 
 			const int alpha = static_cast<int>(255 - da * age);
 			const Color color = palette[age];
-			const int block_start = idx * block_size + z * amount;
+			const int block_start = block.idx * block_size + z * amount;
 
 			for (int j = 0; j < amount; ++j) {
 				const int p_idx = block_start + j;
@@ -848,29 +873,7 @@ void Stream::Draw(Bitmap& dst) {
 
 				dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
 			}
-			z = (z + 1) % fade;
 		}
-	};
-
-	// Starting
-	for (int i = 0; i < simul_beg; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		draw_block(idx, itr[idx], fade - itr[idx], 0);
-	}
-
-	// Running
-	for (int i = simul_beg; i < simul_run; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		const uint8_t z_old = (itr[idx] == 0) ? 0 : fade - itr[idx];
-		draw_block(idx, fade, z_old, 0);
-	}
-
-	// Stopping
-	for (int i = simul_run; i < simul_cnt; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		const uint8_t count = end_cnt[idx] + 1;
-		const uint8_t z_old = (fade - itr[idx]) % fade;
-		draw_block(idx, count, z_old, fade - count);
 	}
 }
 
@@ -892,6 +895,7 @@ DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, i
 		lcf::INIReader ini(is);
 		fix_red_blue_swapping = ini.GetBoolean(dll_name, "FixRedBlueSwapping", false);
 		fix_centering = ini.GetBoolean(dll_name, "FixCentering", false);
+		fix_stream_position = ini.GetBoolean(dll_name, "FixStreamPosition", false);
 	}
 }
 
@@ -924,7 +928,9 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 		if (!kind.compare(0, 5, "burst")) {
 			new_effect = std::make_unique<Burst>();
 		} else if (!kind.compare(0, 6, "stream")) {
-			new_effect = std::make_unique<Stream>();
+			auto stream = std::make_unique<Stream>();
+			stream->FixStreamPosition(fix_stream_position);
+			new_effect = std::move(stream);
 		} else {
 			return true;
 		}
