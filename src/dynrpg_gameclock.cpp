@@ -120,6 +120,17 @@ void DynRpg::GameClockPlugin::StartSession() {
 	SetVar(var_session_start, static_cast<int>(ClockSeconds()));
 }
 
+void DynRpg::GameClockPlugin::ResetForeground() {
+	foreground.reset();
+	foreground_tried = false;
+	clock.reset();
+}
+
+void DynRpg::GameClockPlugin::ResetBackground() {
+	background.reset();
+	background_tried = false;
+}
+
 void DynRpg::GameClockPlugin::OnNewGame() {
 	StartSession();
 	earlier_secs = 0;
@@ -128,6 +139,11 @@ void DynRpg::GameClockPlugin::OnNewGame() {
 void DynRpg::GameClockPlugin::OnLoadGame() {
 	StartSession();
 	earlier_secs = static_cast<uint32_t>(GetVar(var_total_secs));
+
+	// The image variables can be different in the loaded save.
+	// The DLL doesn't do this and keeps showing the old images.
+	ResetForeground();
+	ResetBackground();
 }
 
 bool DynRpg::GameClockPlugin::OnSetVariable(int id, int value) {
@@ -137,13 +153,10 @@ bool DynRpg::GameClockPlugin::OnSetVariable(int id, int value) {
 		earlier_secs = static_cast<uint32_t>(value);
 	}
 	if (id == var_foreground) {
-		foreground.reset();
-		foreground_tried = false;
-		clock.reset();
+		ResetForeground();
 	}
 	if (id == var_background) {
-		background.reset();
-		background_tried = false;
+		ResetBackground();
 	}
 	return true;
 }

@@ -282,10 +282,6 @@ void Game_DynRpg::OnFrame(Scene::SceneType scene) {
 }
 
 void Game_DynRpg::OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst) {
-	if (plugins.empty()) {
-		return;
-	}
-	Rect rect;
 	switch (scene) {
 		case Scene::Menu:
 		case Scene::Item:
@@ -297,16 +293,20 @@ void Game_DynRpg::OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst) {
 		case Scene::End:
 		case Scene::Shop:
 		case Scene::Name:
-			rect = Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, MENU_HEIGHT);
-			break;
+		case Scene::Teleport:
+		case Scene::Debug:
+		// RPG_RT only draws the two borders of the file list here, see Scene_File.
+		// The windows cover the rest
 		case Scene::Save:
 		case Scene::Load:
-			// DynRPG: "In the save/load menu, there is only the small part at the top drawn"
-			rect = Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, 32);
+			OnSystemBackgroundDrawn(dst, Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, MENU_HEIGHT));
 			break;
 		default:
-			return;
+			break;
 	}
+}
+
+void Game_DynRpg::OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect) {
 	for (auto& plugin : plugins) {
 		plugin->OnSystemBackgroundDrawn(dst, rect);
 	}

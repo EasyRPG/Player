@@ -52,7 +52,7 @@ void Scene_Import::PopulateSaveWindow(Window_SaveFile& win, int id) {
 
 void Scene_Import::Start() {
 	CreateHelpWindow();
-	border_top = Scene_File::MakeBorderSprite(32);
+	border_top = Scene_File::MakeBorder(32);
 
 	// For consistency, we only show 15 windows
 	// We don't populate them until later (once we've loaded all potential importable files).
@@ -70,7 +70,7 @@ void Scene_Import::Start() {
 	progress_window.reset(new Window_ImportProgress(Player::screen_width/4, 40 + 64, Player::screen_width/2, 64));
 	progress_window->SetZ(Priority_Window + 1);
 
-	border_bottom = Scene_File::MakeBorderSprite(232);
+	border_bottom = Scene_File::MakeBorder(232);
 
 	index = latest_slot;
 	top_index = std::max(0, index - 2);

@@ -73,6 +73,8 @@ namespace DynRpg {
 
 	private:
 		void StartSession();
+		void ResetForeground();
+		void ResetBackground();
 		void DrawClock();
 		std::string ImageKey(const char* key, int var_id) const;
 		std::string_view GetConfig(std::string_view key) const;

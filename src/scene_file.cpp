@@ -20,11 +20,14 @@
 #include <sstream>
 #include <vector>
 #include "cache.h"
+#include "drawable_mgr.h"
 #include <lcf/data.h>
 #include "game_constants.h"
+#include "game_dynrpg.h"
 #include "game_system.h"
 #include "input.h"
 #include <lcf/lsd/reader.h>
+#include "main_data.h"
 #include "player.h"
 #include "scene_file.h"
 #include "bitmap.h"
@@ -38,20 +41,38 @@
 
 constexpr int arrow_animation_frames = 20;
 
+namespace {
+	/**
+	 * The background above or below the file list. Covers the windows that
+	 * scroll out of the list.
+	 */
+	class FileListBorder : public Drawable {
+	public:
+		explicit FileListBorder(int y) : Drawable(Priority_Window + 1),
+			rect(Player::menu_offset_x, y, MENU_WIDTH, 8), color(Main_Data::game_system->GetBackgroundColor())
+		{
+			DrawableMgr::Register(this);
+		}
+
+		void Draw(Bitmap& dst) override {
+			dst.FillRect(rect, color);
+			if (Main_Data::game_dynrpg) {
+				Main_Data::game_dynrpg->OnSystemBackgroundDrawn(dst, rect);
+			}
+		}
+
+	private:
+		Rect rect;
+		Color color;
+	};
+}
+
 Scene_File::Scene_File(std::string message) :
 	message(message) {
 }
 
-std::unique_ptr<Sprite> Scene_File::MakeBorderSprite(int y) {
-	int border_height = 8;
-	auto bitmap = Bitmap::Create(MENU_WIDTH, border_height, Cache::System()->GetBackgroundColor());
-	auto sprite = std::unique_ptr<Sprite>(new Sprite());
-	sprite->SetVisible(true);
-	sprite->SetZ(Priority_Window + 1);
-	sprite->SetBitmap(bitmap);
-	sprite->SetX(Player::menu_offset_x);
-	sprite->SetY(y);
-	return sprite;
+std::unique_ptr<Drawable> Scene_File::MakeBorder(int y) {
+	return std::make_unique<FileListBorder>(y);
 }
 
 std::unique_ptr<Sprite> Scene_File::MakeArrowSprite(bool down) {
@@ -117,7 +138,7 @@ void Scene_File::PopulateSaveWindow(Window_SaveFile& win, int id) {
 
 void Scene_File::Start() {
 	CreateHelpWindow();
-	border_top = Scene_File::MakeBorderSprite(32);
+	border_top = Scene_File::MakeBorder(32);
 
 	// Refresh File Finder Save Folder
 	fs = FileFinder::Save();
@@ -133,7 +154,7 @@ void Scene_File::Start() {
 		file_windows.push_back(w);
 	}
 
-	border_bottom = Scene_File::MakeBorderSprite(Player::screen_height - 8);
+	border_bottom = Scene_File::MakeBorder(Player::screen_height - 8);
 
 	up_arrow = Scene_File::MakeArrowSprite(false);
 	down_arrow = Scene_File::MakeArrowSprite(true);

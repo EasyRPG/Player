@@ -241,6 +241,14 @@ public:
 	void OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst);
 
 	/**
+	 * DynRPG onSystemBackgroundDrawn for a part of the screen.
+	 *
+	 * @param dst the screen
+	 * @param rect the area that was drawn
+	 */
+	void OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect);
+
+	/**
 	 * DynRPG onEventCommand: called before each event command is executed.
 	 * Plugins (e.g. DynParams) may rewrite the command, like DynRPG plugins
 	 * rewrite the script line in RPG_RT. The rewritten command replaces the
