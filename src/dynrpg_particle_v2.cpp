@@ -120,9 +120,24 @@ protected:
 
 	void UpdateColor();
 
+	/**
+	 * Draws a particle with the texture.
+	 *
+	 * @param dst target bitmap
+	 * @param x x position of the particle on the screen
+	 * @param y y position of the particle on the screen
+	 * @param size size of the particle: the factor of the size of the texture
+	 * @param age frames since the particle appeared, sets its color
+	 * @param opacity opacity of the particle
+	 */
+	void DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity);
+
 	static float sin_lut[32];
 
 private:
+	/** The texture in the color of each age, made when they are first drawn */
+	std::array<BitmapRef, 256> toned_textures;
+
 	Type type;
 };
 
@@ -143,6 +158,7 @@ void ParticleEffectV2::SetTexture(const std::string& filename) {
 	req->Start();
 	image = Cache::Picture(name, true);
 	has_texture = true;
+	toned_textures.fill(nullptr);
 }
 
 void ParticleEffectV2::UnloadTexture() {
@@ -243,7 +259,29 @@ void ParticleEffectV2::SetColor1(uint8_t r_val, uint8_t g_val, uint8_t b_val) {
 	UpdateColor();
 }
 
+void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity) {
+	auto& texture = toned_textures[age];
+	if (!texture) {
+		// The plugin sets the tone of the image (100: unchanged, 200 and above:
+		// maximum) to the color, with red and blue swapped. The default color
+		// (255, 255, 255) makes the texture white.
+		const Color& color = palette[age];
+		const Tone tone(color.blue * 128 / 100, color.green * 128 / 100, color.red * 128 / 100, 128);
+		texture = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
+		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
+	}
+
+	// Not centered: the plugin only moves the image by half of the factor
+	const Rect dst_rect(static_cast<int>(x - size / 2), static_cast<int>(y - size / 2),
+		static_cast<int>(image->GetWidth() * size), static_cast<int>(image->GetHeight() * size));
+	if (!dst_rect.IsEmpty()) {
+		dst.StretchBlit(dst_rect, *texture, texture->GetRect(), Opacity(opacity));
+	}
+}
+
 void ParticleEffectV2::UpdateColor() {
+	toned_textures.fill(nullptr);
+
 	float r = static_cast<float>((color0 >> 16) & 0xff);
 	float g = static_cast<float>((color0 >> 8) & 0xff);
 	float b = static_cast<float>(color0 & 0xff);
@@ -467,15 +505,15 @@ void Burst::Draw(Bitmap& dst) {
 		const Color color = palette[age];
 
 		for (int j = i * amount; j < (i + 1) * amount; ++j) {
+			if (has_texture) {
+				DrawTexture(dst, x[j] - cam_x, y[j] - cam_y, s[j], age, alpha);
+				continue;
+			}
+
 			const Rect dst_rect(static_cast<int>(x[j] - cam_x - s[j] / 2),
 				static_cast<int>(y[j] - cam_y - s[j] / 2),
 				static_cast<int>(s[j]), static_cast<int>(s[j]));
-
-			if (has_texture) {
-				dst.StretchBlit(dst_rect, *image, image->GetRect(), Opacity(alpha));
-			} else {
-				dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
-			}
+			dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
 		}
 	}
 }
@@ -773,15 +811,16 @@ void Stream::Draw(Bitmap& dst) {
 			for (int j = 0; j < amount; ++j) {
 				const int p_idx = block_start + j;
 				const float size = s[p_idx];
+				if (has_texture) {
+					DrawTexture(dst, x[p_idx] - cam_x, y[p_idx] - cam_y, size, age, alpha);
+					continue;
+				}
+
 				const Rect dst_rect(static_cast<int>(x[p_idx] - cam_x - size / 2.0f),
 					static_cast<int>(y[p_idx] - cam_y - size / 2.0f),
 					static_cast<int>(size), static_cast<int>(size));
 
-				if (has_texture) {
-					dst.StretchBlit(dst_rect, *image, image->GetRect(), Opacity(alpha));
-				} else {
-					dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
-				}
+				dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
 			}
 			z = (z + 1) % fade;
 		}
