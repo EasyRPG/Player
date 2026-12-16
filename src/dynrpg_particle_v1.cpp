@@ -246,7 +246,11 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 		if (has_texture && image) {
 			colored_image = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
 			colored_image->Clear();
-			const Tone tone(cur_r * 128 / 100, cur_g * 128 / 100, cur_b * 128 / 100, 128);
+			// The image is multiplied with the color: 255 leaves it unchanged.
+			// Fixed compared to the source of the plugin: it uses the color as the tone
+			// of the image, where 100 is already unchanged. The default image is nearly
+			// white, so all values from 100 to 255 looked the same.
+			const Tone tone(cur_r * 128 / 255, cur_g * 128 / 255, cur_b * 128 / 255, 128);
 			colored_image->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 		}
 
