@@ -77,6 +77,7 @@ public:
 	virtual void UnloadTexture();
 	void UseScreenRelative(bool enabled);
 	void FixRedBlueSwapping(bool enabled);
+	void FixCentering(bool enabled);
 	virtual void SetGeneratingFunction(const std::string&) {}
 	void SetGravityDirection(float angle, float factor);
 	void SetAccelerationPoint(float x, float y, float factor);
@@ -90,6 +91,7 @@ protected:
 
 	bool is_screen_relative = false;
 	bool fix_red_blue_swapping = false;
+	bool fix_centering = false;
 
 	int r0 = 50;
 	int rand_r = 0;
@@ -199,6 +201,10 @@ void ParticleEffectV2::FixRedBlueSwapping(bool enabled) {
 	toned_textures.fill(nullptr);
 }
 
+void ParticleEffectV2::FixCentering(bool enabled) {
+	fix_centering = enabled;
+}
+
 void ParticleEffectV2::SetAmount(int new_amount) {
 	amount = new_amount;
 }
@@ -285,10 +291,14 @@ void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, in
 		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 	}
 
-	// Not centered on the particle, as in the DLL: the offset doesn't include the
-	// size of the image
-	const Rect dst_rect(static_cast<int>(x - size / 2), static_cast<int>(y - size / 2),
-		static_cast<int>(image->GetWidth() * size), static_cast<int>(image->GetHeight() * size));
+	const float width = image->GetWidth() * size;
+	const float height = image->GetHeight() * size;
+	// The offset of the DLL doesn't include the size of the image: the texture is
+	// not centered on the particle
+	const float offset_x = (fix_centering ? width : size) / 2;
+	const float offset_y = (fix_centering ? height : size) / 2;
+	const Rect dst_rect(static_cast<int>(x - offset_x), static_cast<int>(y - offset_y),
+		static_cast<int>(width), static_cast<int>(height));
 	if (!dst_rect.IsEmpty()) {
 		dst.StretchBlit(dst_rect, *texture, texture->GetRect(), Opacity(opacity));
 	}
@@ -881,6 +891,7 @@ DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, i
 	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
 		lcf::INIReader ini(is);
 		fix_red_blue_swapping = ini.GetBoolean(dll_name, "FixRedBlueSwapping", false);
+		fix_centering = ini.GetBoolean(dll_name, "FixCentering", false);
 	}
 }
 
@@ -918,6 +929,7 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 			return true;
 		}
 		new_effect->FixRedBlueSwapping(fix_red_blue_swapping);
+		new_effect->FixCentering(fix_centering);
 		pfx_list[tag] = std::move(new_effect);
 		return true;
 	}

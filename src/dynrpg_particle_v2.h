@@ -29,12 +29,13 @@ namespace DynRpg {
 	/**
 	 * Particle Effects V2 by Kazesui (KazeParticles.dll).
 	 *
-	 * Behaves as the DLL. A setting of DynRPG.ini, which the DLL doesn't have,
-	 * fixes a mistake of it:
+	 * Behaves as the DLL. Settings of DynRPG.ini, which the DLL doesn't have,
+	 * fix mistakes of it with textured particles (pfx_set_texture):
 	 *
 	 *   [KazeParticles]
-	 *   FixRedBlueSwapping=1   The DLL swaps red and blue of the color of textured
-	 *                          particles (pfx_set_texture).
+	 *   FixRedBlueSwapping=1   The DLL swaps red and blue of their color.
+	 *   FixCentering=1         The DLL doesn't center the texture on the particle, it
+	 *                          is too far to the bottom right.
 	 */
 	class ParticleV2 : public DynRpgPlugin {
 	public:
@@ -50,6 +51,7 @@ namespace DynRpg {
 
 		EffectMap pfx_list;
 		bool fix_red_blue_swapping = false;
+		bool fix_centering = false;
 	};
 }
 
