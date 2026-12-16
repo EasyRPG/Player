@@ -33,7 +33,7 @@ namespace DynRpg {
 	 * Behaves as the DLL. A setting of DynRPG.ini, which the DLL doesn't have,
 	 * fixes a mistake of it:
 	 *
-	 *   [ParticleSystemV1]
+	 *   [ParticleEffects]
 	 *   FixColorNormalization=1   The colors are 0 to 255, as in the readme: 255
 	 *                             leaves the image of the particles unchanged.
 	 *                             The DLL uses them as a tone: 100 is unchanged and
@@ -42,7 +42,7 @@ namespace DynRpg {
 	 */
 	class ParticleV1 : public DynRpgPlugin {
 	public:
-		static constexpr const char* dll_name = "ParticleSystemV1";
+		static constexpr const char* dll_name = "ParticleEffects";
 
 		explicit ParticleV1(Game_DynRpg& instance);
 
