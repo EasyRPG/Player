@@ -235,18 +235,12 @@ public:
 	void OnFrame(Scene::SceneType scene);
 
 	/**
-	 * DynRPG onSystemBackgroundDrawn: the background behind the windows of
-	 * a menu was drawn, plugins may draw their own over it.
-	 */
-	void OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst);
-
-	/**
-	 * DynRPG onSystemBackgroundDrawn for a part of the screen.
+	 * DynRPG onSystemBackgroundDrawn: Called after the scene background was drawn.
+	 * Plugins can draw their own background here.
 	 *
 	 * @param dst the screen
-	 * @param rect the area that was drawn
 	 */
-	void OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect);
+	void OnSystemBackgroundDrawn(Bitmap& dst);
 
 	/**
 	 * DynRPG onEventCommand: called before each event command is executed.
@@ -336,8 +330,8 @@ public:
 	virtual void OnLoadGame() {}
 	/** See Game_DynRpg::OnFrame */
 	virtual void OnFrame(Scene::SceneType) {}
-	/** See Game_DynRpg::OnSystemBackgroundDrawn, rect is the area that was drawn */
-	virtual void OnSystemBackgroundDrawn(Bitmap&, const Rect&) {}
+	/** See Game_DynRpg::OnSystemBackgroundDrawn */
+	virtual void OnSystemBackgroundDrawn(Bitmap&) {}
 
 protected:
 	Game_DynRpg& instance;

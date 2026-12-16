@@ -240,19 +240,15 @@ void DynRpg::GameClockPlugin::Draw(Bitmap& dst) {
 	}
 }
 
-void DynRpg::GameClockPlugin::OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect) {
+void DynRpg::GameClockPlugin::OnSystemBackgroundDrawn(Bitmap& dst) {
 	if (!background_tried) {
 		background = LoadIniImage(GetConfig(ImageKey("BackgroundImage", var_background)), false, background_tried);
 	}
 	if (!background) {
 		return;
 	}
-	// the part of the image under the area drawn, in the coordinates of RPG_RT's 320x240 screen.
-	// Only the image: outside of it, the background stays
-	Rect src(rect.x - Player::menu_offset_x, rect.y - Player::menu_offset_y, rect.width, rect.height);
+	// RPG_RT cuts larger images at 320x240
+	Rect src(0, 0, MENU_WIDTH, MENU_HEIGHT);
 	src.Adjust(background->GetRect());
-	if (src.IsEmpty()) {
-		return;
-	}
-	dst.Blit(Player::menu_offset_x + src.x, Player::menu_offset_y + src.y, *background, src, Opacity::Opaque());
+	dst.Blit(Player::menu_offset_x, Player::menu_offset_y, *background, src, Opacity::Opaque());
 }

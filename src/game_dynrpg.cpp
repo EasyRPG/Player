@@ -281,34 +281,9 @@ void Game_DynRpg::OnFrame(Scene::SceneType scene) {
 	}
 }
 
-void Game_DynRpg::OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst) {
-	switch (scene) {
-		case Scene::Menu:
-		case Scene::Item:
-		case Scene::Skill:
-		case Scene::Equip:
-		case Scene::ActorTarget:
-		case Scene::Status:
-		case Scene::Order:
-		case Scene::End:
-		case Scene::Shop:
-		case Scene::Name:
-		case Scene::Teleport:
-		case Scene::Debug:
-		// RPG_RT only draws the two borders of the file list here, see Scene_File.
-		// The windows cover the rest
-		case Scene::Save:
-		case Scene::Load:
-			OnSystemBackgroundDrawn(dst, Rect(Player::menu_offset_x, Player::menu_offset_y, MENU_WIDTH, MENU_HEIGHT));
-			break;
-		default:
-			break;
-	}
-}
-
-void Game_DynRpg::OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect) {
+void Game_DynRpg::OnSystemBackgroundDrawn(Bitmap& dst) {
 	for (auto& plugin : plugins) {
-		plugin->OnSystemBackgroundDrawn(dst, rect);
+		plugin->OnSystemBackgroundDrawn(dst);
 	}
 }
 

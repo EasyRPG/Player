@@ -68,7 +68,7 @@ namespace DynRpg {
 		bool OnSetVariable(int id, int value) override;
 		void OnNewGame() override;
 		void OnLoadGame() override;
-		void OnSystemBackgroundDrawn(Bitmap& dst, const Rect& rect) override;
+		void OnSystemBackgroundDrawn(Bitmap& dst) override;
 		void Draw(Bitmap& dst) override;
 
 	private:

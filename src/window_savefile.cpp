@@ -36,6 +36,16 @@ Window_SaveFile::Window_SaveFile(int ix, int iy, int iwidth, int iheight) :
 	UpdateCursorRect();
 }
 
+void Window_SaveFile::Draw(Bitmap& dst) {
+	// Space below the help window and at the bottom is reserved for the scroll arrows
+	const int top = 40;
+	const int bottom = 8;
+
+	dst.SetClipRect({0, top, dst.GetWidth(), dst.GetHeight() - top - bottom});
+	Window_Base::Draw(dst);
+	dst.ResetClipRect();
+}
+
 void Window_SaveFile::UpdateCursorRect() {
 	Rect rect = Rect();
 
