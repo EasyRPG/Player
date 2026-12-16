@@ -77,7 +77,7 @@ public:
 	double angle_start = 0;
 	double angle_span = 2 * M_PI;
 	bool mask = false;
-	bool fix_color_normalization = false;
+	bool bugfix = false;
 	std::string filename = "DynPlugins/Particle";
 
 	double dr = 0;
@@ -254,7 +254,7 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 			colored_image->Clear();
 			// The DLL uses the color as the tone of the image: 100 leaves it unchanged,
 			// 200 and above is the maximum. With the fix it is 0 to 255, 255 unchanged.
-			const int unchanged = fix_color_normalization ? 255 : 100;
+			const int unchanged = bugfix ? 255 : 100;
 			const Tone tone(cur_r * 128 / unchanged, cur_g * 128 / unchanged, cur_b * 128 / unchanged, 128);
 			colored_image->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 		}
@@ -279,7 +279,7 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 DynRpg::ParticleV1::ParticleV1(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
 		lcf::INIReader ini(is);
-		fix_color_normalization = ini.GetBoolean(dll_name, "FixColorNormalization", false);
+		bugfix = ini.GetBoolean(dll_name, "Bugfix", false);
 	}
 }
 
@@ -289,7 +289,7 @@ bool DynRpg::ParticleV1::Invoke(std::string_view func, dyn_arg_list args, bool& 
 	if (func == "new_effect") {
 		effects.push_back(std::make_unique<ParticleEffectV1>());
 		effects.back()->SetVisible(do_draw);
-		effects.back()->fix_color_normalization = fix_color_normalization;
+		effects.back()->bugfix = bugfix;
 		return true;
 	}
 	if (func == "stop") {

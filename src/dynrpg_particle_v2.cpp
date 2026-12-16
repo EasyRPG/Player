@@ -76,8 +76,7 @@ public:
 	virtual void SetTexture(const std::string& filename);
 	virtual void UnloadTexture();
 	void UseScreenRelative(bool enabled);
-	void FixRedBlueSwapping(bool enabled);
-	void FixCentering(bool enabled);
+	void SetBugfix(bool enabled);
 	virtual void SetGeneratingFunction(const std::string&) {}
 	void SetGravityDirection(float angle, float factor);
 	void SetAccelerationPoint(float x, float y, float factor);
@@ -90,8 +89,8 @@ protected:
 	explicit ParticleEffectV2(Type type);
 
 	bool is_screen_relative = false;
-	bool fix_red_blue_swapping = false;
-	bool fix_centering = false;
+	/** Fix the bugs of the DLL */
+	bool bugfix = false;
 
 	int r0 = 50;
 	int rand_r = 0;
@@ -196,13 +195,9 @@ void ParticleEffectV2::UseScreenRelative(bool enabled) {
 	is_screen_relative = enabled;
 }
 
-void ParticleEffectV2::FixRedBlueSwapping(bool enabled) {
-	fix_red_blue_swapping = enabled;
+void ParticleEffectV2::SetBugfix(bool enabled) {
+	bugfix = enabled;
 	toned_textures.fill(nullptr);
-}
-
-void ParticleEffectV2::FixCentering(bool enabled) {
-	fix_centering = enabled;
 }
 
 void ParticleEffectV2::SetAmount(int new_amount) {
@@ -284,8 +279,8 @@ void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, in
 		// texture white. It also swaps red and blue, only for textures
 		// (linear_fade_texture reads the color in the wrong byte order).
 		const Color& color = palette[age];
-		const int red = fix_red_blue_swapping ? color.red : color.blue;
-		const int blue = fix_red_blue_swapping ? color.blue : color.red;
+		const int red = bugfix ? color.red : color.blue;
+		const int blue = bugfix ? color.blue : color.red;
 		const Tone tone(red * 128 / 100, color.green * 128 / 100, blue * 128 / 100, 128);
 		texture = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
 		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
@@ -295,8 +290,8 @@ void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, in
 	const float height = image->GetHeight() * size;
 	// The offset of the DLL doesn't include the size of the image: the texture is
 	// not centered on the particle
-	const float offset_x = (fix_centering ? width : size) / 2;
-	const float offset_y = (fix_centering ? height : size) / 2;
+	const float offset_x = (bugfix ? width : size) / 2;
+	const float offset_y = (bugfix ? height : size) / 2;
 	const Rect dst_rect(static_cast<int>(x - offset_x), static_cast<int>(y - offset_y),
 		static_cast<int>(width), static_cast<int>(height));
 	if (!dst_rect.IsEmpty()) {
@@ -561,7 +556,6 @@ public:
 	void SetTimeout(int fade, int delay) override;
 	void SetGeneratingFunction(const std::string& type) override;
 	void SetPosition(const std::string& tag, int x_pos, int y_pos);
-	void FixStreamPosition(bool enabled);
 
 private:
 	/** Particles of a stream to draw: those of n frames, starting with the frame z */
@@ -572,8 +566,6 @@ private:
 		/** Age of the particles of the first frame */
 		uint8_t age;
 	};
-
-	bool fix_stream_position = false;
 
 	/**
 	 * pfx_ref has the streams in this order: the starting ones until simul_beg, the
@@ -758,13 +750,9 @@ void Stream::SetPosition(const std::string& tag, int x_pos, int y_pos) {
 
 	// The DLL takes the place of the stream in pfx_ref for the stream itself. This is
 	// another stream once their order has changed, which happens when they have started.
-	const auto moved = fix_stream_position ? probe : std::distance(pfx_ref.begin(), it);
+	const auto moved = bugfix ? probe : std::distance(pfx_ref.begin(), it);
 	str_x[moved] = static_cast<int16_t>(x_pos);
 	str_y[moved] = static_cast<int16_t>(y_pos);
-}
-
-void Stream::FixStreamPosition(bool enabled) {
-	fix_stream_position = enabled;
 }
 
 void Stream::SetAmount(int new_amount) {
@@ -893,9 +881,7 @@ DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, i
 
 	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
 		lcf::INIReader ini(is);
-		fix_red_blue_swapping = ini.GetBoolean(dll_name, "FixRedBlueSwapping", false);
-		fix_centering = ini.GetBoolean(dll_name, "FixCentering", false);
-		fix_stream_position = ini.GetBoolean(dll_name, "FixStreamPosition", false);
+		bugfix = ini.GetBoolean(dll_name, "Bugfix", false);
 	}
 }
 
@@ -928,14 +914,11 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 		if (!kind.compare(0, 5, "burst")) {
 			new_effect = std::make_unique<Burst>();
 		} else if (!kind.compare(0, 6, "stream")) {
-			auto stream = std::make_unique<Stream>();
-			stream->FixStreamPosition(fix_stream_position);
-			new_effect = std::move(stream);
+			new_effect = std::make_unique<Stream>();
 		} else {
 			return true;
 		}
-		new_effect->FixRedBlueSwapping(fix_red_blue_swapping);
-		new_effect->FixCentering(fix_centering);
+		new_effect->SetBugfix(bugfix);
 		pfx_list[tag] = std::move(new_effect);
 		return true;
 	}
