@@ -638,6 +638,236 @@
 			]
 		},
 		{
+			"name": "windows-x86-vs2026-parent",
+			"generator": "Visual Studio 18 2026",
+			"architecture": "Win32",
+			"cacheVariables": {
+				"VCPKG_TARGET_TRIPLET": "x86-windows-static"
+			},
+			"inherits": "win-user",
+			"hidden": true
+		},
+		{
+			"name": "windows-x86-vs2026-debug",
+			"displayName": "Windows (x86) using Visual Studio 2026 (Debug)",
+			"inherits": [
+				"windows-x86-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-relwithdebinfo",
+			"displayName": "Windows (x86) using Visual Studio 2026 (RelWithDebInfo)",
+			"inherits": [
+				"windows-x86-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-release",
+			"displayName": "Windows (x86) using Visual Studio 2026 (Release)",
+			"inherits": [
+				"windows-x86-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-debug",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL3, Debug)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x86-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-relwithdebinfo",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL3, RelWithDebInfo)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x86-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-release",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL3, Release)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x86-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-debug",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL2, Debug)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x86-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-relwithdebinfo",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL2, RelWithDebInfo)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x86-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-release",
+			"displayName": "Windows (x86) using Visual Studio 2026 (SDL2, Release)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x86-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-debug",
+			"displayName": "Windows (x86) using Visual Studio 2026 (libretro core, Debug)",
+			"inherits": [
+				"build-libretro",
+				"windows-x86-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-relwithdebinfo",
+			"displayName": "Windows (x86) using Visual Studio 2026 (libretro core, RelWithDebInfo)",
+			"inherits": [
+				"build-libretro",
+				"windows-x86-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-release",
+			"displayName": "Windows (x86) using Visual Studio 2026 (libretro core, Release)",
+			"inherits": [
+				"build-libretro",
+				"windows-x86-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-parent",
+			"generator": "Visual Studio 18 2026",
+			"architecture": "x64",
+			"cacheVariables": {
+				"VCPKG_TARGET_TRIPLET": "x64-windows-static"
+			},
+			"inherits": "win-user",
+			"hidden": true
+		},
+		{
+			"name": "windows-x64-vs2026-debug",
+			"displayName": "Windows (x64) using Visual Studio 2026 (Debug)",
+			"inherits": [
+				"windows-x64-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-relwithdebinfo",
+			"displayName": "Windows (x64) using Visual Studio 2026 (RelWithDebInfo)",
+			"inherits": [
+				"windows-x64-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-release",
+			"displayName": "Windows (x64) using Visual Studio 2026 (Release)",
+			"inherits": [
+				"windows-x64-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-debug",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL3, Debug)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x64-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-relwithdebinfo",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL3, RelWithDebInfo)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x64-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-release",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL3, Release)",
+			"inherits": [
+				"build-sdl3",
+				"windows-x64-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-debug",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL2, Debug)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x64-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-relwithdebinfo",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL2, RelWithDebInfo)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x64-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-release",
+			"displayName": "Windows (x64) using Visual Studio 2026 (SDL2, Release)",
+			"inherits": [
+				"build-sdl2",
+				"windows-x64-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-debug",
+			"displayName": "Windows (x64) using Visual Studio 2026 (libretro core, Debug)",
+			"inherits": [
+				"build-libretro",
+				"windows-x64-vs2026-parent",
+				"type-debug"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-relwithdebinfo",
+			"displayName": "Windows (x64) using Visual Studio 2026 (libretro core, RelWithDebInfo)",
+			"inherits": [
+				"build-libretro",
+				"windows-x64-vs2026-parent",
+				"type-relwithdebinfo"
+			]
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-release",
+			"displayName": "Windows (x64) using Visual Studio 2026 (libretro core, Release)",
+			"inherits": [
+				"build-libretro",
+				"windows-x64-vs2026-parent",
+				"type-release"
+			]
+		},
+		{
 			"name": "macos-parent",
 			"cacheVariables": {
 				"PLAYER_PREFIX_PATH_APPEND": "$env{EASYRPG_BUILDSCRIPTS}/macos/universal",
@@ -1885,6 +2115,102 @@
 			"configurePreset": "windows-x64-vs2022-libretro-release"
 		},
 		{
+			"name": "windows-x86-vs2026-debug",
+			"configurePreset": "windows-x86-vs2026-debug"
+		},
+		{
+			"name": "windows-x86-vs2026-relwithdebinfo",
+			"configurePreset": "windows-x86-vs2026-relwithdebinfo"
+		},
+		{
+			"name": "windows-x86-vs2026-release",
+			"configurePreset": "windows-x86-vs2026-release"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-debug",
+			"configurePreset": "windows-x86-vs2026-sdl3-debug"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-relwithdebinfo",
+			"configurePreset": "windows-x86-vs2026-sdl3-relwithdebinfo"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl3-release",
+			"configurePreset": "windows-x86-vs2026-sdl3-release"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-debug",
+			"configurePreset": "windows-x86-vs2026-sdl2-debug"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-relwithdebinfo",
+			"configurePreset": "windows-x86-vs2026-sdl2-relwithdebinfo"
+		},
+		{
+			"name": "windows-x86-vs2026-sdl2-release",
+			"configurePreset": "windows-x86-vs2026-sdl2-release"
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-debug",
+			"configurePreset": "windows-x86-vs2026-libretro-debug"
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-relwithdebinfo",
+			"configurePreset": "windows-x86-vs2026-libretro-relwithdebinfo"
+		},
+		{
+			"name": "windows-x86-vs2026-libretro-release",
+			"configurePreset": "windows-x86-vs2026-libretro-release"
+		},
+		{
+			"name": "windows-x64-vs2026-debug",
+			"configurePreset": "windows-x64-vs2026-debug"
+		},
+		{
+			"name": "windows-x64-vs2026-relwithdebinfo",
+			"configurePreset": "windows-x64-vs2026-relwithdebinfo"
+		},
+		{
+			"name": "windows-x64-vs2026-release",
+			"configurePreset": "windows-x64-vs2026-release"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-debug",
+			"configurePreset": "windows-x64-vs2026-sdl3-debug"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-relwithdebinfo",
+			"configurePreset": "windows-x64-vs2026-sdl3-relwithdebinfo"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl3-release",
+			"configurePreset": "windows-x64-vs2026-sdl3-release"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-debug",
+			"configurePreset": "windows-x64-vs2026-sdl2-debug"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-relwithdebinfo",
+			"configurePreset": "windows-x64-vs2026-sdl2-relwithdebinfo"
+		},
+		{
+			"name": "windows-x64-vs2026-sdl2-release",
+			"configurePreset": "windows-x64-vs2026-sdl2-release"
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-debug",
+			"configurePreset": "windows-x64-vs2026-libretro-debug"
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-relwithdebinfo",
+			"configurePreset": "windows-x64-vs2026-libretro-relwithdebinfo"
+		},
+		{
+			"name": "windows-x64-vs2026-libretro-release",
+			"configurePreset": "windows-x64-vs2026-libretro-release"
+		},
+		{
 			"name": "macos-debug",
 			"configurePreset": "macos-debug"
 		},
@@ -2065,30 +2391,6 @@
 			"configurePreset": "android-x86_64-libretro-release"
 		},
 		{
-			"name": "3ds-debug",
-			"configurePreset": "3ds-debug"
-		},
-		{
-			"name": "3ds-relwithdebinfo",
-			"configurePreset": "3ds-relwithdebinfo"
-		},
-		{
-			"name": "3ds-release",
-			"configurePreset": "3ds-release"
-		},
-		{
-			"name": "switch-debug",
-			"configurePreset": "switch-debug"
-		},
-		{
-			"name": "switch-relwithdebinfo",
-			"configurePreset": "switch-relwithdebinfo"
-		},
-		{
-			"name": "switch-release",
-			"configurePreset": "switch-release"
-		},
-		{
 			"name": "ios-armv7-debug",
 			"configurePreset": "ios-armv7-debug"
 		},
@@ -2159,6 +2461,30 @@
 		{
 			"name": "tvos-libretro-release",
 			"configurePreset": "tvos-libretro-release"
+		},
+		{
+			"name": "3ds-debug",
+			"configurePreset": "3ds-debug"
+		},
+		{
+			"name": "3ds-relwithdebinfo",
+			"configurePreset": "3ds-relwithdebinfo"
+		},
+		{
+			"name": "3ds-release",
+			"configurePreset": "3ds-release"
+		},
+		{
+			"name": "switch-debug",
+			"configurePreset": "switch-debug"
+		},
+		{
+			"name": "switch-relwithdebinfo",
+			"configurePreset": "switch-relwithdebinfo"
+		},
+		{
+			"name": "switch-release",
+			"configurePreset": "switch-release"
 		},
 		{
 			"name": "switch-libretro-debug",
