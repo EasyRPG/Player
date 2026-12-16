@@ -28,13 +28,16 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
+#include <lcf/inireader.h>
 
 #include "async_handler.h"
 #include "bitmap.h"
 #include "cache.h"
 #include "drawable.h"
 #include "drawable_mgr.h"
+#include "filefinder.h"
 #include "game_battle.h"
 #include "game_map.h"
 #include "game_switches.h"
@@ -73,6 +76,7 @@ public:
 	virtual void SetTexture(const std::string& filename);
 	virtual void UnloadTexture();
 	void UseScreenRelative(bool enabled);
+	void SetBugfix(bool enabled);
 	virtual void SetGeneratingFunction(const std::string&) {}
 	void SetGravityDirection(float angle, float factor);
 	void SetAccelerationPoint(float x, float y, float factor);
@@ -85,6 +89,8 @@ protected:
 	explicit ParticleEffectV2(Type type);
 
 	bool is_screen_relative = false;
+	/** Fix the bugs of the DLL */
+	bool bugfix = false;
 
 	int r0 = 50;
 	int rand_r = 0;
@@ -120,16 +126,31 @@ protected:
 
 	void UpdateColor();
 
+	/**
+	 * Draws a particle with the texture.
+	 *
+	 * @param dst target bitmap
+	 * @param x x position of the particle on the screen
+	 * @param y y position of the particle on the screen
+	 * @param size size of the particle: the factor of the size of the texture
+	 * @param age frames since the particle appeared, sets its color
+	 * @param opacity opacity of the particle
+	 */
+	void DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity);
+
 	static float sin_lut[32];
 
 private:
+	/** The texture in the color of each age, made when they are first drawn */
+	std::array<BitmapRef, 256> toned_textures;
+
 	Type type;
 };
 
 float ParticleEffectV2::sin_lut[32];
 
 ParticleEffectV2::ParticleEffectV2(Type type) : Drawable(Priority_Frame + 1), type(type) {
-	da = 255.0f / fade;
+	da = static_cast<float>(255 / fade);
 	image = Bitmap::Create(1, 1, true);
 
 	DrawableMgr::Register(this);
@@ -143,6 +164,7 @@ void ParticleEffectV2::SetTexture(const std::string& filename) {
 	req->Start();
 	image = Cache::Picture(name, true);
 	has_texture = true;
+	toned_textures.fill(nullptr);
 }
 
 void ParticleEffectV2::UnloadTexture() {
@@ -171,6 +193,11 @@ void ParticleEffectV2::SetGrowth(float ini_size, float end_size) {
 
 void ParticleEffectV2::UseScreenRelative(bool enabled) {
 	is_screen_relative = enabled;
+}
+
+void ParticleEffectV2::SetBugfix(bool enabled) {
+	bugfix = enabled;
+	toned_textures.fill(nullptr);
 }
 
 void ParticleEffectV2::SetAmount(int new_amount) {
@@ -228,7 +255,8 @@ void ParticleEffectV2::SetTimeout(int new_fade, int new_delay) {
 	}
 	fade = static_cast<uint8_t>(new_fade);
 	delay = static_cast<uint8_t>(new_delay);
-	da = 255.0f / new_fade;
+	// An integer division in the DLL
+	da = static_cast<float>(255 / new_fade);
 	ds = (s1 - s0) / new_fade;
 	UpdateColor();
 }
@@ -243,7 +271,37 @@ void ParticleEffectV2::SetColor1(uint8_t r_val, uint8_t g_val, uint8_t b_val) {
 	UpdateColor();
 }
 
+void ParticleEffectV2::DrawTexture(Bitmap& dst, float x, float y, float size, int age, int opacity) {
+	auto& texture = toned_textures[age];
+	if (!texture) {
+		// The DLL uses the color as the tone of the image: 100 leaves it unchanged,
+		// 200 and above is the maximum. The default color (255, 255, 255) makes the
+		// texture white. It also swaps red and blue, only for textures
+		// (linear_fade_texture reads the color in the wrong byte order).
+		const Color& color = palette[age];
+		const int red = bugfix ? color.red : color.blue;
+		const int blue = bugfix ? color.blue : color.red;
+		const Tone tone(red * 128 / 100, color.green * 128 / 100, blue * 128 / 100, 128);
+		texture = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
+		texture->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
+	}
+
+	const float width = image->GetWidth() * size;
+	const float height = image->GetHeight() * size;
+	// The offset of the DLL doesn't include the size of the image: the texture is
+	// not centered on the particle
+	const float offset_x = (bugfix ? width : size) / 2;
+	const float offset_y = (bugfix ? height : size) / 2;
+	const Rect dst_rect(static_cast<int>(x - offset_x), static_cast<int>(y - offset_y),
+		static_cast<int>(width), static_cast<int>(height));
+	if (!dst_rect.IsEmpty()) {
+		dst.StretchBlit(dst_rect, *texture, texture->GetRect(), Opacity(opacity));
+	}
+}
+
 void ParticleEffectV2::UpdateColor() {
+	toned_textures.fill(nullptr);
+
 	float r = static_cast<float>((color0 >> 16) & 0xff);
 	float g = static_cast<float>((color0 >> 8) & 0xff);
 	float b = static_cast<float>(color0 & 0xff);
@@ -458,7 +516,8 @@ void Burst::Draw(Bitmap& dst) {
 	const int cam_y = is_screen_relative ? 0 : Game_Map::GetDisplayY() / 16;
 
 	for (int i = 0; i < simul_cnt; ++i) {
-		const int age = itr[i];
+		// Update already counted the frame that is drawn: the first one has age 0
+		const int age = std::max(itr[i] - 1, 0);
 		if (age >= fade) {
 			continue;
 		}
@@ -467,15 +526,15 @@ void Burst::Draw(Bitmap& dst) {
 		const Color color = palette[age];
 
 		for (int j = i * amount; j < (i + 1) * amount; ++j) {
+			if (has_texture) {
+				DrawTexture(dst, x[j] - cam_x, y[j] - cam_y, s[j], age, alpha);
+				continue;
+			}
+
 			const Rect dst_rect(static_cast<int>(x[j] - cam_x - s[j] / 2),
 				static_cast<int>(y[j] - cam_y - s[j] / 2),
 				static_cast<int>(s[j]), static_cast<int>(s[j]));
-
-			if (has_texture) {
-				dst.StretchBlit(dst_rect, *image, image->GetRect(), Opacity(alpha));
-			} else {
-				dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
-			}
+			dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
 		}
 	}
 }
@@ -499,6 +558,19 @@ public:
 	void SetPosition(const std::string& tag, int x_pos, int y_pos);
 
 private:
+	/** Particles of a stream to draw: those of n frames, starting with the frame z */
+	struct Block {
+		uint16_t idx;
+		uint8_t n;
+		uint8_t z;
+		/** Age of the particles of the first frame */
+		uint8_t age;
+	};
+
+	/**
+	 * pfx_ref has the streams in this order: the starting ones until simul_beg, the
+	 * running ones until simul_run and the stopping ones until simul_cnt.
+	 */
 	uint16_t simul_beg = 0;
 	uint16_t simul_run = 0;
 	uint16_t simul_cnt = 0;
@@ -508,6 +580,7 @@ private:
 	std::vector<uint8_t> itr, end_cnt;
 	std::vector<int16_t> str_x, str_y;
 	std::vector<uint16_t> pfx_ref;
+	std::vector<Block> blocks;
 
 	std::map<std::string, int> pfx_tag;
 
@@ -553,10 +626,7 @@ void Stream::Reallocate(bool preserve) {
 	for (uint16_t i = 0; i < simul_max; ++i) {
 		pfx_ref[i] = i;
 	}
-	simul_beg = 0;
-	simul_run = 0;
-	simul_cnt = 0;
-	pfx_tag.clear();
+	Clear();
 }
 
 void Stream::Start(int x0, int y0, const std::string& tag) {
@@ -611,6 +681,7 @@ void Stream::Clear() {
 	simul_beg = 0;
 	simul_run = 0;
 	simul_cnt = 0;
+	blocks.clear();
 	pfx_tag.clear();
 }
 
@@ -677,8 +748,11 @@ void Stream::SetPosition(const std::string& tag, int x_pos, int y_pos) {
 		return;
 	}
 
-	str_x[probe] = static_cast<int16_t>(x_pos);
-	str_y[probe] = static_cast<int16_t>(y_pos);
+	// The DLL takes the place of the stream in pfx_ref for the stream itself. This is
+	// another stream once their order has changed, which happens when they have started.
+	const auto moved = bugfix ? probe : std::distance(pfx_ref.begin(), it);
+	str_x[moved] = static_cast<int16_t>(x_pos);
+	str_y[moved] = static_cast<int16_t>(y_pos);
 }
 
 void Stream::SetAmount(int new_amount) {
@@ -697,6 +771,8 @@ void Stream::SetTimeout(int new_fade, int new_delay) {
 }
 
 void Stream::Update() {
+	blocks.clear();
+
 	if (simul_cnt <= 0) {
 		return;
 	}
@@ -719,93 +795,73 @@ void Stream::Update() {
 		}
 	}
 
-	// Starting
-	for (int i = 0; i < simul_beg; ++i) {
+	int i = 0;
+
+	// Starting. A stream that is stopped here remains here until it has started.
+	for (; i < simul_beg; ++i) {
 		const uint16_t idx = pfx_ref[i];
 		if (itr[idx] < fade) {
 			const uint8_t z = fade - itr[idx] - 1;
 			(this->*init)(z * amount + idx * block_size, (z + 1) * amount + idx * block_size, idx);
 			++itr[idx];
+			blocks.push_back({idx, itr[idx], z, 0});
 		} else {
 			StartToStream(static_cast<uint16_t>(i--));
 		}
 	}
 
 	// Running
-	for (int i = simul_beg; i < simul_run; ++i) {
+	for (; i < simul_run; ++i) {
 		const uint16_t idx = pfx_ref[i];
 		const uint8_t z = fade - itr[idx] - 1;
 		itr[idx] = (itr[idx] + 1) % fade;
 		(this->*init)(z * amount + idx * block_size, (z + 1) * amount + idx * block_size, idx);
+		blocks.push_back({idx, fade, z, 0});
 	}
 
 	// Stopping
-	for (int i = simul_run; i < simul_cnt; ++i) {
+	for (; i < simul_cnt; ++i) {
 		const uint16_t idx = pfx_ref[i];
-		if (end_cnt[idx] == 0) {
-			StreamToEnd(static_cast<uint16_t>(i--));
-		} else {
+		const uint8_t z = (fade - itr[idx]) % fade;
+		blocks.push_back({idx, end_cnt[idx], z, static_cast<uint8_t>(fade - end_cnt[idx])});
+		if (end_cnt[idx] > 0) {
 			--end_cnt[idx];
+		}
+		if (end_cnt[idx] == 0) {
+			StreamToEnd(static_cast<uint16_t>(i));
 		}
 	}
 }
 
 void Stream::Draw(Bitmap& dst) {
-	if (simul_cnt <= 0) {
-		return;
-	}
-
 	const int cam_x = is_screen_relative ? 0 : Game_Map::GetDisplayX() / 16;
 	const int cam_y = is_screen_relative ? 0 : Game_Map::GetDisplayY() / 16;
 	const int block_size = amount * fade;
 
-	auto draw_block = [&](uint16_t idx, uint8_t n, uint8_t z, uint8_t c0) {
-		for (uint8_t i = 0; i < n; ++i) {
-			const int age = i + c0;
-			if (age >= fade) {
-				continue;
-			}
+	for (const Block& block : blocks) {
+		for (int i = 0; i < block.n; ++i) {
+			const int age = i + block.age;
+			const int z = (block.z + i) % fade;
 
 			const int alpha = static_cast<int>(255 - da * age);
 			const Color color = palette[age];
-			const int block_start = idx * block_size + z * amount;
+			const int block_start = block.idx * block_size + z * amount;
 
 			for (int j = 0; j < amount; ++j) {
 				const int p_idx = block_start + j;
 				const float size = s[p_idx];
+				if (has_texture) {
+					DrawTexture(dst, x[p_idx] - cam_x, y[p_idx] - cam_y, size, age, alpha);
+					continue;
+				}
+
 				const Rect dst_rect(static_cast<int>(x[p_idx] - cam_x - size / 2.0f),
 					static_cast<int>(y[p_idx] - cam_y - size / 2.0f),
 					static_cast<int>(size), static_cast<int>(size));
 
-				if (has_texture) {
-					dst.StretchBlit(dst_rect, *image, image->GetRect(), Opacity(alpha));
-				} else {
-					dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
-				}
+				dst.FillRect(dst_rect, Color(color.red, color.green, color.blue, alpha));
 			}
-			z = (z + 1) % fade;
 		}
-	};
-
-	// Starting
-	for (int i = 0; i < simul_beg; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		draw_block(idx, itr[idx], fade - itr[idx], 0);
-	}
-
-	// Running
-	for (int i = simul_beg; i < simul_run; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		const uint8_t z_old = (itr[idx] == 0) ? 0 : fade - itr[idx];
-		draw_block(idx, fade, z_old, 0);
-	}
-
-	// Stopping
-	for (int i = simul_run; i < simul_cnt; ++i) {
-		const uint16_t idx = pfx_ref[i];
-		const uint8_t count = end_cnt[idx] + 1;
-		const uint8_t z_old = (fade - itr[idx]) % fade;
-		draw_block(idx, count, z_old, fade - count);
 	}
 }
 
@@ -822,6 +878,11 @@ void Stream::StreamToEnd(uint16_t idx) {
 
 DynRpg::ParticleV2::ParticleV2(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	ParticleEffectV2::CreateTrigLut();
+
+	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
+		lcf::INIReader ini(is);
+		bugfix = ini.GetBoolean(dll_name, "Bugfix", false);
+	}
 }
 
 bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yield*/,
@@ -849,11 +910,16 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 		}
 		std::string kind = type;
 		std::transform(kind.begin(), kind.end(), kind.begin(), ::tolower);
+		std::unique_ptr<ParticleEffectV2> new_effect;
 		if (!kind.compare(0, 5, "burst")) {
-			pfx_list[tag] = std::make_unique<Burst>();
+			new_effect = std::make_unique<Burst>();
 		} else if (!kind.compare(0, 6, "stream")) {
-			pfx_list[tag] = std::make_unique<Stream>();
+			new_effect = std::make_unique<Stream>();
+		} else {
+			return true;
 		}
+		new_effect->SetBugfix(bugfix);
+		pfx_list[tag] = std::move(new_effect);
 		return true;
 	}
 	if (func == "pfx_destroy_effect") {

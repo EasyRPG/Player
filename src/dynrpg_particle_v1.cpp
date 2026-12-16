@@ -27,6 +27,7 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <lcf/inireader.h>
 
 #include "async_handler.h"
 #include "bitmap.h"
@@ -44,7 +45,13 @@ struct ParticleObj {
 };
 
 struct BurstObj {
-	double r, g, b, alpha;
+	int r, g, b;
+	// Integers as in the DLL, the decimals are cut off each frame. The color fades
+	// in a second tone that is added to the first one: 100 is unchanged
+	int fade_r = 100;
+	int fade_g = 100;
+	int fade_b = 100;
+	int alpha = 255;
 	std::list<ParticleObj> particles;
 };
 
@@ -70,6 +77,7 @@ public:
 	double angle_start = 0;
 	double angle_span = 2 * M_PI;
 	bool mask = false;
+	bool bugfix = false;
 	std::string filename = "DynPlugins/Particle";
 
 	double dr = 0;
@@ -137,7 +145,6 @@ public:
 		burst.r = red;
 		burst.g = green;
 		burst.b = blue;
-		burst.alpha = 255.0;
 
 		if (!has_texture && !filename.empty()) {
 			LoadTexture();
@@ -169,7 +176,6 @@ public:
 		burst.r = red;
 		burst.g = green;
 		burst.b = blue;
-		burst.alpha = 255.0;
 
 		if (!has_texture && !filename.empty()) {
 			LoadTexture();
@@ -202,12 +208,12 @@ public:
 
 		auto burst_itr = bursts.begin();
 		while (burst_itr != bursts.end()) {
-			burst_itr->r += dr;
-			burst_itr->g += dg;
-			burst_itr->b += db;
+			burst_itr->fade_r = static_cast<int>(burst_itr->fade_r + dr);
+			burst_itr->fade_g = static_cast<int>(burst_itr->fade_g + dg);
+			burst_itr->fade_b = static_cast<int>(burst_itr->fade_b + db);
 
 			if (delay <= 0) {
-				burst_itr->alpha -= da;
+				burst_itr->alpha = static_cast<int>(burst_itr->alpha - da);
 				if (burst_itr->alpha <= 0) {
 					burst_itr = bursts.erase(burst_itr);
 					continue;
@@ -237,26 +243,29 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 	const int cam_y = Game_Map::GetDisplayY() / 16;
 
 	for (auto& burst : bursts) {
-		const int draw_alpha = std::clamp(static_cast<int>(burst.alpha), 0, 255);
-		const int cur_r = std::clamp(static_cast<int>(burst.r), 0, 255);
-		const int cur_g = std::clamp(static_cast<int>(burst.g), 0, 255);
-		const int cur_b = std::clamp(static_cast<int>(burst.b), 0, 255);
+		const int draw_alpha = std::clamp(burst.alpha, 0, 255);
+		const int cur_r = std::clamp(burst.r + burst.fade_r - 100, 0, 255);
+		const int cur_g = std::clamp(burst.g + burst.fade_g - 100, 0, 255);
+		const int cur_b = std::clamp(burst.b + burst.fade_b - 100, 0, 255);
 
 		BitmapRef colored_image;
 		if (has_texture && image) {
 			colored_image = Bitmap::Create(image->GetWidth(), image->GetHeight(), true);
 			colored_image->Clear();
-			const Tone tone(cur_r * 128 / 100, cur_g * 128 / 100, cur_b * 128 / 100, 128);
+			// The DLL uses the color as the tone of the image: 100 leaves it unchanged,
+			// 200 and above is the maximum. With the fix it is 0 to 255, 255 unchanged.
+			const int unchanged = bugfix ? 255 : 100;
+			const Tone tone(cur_r * 128 / unchanged, cur_g * 128 / unchanged, cur_b * 128 / unchanged, 128);
 			colored_image->ToneBlit(0, 0, *image, image->GetRect(), tone, Opacity::Opaque());
 		}
 
 		for (auto& particle : burst.particles) {
-			const float draw_size = static_cast<float>(particle.size);
-			const float draw_x = static_cast<float>(particle.x) - cam_x - draw_size / 2.0f;
-			const float draw_y = static_cast<float>(particle.y) - cam_y - draw_size / 2.0f;
-			const int rect_size = static_cast<int>(std::max(1.0f, draw_size));
-
-			const Rect dst_rect(static_cast<int>(draw_x), static_cast<int>(draw_y), rect_size, rect_size);
+			// Not centered on the particle, as in the DLL
+			const int size = static_cast<int>(particle.size);
+			const Rect dst_rect(static_cast<int>(particle.x - cam_x), static_cast<int>(particle.y - cam_y), size, size);
+			if (dst_rect.IsEmpty()) {
+				continue;
+			}
 
 			if (colored_image) {
 				dst.StretchBlit(dst_rect, *colored_image, colored_image->GetRect(), Opacity(draw_alpha));
@@ -267,7 +276,12 @@ void ParticleEffectV1::Draw(Bitmap& dst) {
 	}
 }
 
-DynRpg::ParticleV1::ParticleV1(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {}
+DynRpg::ParticleV1::ParticleV1(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
+	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
+		lcf::INIReader ini(is);
+		bugfix = ini.GetBoolean(dll_name, "Bugfix", false);
+	}
+}
 
 bool DynRpg::ParticleV1::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yield*/,
 	Game_Interpreter* /*interpreter*/) {
@@ -275,6 +289,7 @@ bool DynRpg::ParticleV1::Invoke(std::string_view func, dyn_arg_list args, bool& 
 	if (func == "new_effect") {
 		effects.push_back(std::make_unique<ParticleEffectV1>());
 		effects.back()->SetVisible(do_draw);
+		effects.back()->bugfix = bugfix;
 		return true;
 	}
 	if (func == "stop") {
