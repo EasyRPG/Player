@@ -303,10 +303,13 @@ std::string_view Game_Strings::ExMatch(Str_Params params, std::string expr, int 
 
 	std::wregex r(wexpr);
 
-	std::regex_search(wbase, match, r);
-	str_result = Utils::FromWideString(match.str());
-
-	var_result = match.position() + begin;
+	if (std::regex_search(wbase, match, r)) {
+		str_result = Utils::FromWideString(match.str());
+		var_result = match.position() + begin;
+	} else {
+		// Not found
+		var_result = -1;
+	}
 	variables.Set(var_id, var_result);
 	Game_Map::SetNeedRefreshForVarChange(var_id);
 
