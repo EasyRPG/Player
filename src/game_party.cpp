@@ -44,6 +44,18 @@ void Game_Party::SetupNewGame() {
 
 void Game_Party::SetupFromSave(lcf::rpg::SaveInventory save) {
 	data = std::move(save);
+
+	// Keep item_ids, item_counts and item_usage in sync to prevent indexing
+	// out of bounds in a corrupted or malformed savegame
+	if (data.item_counts.size() != data.item_ids.size() || data.item_usage.size() != data.item_ids.size()) {
+		Output::Debug("Save has inconsistent inventory! (ids={} counts={} usage={})",
+			data.item_ids.size(), data.item_counts.size(), data.item_usage.size());
+		const auto num_items = std::min(data.item_ids.size(), data.item_counts.size());
+		data.item_ids.resize(num_items);
+		data.item_counts.resize(num_items);
+		data.item_usage.resize(num_items);
+	}
+
 	RemoveInvalidData();
 
 	// Old versions of player didn't sort the inventory, this ensures inventory is sorted
@@ -694,12 +706,14 @@ void Game_Party::RemoveInvalidData() {
 	}
 
 	// Remove non existing items
-	for (it = data.item_ids.begin(); it != data.item_ids.end(); ) {
-		if (!lcf::ReaderUtil::GetElement(lcf::Data::items, *it)) {
-			Output::Debug("Removing invalid item {} from party", *it);
-			it = data.item_ids.erase(it);
+	for (size_t i = 0; i < data.item_ids.size(); ) {
+		if (!lcf::ReaderUtil::GetElement(lcf::Data::items, data.item_ids[i])) {
+			Output::Debug("Removing invalid item {} from party", data.item_ids[i]);
+			data.item_ids.erase(data.item_ids.begin() + i);
+			data.item_counts.erase(data.item_counts.begin() + i);
+			data.item_usage.erase(data.item_usage.begin() + i);
 		} else {
-			++it;
+			++i;
 		}
 	}
 }
