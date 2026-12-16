@@ -1018,6 +1018,7 @@ if(PLAYER_HAS_AUDIO)
 				src/platform/linux/midiout_device_alsa.cpp
 				src/platform/linux/midiout_device_alsa.h)
 			target_link_libraries(${PROJECT_NAME} ALSA::ALSA)
+			set(THREADS_PREFER_PTHREAD_FLAG ON)
 			find_package(Threads)
 			if(Threads_FOUND)
 				target_link_libraries(${PROJECT_NAME} Threads::Threads)
