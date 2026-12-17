@@ -67,7 +67,7 @@ bool DynRpg::EasyRpgPlugin::EasyCall(dyn_arg_list args, bool& do_yield, Game_Int
 	return false;
 }
 
-static bool EasyAdd(dyn_arg_list args) {
+static bool EasyAdd(dyn_arg_list args, Game_DynRpg& instance) {
 	auto func = "easyrpg_add";
 	bool okay = false;
 
@@ -83,7 +83,10 @@ static bool EasyAdd(dyn_arg_list args) {
 			return true;
 	}
 
-	Main_Data::game_variables->Set(target_var, val);
+	// Not a real DynRPG plugin, so the other plugins must be notified
+	if (instance.OnSetVariable(target_var, val)) {
+		Main_Data::game_variables->Set(target_var, val);
+	}
 
 	return true;
 }
@@ -94,7 +97,7 @@ bool DynRpg::EasyRpgPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	} else if (func == "easyrpg_output") {
 		return EasyOput(args);
 	} else if (func == "easyrpg_add") {
-		return EasyAdd(args);
+		return EasyAdd(args, instance);
 	}
 	return false;
 }
