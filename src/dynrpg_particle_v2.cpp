@@ -870,7 +870,6 @@ bool DynRpg::ParticleV2::Invoke(std::string_view func, dyn_arg_list args, bool& 
 			return true;
 		}
 		Main_Data::game_switches->Set(switch_id, pfx_list.count(tag) > 0);
-		Game_Map::SetNeedRefreshForSwitchChange(switch_id);
 		return true;
 	}
 

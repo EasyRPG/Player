@@ -204,21 +204,14 @@ public:
 	static bool HasPlugin(std::string_view name, bool by_comment = false);
 
 	/**
-	 * DynRPG onSetVariable: called before the engine writes a variable,
-	 * whatever writes it (event commands, battle, input...).
-	 * Plugins writing variables themselves don't trigger it, see SetVariable.
+	 * DynRPG onSetVariable: Called before a variable is changed.
+	 * Not called when the plugin itself changes a variable.
 	 *
-	 * @param id variable written
-	 * @param value its new value
-	 * @return false when a plugin prevents the write
+	 * @param id variable id
+	 * @param value new value
+	 * @return false to keep the old value
 	 */
 	bool OnSetVariable(int id, int value);
-
-	/**
-	 * Writes a variable as a plugin does (RPG::variables[id] = value):
-	 * without calling OnSetVariable.
-	 */
-	void SetVariable(int id, int value);
 
 	/**
 	 * RPG::battleSpeed of the DynRPG patch: the ATB gauges of all battlers
@@ -291,7 +284,6 @@ private:
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
 
 	bool plugins_loaded = false;
-	bool plugin_write = false;
 
 	// Registered DynRpg Plugins
 	std::vector<std::unique_ptr<DynRpgPlugin>> plugins;
@@ -300,7 +292,11 @@ private:
 	dyn_rpg_func dyn_rpg_functions;
 };
 
-/** Base class for implementing a DynRpg Plugins */
+/**
+ * Base class for DynRPG plugins.
+ *
+ * Event pages are refreshed automatically when a plugin sets a switch or variable.
+ */
 class DynRpgPlugin {
 public:
 	explicit DynRpgPlugin(std::string identifier, Game_DynRpg& instance) : instance(instance), identifier(std::move(identifier)) {}

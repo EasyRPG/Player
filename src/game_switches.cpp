@@ -39,6 +39,9 @@ bool Game_Switches::Set(int switch_id, bool value) {
 		ss.resize(switch_id);
 	}
 	ss[switch_id - 1] = value;
+	if (EP_UNLIKELY(write_hook)) {
+		write_hook(switch_id);
+	}
 	return value;
 }
 
@@ -53,6 +56,9 @@ void Game_Switches::SetRange(int first_id, int last_id, bool value) {
 	}
 	for (int i = std::max(0, first_id - 1); i < last_id; ++i) {
 		ss[i] = value;
+		if (EP_UNLIKELY(write_hook)) {
+			write_hook(i + 1);
+		}
 	}
 }
 
@@ -69,6 +75,9 @@ bool Game_Switches::Flip(int switch_id) {
 		ss.resize(switch_id);
 	}
 	ss[switch_id - 1].flip();
+	if (EP_UNLIKELY(write_hook)) {
+		write_hook(switch_id);
+	}
 	return ss[switch_id - 1];
 }
 
@@ -83,6 +92,9 @@ void Game_Switches::FlipRange(int first_id, int last_id) {
 	}
 	for (int i = std::max(0, first_id - 1); i < last_id; ++i) {
 		ss[i].flip();
+		if (EP_UNLIKELY(write_hook)) {
+			write_hook(i + 1);
+		}
 	}
 }
 

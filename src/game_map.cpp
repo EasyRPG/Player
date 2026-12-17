@@ -1812,14 +1812,14 @@ void Game_Map::SetNeedRefresh(bool refresh) {
 }
 
 void Game_Map::SetNeedRefreshForSwitchChange(int switch_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
 	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
 		SetNeedRefresh(true);
 }
 
 void Game_Map::SetNeedRefreshForVarChange(int var_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
 	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
 		SetNeedRefresh(true);
