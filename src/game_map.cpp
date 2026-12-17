@@ -67,6 +67,7 @@ namespace {
 	lcf::rpg::SavePanorama panorama;
 
 	bool need_refresh;
+	bool need_delayed_refresh = false;
 
 	int animation_type;
 	bool animation_fast;
@@ -664,6 +665,7 @@ void Game_Map::Refresh() {
 	}
 
 	need_refresh = false;
+	need_delayed_refresh = false;
 }
 
 Game_Interpreter_Map& Game_Map::GetInterpreter() {
@@ -1812,16 +1814,16 @@ void Game_Map::SetNeedRefresh(bool refresh) {
 }
 
 void Game_Map::SetNeedRefreshForSwitchChange(int switch_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
-	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
+	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
 		SetNeedRefresh(true);
 }
 
 void Game_Map::SetNeedRefreshForVarChange(int var_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
-	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
+	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
 		SetNeedRefresh(true);
 }
 
@@ -1835,6 +1837,16 @@ void Game_Map::SetNeedRefreshForVarChange(std::initializer_list<int> var_ids) {
 	for (auto var_id: var_ids) {
 		SetNeedRefreshForVarChange(var_id);
 	}
+}
+
+void Game_Map::SetNeedDelayedRefreshForSwitchChange(int switch_id) {
+	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
+		need_delayed_refresh = true;
+}
+
+void Game_Map::SetNeedDelayedRefreshForVarChange(int var_id) {
+	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
+		need_delayed_refresh = true;
 }
 
 std::vector<unsigned char>& Game_Map::GetPassagesDown() {

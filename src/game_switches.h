@@ -21,6 +21,7 @@
 // Headers
 #include <vector>
 #include <string>
+#include <utility>
 #include <lcf/data.h>
 #include "compiler.h"
 #include "string_view.h"
@@ -33,12 +34,22 @@ public:
 	using Switches_t = std::vector<bool>;
 	static constexpr int kMaxWarnings = 10;
 
+	/** Called after a switch was changed */
+	using WriteHook = void (*)(int);
+
 	Game_Switches() = default;
 
 	void SetData(Switches_t s);
 	const Switches_t& GetData() const;
 
 	void SetLowerLimit(size_t limit);
+
+	/**
+	 * Sets a function that is called whenever a switch is changed (except by SetData).
+	 *
+	 * @return the previous hook
+	 */
+	WriteHook SetWriteHook(WriteHook hook);
 
 	bool Get(int switch_id) const;
 	int GetInt(int switch_id) const;
@@ -63,6 +74,7 @@ private:
 	void WarnGet(int variable_id) const;
 
 	Switches_t _switches;
+	WriteHook write_hook = nullptr;
 	size_t lower_limit = 0;
 	mutable int _warnings = kMaxWarnings;
 };
@@ -78,6 +90,10 @@ inline const Game_Switches::Switches_t& Game_Switches::GetData() const {
 
 inline void Game_Switches::SetLowerLimit(size_t limit) {
 	lower_limit = limit;
+}
+
+inline Game_Switches::WriteHook Game_Switches::SetWriteHook(WriteHook hook) {
+	return std::exchange(write_hook, hook);
 }
 
 inline int Game_Switches::GetSize() const {
