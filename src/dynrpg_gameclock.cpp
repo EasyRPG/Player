@@ -47,7 +47,7 @@ namespace {
 	/** Sets the variable. Does nothing when not configured in DynRPG.ini */
 	void SetVar(int id, int value) {
 		if (id > 0) {
-			Main_Data::game_dynrpg->SetVariable(id, value);
+			Main_Data::game_variables->Set(id, value);
 		}
 	}
 
