@@ -117,6 +117,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/dynrpg_particle_v1.h
 	src/dynrpg_particle_v2.cpp
 	src/dynrpg_particle_v2.h
+	src/dynrpg_pathfinder.cpp
+	src/dynrpg_pathfinder.h
 	src/dynrpg_textplugin.cpp
 	src/dynrpg_textplugin.h
 	src/enemyai.cpp

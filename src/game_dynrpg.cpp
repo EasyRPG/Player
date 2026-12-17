@@ -21,7 +21,9 @@
 #include "game_actors.h"
 #include "game_interpreter.h"
 #include "game_interpreter_shared.h"
+#include "game_map.h"
 #include "game_strings.h"
+#include "game_switches.h"
 #include "game_variables.h"
 #include "main_data.h"
 #include "options.h"
@@ -35,6 +37,7 @@
 #include <lcf/rpg/saveeventexecframe.h>
 
 #include "dynrpg_easyrpg.h"
+#include "dynrpg_pathfinder.h"
 #include "dynrpg_textplugin.h"
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
@@ -185,6 +188,48 @@ static std::string ParseToken(std::string token, std::string_view function_name)
 	return token;
 }
 
+namespace {
+	/**
+	 * Must be active while plugin code runs (RAII).
+	 *
+	 * Switches and variables set by a plugin then behave as in DynRPG: They don't
+	 * trigger OnSetVariable and the event pages are not refreshed until the next
+	 * event command changes a switch or variable.
+	 */
+	class PluginCall {
+	public:
+		PluginCall() {
+			if (Main_Data::game_switches) {
+				switch_hook = Main_Data::game_switches->SetWriteHook([](int id) {
+					Game_Map::SetNeedDelayedRefreshForSwitchChange(id);
+				});
+			}
+			if (Main_Data::game_variables) {
+				variable_hook = Main_Data::game_variables->SetWriteHook([](int id, Game_Variables::Var_t) {
+					Game_Map::SetNeedDelayedRefreshForVarChange(id);
+					return true;
+				});
+			}
+		}
+
+		~PluginCall() {
+			if (Main_Data::game_switches) {
+				Main_Data::game_switches->SetWriteHook(switch_hook);
+			}
+			if (Main_Data::game_variables) {
+				Main_Data::game_variables->SetWriteHook(variable_hook);
+			}
+		}
+
+		PluginCall(const PluginCall&) = delete;
+		PluginCall& operator=(const PluginCall&) = delete;
+
+	private:
+		Game_Switches::WriteHook switch_hook = nullptr;
+		Game_Variables::WriteHook variable_hook = nullptr;
+	};
+}
+
 void Game_DynRpg::InitPlugins() {
 	if (plugins_loaded) {
 		return;
@@ -200,6 +245,7 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV1>(true);
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
+		AddPlugin<DynRpg::PathfinderPlugin>(true);
 	}
 
 	plugins_loaded = true;
@@ -207,7 +253,7 @@ void Game_DynRpg::InitPlugins() {
 
 Game_DynRpg::Game_DynRpg() {
 	if (Player::IsPatchDynRpg() && Main_Data::game_variables) {
-		Main_Data::game_variables->SetWriteHook([](int id, int value) {
+		Main_Data::game_variables->SetWriteHook([](int id, Game_Variables::Var_t value) {
 			return !Main_Data::game_dynrpg || Main_Data::game_dynrpg->OnSetVariable(id, value);
 		});
 	}
@@ -218,6 +264,7 @@ void Game_DynRpg::OnNewGame() {
 		return;
 	}
 	InitPlugins();
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->OnNewGame();
 	}
@@ -241,10 +288,8 @@ bool Game_DynRpg::HasPlugin(std::string_view name, bool by_comment) {
 }
 
 bool Game_DynRpg::OnSetVariable(int id, int value) {
-	if (plugin_write) {
-		return true;
-	}
 	InitPlugins();
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		if (!plugin->OnSetVariable(id, value)) {
 			return false;
@@ -253,14 +298,9 @@ bool Game_DynRpg::OnSetVariable(int id, int value) {
 	return true;
 }
 
-void Game_DynRpg::SetVariable(int id, int value) {
-	plugin_write = true;
-	Main_Data::game_variables->Set(id, value);
-	plugin_write = false;
-}
-
 int Game_DynRpg::GetBattleSpeed() {
 	InitPlugins();
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		if (auto speed = plugin->GetBattleSpeed()) {
 			return *speed;
@@ -274,6 +314,7 @@ void Game_DynRpg::OnFrame(Scene::SceneType scene) {
 		return;
 	}
 	InitPlugins();
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->OnFrame(scene);
 	}
@@ -537,6 +578,7 @@ bool Game_DynRpg::Invoke(std::string_view func, dyn_arg_list args, Game_Interpre
 
 	bool yield = false;
 
+	PluginCall call;
 	for (auto& plugin: plugins) {
 		if (plugin->Invoke(func, args, yield, interpreter)) {
 			return !yield;
@@ -567,6 +609,7 @@ void Game_DynRpg::Load(int slot) {
 	}
 
 	InitPlugins();
+	PluginCall call;
 	LoadPluginData(slot);
 
 	for (auto& plugin : plugins) {
@@ -657,6 +700,7 @@ void Game_DynRpg::Save(int slot) {
 
 	out.write(header.c_str(), 8);
 
+	PluginCall call;
 	for (auto &plugin : plugins) {
 		uint32_t len = plugin->GetIdentifier().size();
 		Utils::SwapByteOrder(len);
@@ -674,6 +718,7 @@ void Game_DynRpg::Save(int slot) {
 }
 
 void Game_DynRpg::Update() {
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->Update();
 	}
@@ -681,6 +726,7 @@ void Game_DynRpg::Update() {
 
 std::optional<lcf::rpg::EventCommand> Game_DynRpg::OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame) {
 	std::optional<lcf::rpg::EventCommand> original;
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		auto rewritten = plugin->OnEventCommand(interpreter, frame);
 		if (rewritten) {
