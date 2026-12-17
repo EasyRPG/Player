@@ -297,7 +297,8 @@ private:
 /**
  * Base class for DynRPG plugins.
  *
- * Event pages are refreshed automatically when a plugin sets a switch or variable.
+ * Plugins don't have to refresh the event pages when they set a switch or variable.
+ * As in DynRPG the next event command that changes a switch or variable does this.
  */
 class DynRpgPlugin {
 public:
