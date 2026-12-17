@@ -192,22 +192,21 @@ namespace {
 	/**
 	 * Must be active while plugin code runs (RAII).
 	 *
-	 * Switches and variables set by a plugin then refresh the event pages and
-	 * don't trigger OnSetVariable (DynRPG doesn't do this either).
-	 *
-	 * RPG_RT refreshes later: When the next event command sets a switch or variable.
+	 * Switches and variables set by a plugin then behave as in DynRPG: They don't
+	 * trigger OnSetVariable and the event pages are not refreshed until the next
+	 * event command changes a switch or variable.
 	 */
 	class PluginCall {
 	public:
 		PluginCall() {
 			if (Main_Data::game_switches) {
 				switch_hook = Main_Data::game_switches->SetWriteHook([](int id) {
-					Game_Map::SetNeedRefreshForSwitchChange(id);
+					Game_Map::SetNeedDelayedRefreshForSwitchChange(id);
 				});
 			}
 			if (Main_Data::game_variables) {
 				variable_hook = Main_Data::game_variables->SetWriteHook([](int id, Game_Variables::Var_t) {
-					Game_Map::SetNeedRefreshForVarChange(id);
+					Game_Map::SetNeedDelayedRefreshForVarChange(id);
 					return true;
 				});
 			}
