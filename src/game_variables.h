@@ -23,9 +23,9 @@
 #include "compiler.h"
 #include "string_view.h"
 #include <cstdint>
-#include <functional>
 #include <lcf/span.h>
 #include <string>
+#include <utility>
 
 /**
  * Game_Variables class.
@@ -36,7 +36,7 @@ public:
 	using Variables_t = std::vector<Var_t>;
 
 	/** Called with the ID and the new value before a variable is written: false keeps the old value */
-	using WriteHook = std::function<bool(int, Var_t)>;
+	using WriteHook = bool (*)(int, Var_t);
 
 	static constexpr int max_warnings = 10;
 	static constexpr Var_t min_2k = -999'999;
@@ -52,10 +52,13 @@ public:
 	void SetLowerLimit(size_t limit);
 
 	/**
-	 * Calls hook before each write of a variable (DynRPG onSetVariable).
-	 * GetWritableRange, SetData and the array operations of the Maniac Patch don't call it.
+	 * Sets a function that is called before a variable is changed (DynRPG onSetVariable).
+	 * Not called by SetData, GetWritableRange and operations that reorder or copy
+	 * variables (e.g. sort, shuffle and swap of the Maniac Patch).
+	 *
+	 * @return the previous hook
 	 */
-	void SetWriteHook(WriteHook hook);
+	WriteHook SetWriteHook(WriteHook hook);
 
 	Var_t Get(int variable_id) const;
 	Var_t GetIndirect(int variable_id) const;
@@ -182,7 +185,7 @@ private:
 	EP_ALWAYS_INLINE void Write(int index, Var_t value);
 
 	Variables_t _variables;
-	WriteHook write_hook;
+	WriteHook write_hook = nullptr;
 	Var_t _min = 0;
 	Var_t _max = 0;
 	size_t lower_limit = 0;
@@ -201,8 +204,8 @@ inline void Game_Variables::SetLowerLimit(size_t limit) {
 	lower_limit = limit;
 }
 
-inline void Game_Variables::SetWriteHook(WriteHook hook) {
-	write_hook = std::move(hook);
+inline Game_Variables::WriteHook Game_Variables::SetWriteHook(WriteHook hook) {
+	return std::exchange(write_hook, hook);
 }
 
 EP_ALWAYS_INLINE void Game_Variables::Write(int index, Var_t value) {

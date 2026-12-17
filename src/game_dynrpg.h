@@ -204,21 +204,14 @@ public:
 	static bool HasPlugin(std::string_view name, bool by_comment = false);
 
 	/**
-	 * DynRPG onSetVariable: called before the engine writes a variable,
-	 * whatever writes it (event commands, battle, input...).
-	 * Plugins writing variables themselves don't trigger it, see SetVariable.
+	 * DynRPG onSetVariable: Called before a variable is changed.
+	 * Not called when the plugin itself changes a variable.
 	 *
-	 * @param id variable written
-	 * @param value its new value
-	 * @return false when a plugin prevents the write
+	 * @param id variable id
+	 * @param value new value
+	 * @return false to keep the old value
 	 */
 	bool OnSetVariable(int id, int value);
-
-	/**
-	 * Writes a variable as a plugin does (RPG::variables[id] = value):
-	 * without calling OnSetVariable.
-	 */
-	void SetVariable(int id, int value);
 
 	/**
 	 * RPG::battleSpeed of the DynRPG patch: the ATB gauges of all battlers
@@ -235,10 +228,12 @@ public:
 	void OnFrame(Scene::SceneType scene);
 
 	/**
-	 * DynRPG onSystemBackgroundDrawn: the background behind the windows of
-	 * a menu was drawn, plugins may draw their own over it.
+	 * DynRPG onSystemBackgroundDrawn: Called after the scene background was drawn.
+	 * Plugins can draw their own background here.
+	 *
+	 * @param dst the screen
 	 */
-	void OnSystemBackgroundDrawn(Scene::SceneType scene, Bitmap& dst);
+	void OnSystemBackgroundDrawn(Bitmap& dst);
 
 	/**
 	 * DynRPG onEventCommand: called before each event command is executed.
@@ -291,7 +286,6 @@ private:
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
 
 	bool plugins_loaded = false;
-	bool plugin_write = false;
 
 	// Registered DynRpg Plugins
 	std::vector<std::unique_ptr<DynRpgPlugin>> plugins;
@@ -300,7 +294,12 @@ private:
 	dyn_rpg_func dyn_rpg_functions;
 };
 
-/** Base class for implementing a DynRpg Plugins */
+/**
+ * Base class for DynRPG plugins.
+ *
+ * Plugins don't have to refresh the event pages when they set a switch or variable.
+ * As in DynRPG the next event command that changes a switch or variable does this.
+ */
 class DynRpgPlugin {
 public:
 	explicit DynRpgPlugin(std::string identifier, Game_DynRpg& instance) : instance(instance), identifier(std::move(identifier)) {}
@@ -328,8 +327,8 @@ public:
 	virtual void OnLoadGame() {}
 	/** See Game_DynRpg::OnFrame */
 	virtual void OnFrame(Scene::SceneType) {}
-	/** See Game_DynRpg::OnSystemBackgroundDrawn, rect is the area that was drawn */
-	virtual void OnSystemBackgroundDrawn(Bitmap&, const Rect&) {}
+	/** See Game_DynRpg::OnSystemBackgroundDrawn */
+	virtual void OnSystemBackgroundDrawn(Bitmap&) {}
 
 protected:
 	Game_DynRpg& instance;

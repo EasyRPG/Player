@@ -57,7 +57,6 @@ protected:
 	virtual void PopulateSaveWindow(Window_SaveFile& win, int id);
 	virtual void PopulatePartyFaces(Window_SaveFile& win, int id, lcf::rpg::Save& savegame);
 	virtual void UpdateLatestTimestamp(int id, lcf::rpg::Save& savegame);
-	static std::unique_ptr<Sprite> MakeBorderSprite(int y);
 	static std::unique_ptr<Sprite> MakeArrowSprite(bool down);
 
 	void RefreshWindows();
@@ -69,8 +68,6 @@ protected:
 	int top_index = 0;
 	std::unique_ptr<Window_Help> help_window;
 	std::vector<std::shared_ptr<Window_SaveFile> > file_windows;
-	std::unique_ptr<Sprite> border_top;
-	std::unique_ptr<Sprite> border_bottom;
 	std::unique_ptr<Sprite> up_arrow;
 	std::unique_ptr<Sprite> down_arrow;
 	std::unique_ptr<Window_Command> extra_commands_window;
