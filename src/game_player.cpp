@@ -29,6 +29,7 @@
 #include "main_data.h"
 #include "options.h"
 #include "player.h"
+#include "raycast_view.h"
 #include "util_macro.h"
 #include "game_switches.h"
 #include "output.h"
@@ -55,6 +56,10 @@ void Game_Player::SetSaveData(lcf::rpg::SavePartyLocation save)
 	*data() = std::move(save);
 
 	SanitizeData("Party");
+
+	raycast_move_type = RaycastView::kMoveTypeDisabled;
+	raycast_wait = 0;
+	raycast_can_move = false;
 
 	// RPG_RT will always reset the hero graphic on loading a save, even if
 	// a move route changed the graphic.
@@ -283,6 +288,11 @@ bool Game_Player::UpdateAirship() {
 }
 
 void Game_Player::UpdateNextMovementAction() {
+	raycast_can_move = false;
+	if (raycast_wait > 0) {
+		--raycast_wait;
+	}
+
 	if (UpdateAirship()) {
 		return;
 	}
@@ -324,29 +334,76 @@ void Game_Player::UpdateNextMovementAction() {
 		return;
 	}
 
+	raycast_can_move = true;
+
 	int move_dir = -1;
 	switch (Input::dir4) {
-		case 2:
-			move_dir = Down;
-			break;
-		case 4:
-			move_dir = Left;
-			break;
-		case 6:
-			move_dir = Right;
-			break;
-		case 8:
-			move_dir = Up;
-			break;
+	case 2:
+		move_dir = Down;
+		break;
+	case 4:
+		move_dir = Left;
+		break;
+	case 6:
+		move_dir = Right;
+		break;
+	case 8:
+		move_dir = Up;
+		break;
 	}
-	if (move_dir >= 0) {
+	if (move_dir >= 0 && raycast_move_type != RaycastView::kMoveTypeFree && (raycast_move_type != RaycastView::kMoveTypeGrid || raycast_wait <= 0)) {
 		SetThrough((Player::debug_flag && Input::IsPressed(Input::DEBUG_THROUGH)) || data()->move_route_through);
-		Move(move_dir);
+
+		bool check_bump = true;
+		int bump_dir = move_dir;
+		if (raycast_move_type == RaycastView::kMoveTypeGrid) {
+			const int speed_idx = Utils::Clamp(GetMoveSpeed(), 1, 6) - 1;
+			const bool strafing = Input::IsPressed(Input::SHIFT);
+			const int saved_dir = GetDirection();
+			const int saved_facing = GetFacing();
+
+			if (move_dir == Up) {
+				bump_dir = saved_dir;
+				Move(saved_dir);
+				raycast_wait = kRaycastMoveWait[speed_idx];
+			}
+			else {
+				if (move_dir == Left) {
+					Turn90DegreeLeft();
+				}
+				else if (move_dir == Right) {
+					Turn90DegreeRight();
+				}
+				else if (move_dir == Down) {
+					Turn180Degree();
+				}
+
+				if (strafing) {
+					bump_dir = GetDirection();
+					Move(bump_dir);
+					SetDirection(saved_dir);
+					SetFacing(saved_facing);
+					raycast_wait = kRaycastMoveWait[speed_idx];
+				}
+				else {
+					check_bump = false;
+					if (!IsFacingLocked()) {
+						SetFacing(GetDirection());
+					}
+					raycast_wait = kRaycastTurnWait[speed_idx];
+				}
+			}
+		}
+		else {
+			Move(move_dir);
+			bump_dir = GetDirection();
+		}
+
 		ResetThrough();
-		if (IsStopping()) {
-			int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-			int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
-			CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, false);
+		if (IsStopping() && check_bump) {
+			int front_x = Game_Map::XwithDirection(GetX(), bump_dir);
+			int front_y = Game_Map::YwithDirection(GetY(), bump_dir);
+			CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision }, front_x, front_y, false, false);
 		}
 	}
 
@@ -409,8 +466,8 @@ void Game_Player::Update() {
 
 	// ESC-Menu calling
 	if (Main_Data::game_system->GetAllowMenu()
-			&& !Game_Message::IsMessageActive()
-			&& !Game_Map::GetInterpreter().IsRunning())
+		&& !Game_Message::IsMessageActive()
+		&& !Game_Map::GetInterpreter().IsRunning())
 	{
 		if (Input::IsTriggered(Input::CANCEL)) {
 			SetMenuCalling(true);
@@ -427,11 +484,11 @@ bool Game_Player::CheckActionEvent() {
 	int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
 	int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
 
-	result |= CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, true);
-	result |= CheckEventTriggerHere({lcf::rpg::EventPage::Trigger_action}, true);
+	result |= CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision }, front_x, front_y, true);
+	result |= CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_action }, true);
 
 	// Counter tile loop stops only if you talk to an action event.
-	bool got_action = CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_action}, front_x, front_y, true);
+	bool got_action = CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_action }, front_x, front_y, true);
 	// RPG_RT allows maximum of 3 counter tiles
 	for (int i = 0; !got_action && i < 3; ++i) {
 		if (!Game_Map::IsCounter(front_x, front_y)) {
@@ -441,7 +498,7 @@ bool Game_Player::CheckActionEvent() {
 		front_x = Game_Map::XwithDirection(front_x, GetDirection());
 		front_y = Game_Map::YwithDirection(front_y, GetDirection());
 
-		got_action |= CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_action}, front_x, front_y, true);
+		got_action |= CheckEventTriggerThere({ lcf::rpg::EventPage::Trigger_action }, front_x, front_y, true);
 	}
 	return result || got_action;
 }
@@ -453,14 +510,14 @@ bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_d
 
 	bool result = false;
 
-	for (auto& ev: Game_Map::GetEvents()) {
+	for (auto& ev : Game_Map::GetEvents()) {
 		const auto trigger = ev.GetTrigger();
 		if (ev.IsActive()
-				&& ev.GetX() == GetX()
-				&& ev.GetY() == GetY()
-				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
-				&& trigger.has_value()
-				&& triggers[*trigger]) {
+			&& ev.GetX() == GetX()
+			&& ev.GetY() == GetY()
+			&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
+			&& trigger.has_value()
+			&& triggers[*trigger]) {
 			SetEncounterCalling(false);
 			result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 		}
@@ -477,11 +534,11 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 	for (auto& ev : Game_Map::GetEvents()) {
 		const auto trigger = ev.GetTrigger();
 		if (ev.IsActive()
-				&& ev.GetX() == x
-				&& ev.GetY() == y
-				&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
-				&& trigger.has_value()
-				&& triggers[*trigger]) {
+			&& ev.GetX() == x
+			&& ev.GetY() == y
+			&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+			&& trigger.has_value()
+			&& triggers[*trigger]) {
 			SetEncounterCalling(false);
 			result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 		}

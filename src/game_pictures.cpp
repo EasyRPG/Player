@@ -1,3 +1,4 @@
+
 /*
  * This file is part of EasyRPG Player.
  *
@@ -24,6 +25,7 @@
 #include "output.h"
 #include "game_map.h"
 #include "game_pictures.h"
+#include "game_player.h"
 #include "game_screen.h"
 #include "game_windows.h"
 #include "player.h"
@@ -187,6 +189,13 @@ void Game_Pictures::OnBattleEnd() {
 bool Game_Pictures::Picture::Show(const ShowParams& params) {
 	needs_update = true;
 
+	if (raycast_view) {
+		raycast_view.reset();
+		if (Main_Data::game_player) {
+			Main_Data::game_player->SetRaycastMoveType(RaycastView::kMoveTypeDisabled);
+		}
+	}
+
 	data.name = params.name;
 	data.use_transparent_color = params.use_transparent_color;
 	data.fixed_to_map = params.fixed_to_map;
@@ -328,6 +337,14 @@ void Game_Pictures::Move(int id, const MoveParams& params) {
 }
 
 void Game_Pictures::Picture::Erase() {
+
+	if (raycast_view) {
+		raycast_view.reset();
+		if (Main_Data::game_player) {
+			Main_Data::game_player->SetRaycastMoveType(RaycastView::kMoveTypeDisabled);
+		}
+	}
+
 	request_id = {};
 	data.name.clear();
 	if (sprite) {
@@ -354,7 +371,7 @@ void Game_Pictures::EraseAll() {
 
 bool Game_Pictures::Picture::Exists() const {
 	// Incompatible with the Yume2kki edge-case that uses empty filenames
-	return !data.name.empty() || !IsNormalPicture();
+	return !data.name.empty() || !IsNormalPicture() || raycast_view != nullptr;
 }
 
 void Game_Pictures::Picture::CreateSprite() {
@@ -648,6 +665,16 @@ bool Game_Pictures::Picture::IsCanvas() const {
 }
 
 void Game_Pictures::Picture::Update(bool is_battle) {
+	if (raycast_view) {
+		if (!is_battle) {
+			raycast_view->Update();
+			if (sprite) {
+				sprite->SetBitmap(raycast_view->GetBitmap());
+			}
+		}
+		return;
+	}
+
 	if ((is_battle && !IsOnBattle()) || (!is_battle && !IsOnMap())) {
 		return;
 	}
@@ -865,4 +892,61 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 
 	// Must be last (invalidates references)
 	std::swap(*src_pic, *dst_pic);
+}
+
+void Game_Pictures::ShowRaycastView(int pic_id, int move_type, int sky_mode) {
+	auto& pic = GetPicture(pic_id);
+	pic.SetRaycastView(move_type, sky_mode);
+}
+
+void Game_Pictures::Picture::SetRaycastView(int move_type, int sky_mode) {
+	if (raycast_view) {
+		raycast_view->SetMoveType(move_type);
+		raycast_view->SetSkyMode(sky_mode);
+		if (sprite) {
+			sprite->SetVisible(true);
+		}
+		needs_update = true;
+		return;
+	}
+
+	Erase();
+
+	// Initialize default display state so the picture renders immediately
+	// centered at full opacity and scale without a prior ShowPicture call.
+	data.current_x = Player::screen_width / 2.0;
+	data.current_y = Player::screen_height / 2.0;
+	data.start_x = data.current_x;
+	data.start_y = data.current_y;
+	data.finish_x = data.current_x;
+	data.finish_y = data.current_y;
+	data.current_magnify = 100.0;
+	data.finish_magnify = 100.0;
+	data.maniac_current_magnify_height = 100.0;
+	data.maniac_finish_magnify_height = 100.0;
+	data.current_top_trans = 0.0;
+	data.finish_top_trans = 0.0;
+	data.current_bot_trans = 0.0;
+	data.finish_bot_trans = 0.0;
+	data.current_red = 100.0;
+	data.current_green = 100.0;
+	data.current_blue = 100.0;
+	data.current_sat = 100.0;
+	data.finish_red = 100.0;
+	data.finish_green = 100.0;
+	data.finish_blue = 100.0;
+	data.finish_sat = 100.0;
+	data.map_layer = 7;
+	data.battle_layer = 0;
+	data.use_transparent_color = true;
+	data.fixed_to_map = false;
+	data.easyrpg_type = lcf::rpg::SavePicture::EasyRpgType_default;
+
+	raycast_view = std::make_unique<RaycastView>(move_type);
+	raycast_view->SetSkyMode(sky_mode);
+	CreateSprite();
+	sprite->SetBitmap(raycast_view->GetBitmap());
+	sprite->OnPictureShow();
+	sprite->SetVisible(true);
+	needs_update = true;
 }

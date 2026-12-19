@@ -868,6 +868,8 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(3070):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetRaycastView, 2>(com);
 		default:
 			return true;
 	}
@@ -6489,6 +6491,24 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 
 	_async_op = AsyncOp::MakeDestroyMapEvent(target_event);
 
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgSetRaycastView(lcf::rpg::EventCommand const& com) {
+	const int pic_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+	const int move_type = (com.parameters.size() >= 3) ? com.parameters[2] : RaycastView::kMoveTypeGrid;
+	const int sky_mode = (com.parameters.size() >= 4) ? com.parameters[3] : RaycastView::kSkyModeFlat;
+
+	if (pic_id <= 0 || move_type < 0) {
+		Main_Data::game_player->SetRaycastMoveType(RaycastView::kMoveTypeDisabled);
+		if (pic_id > 0) {
+			Main_Data::game_pictures->Erase(pic_id);
+		}
+		return true;
+	}
+
+	Main_Data::game_player->SetRaycastMoveType(move_type);
+	Main_Data::game_pictures->ShowRaycastView(pic_id, move_type, sky_mode);
 	return true;
 }
 

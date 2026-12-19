@@ -102,6 +102,10 @@ public:
 	/** @return y offset for the rendering of the tilemap and events */
 	int GetRenderOy() const;
 
+	BitmapRef GetEventSprite(int event_id, int camera_dir, bool fixed_dir);
+	uint32_t GetTileCacheKey(int x, int y, int layer);
+	BitmapRef RenderTile(int x, int y, int layer);
+
 protected:
 	std::unique_ptr<Tilemap> tilemap;
 	std::unique_ptr<Plane> panorama;

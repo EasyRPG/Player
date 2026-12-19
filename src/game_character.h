@@ -924,6 +924,10 @@ public:
 	static constexpr int GetDxFromDirection(int dir);
 	static constexpr int GetDyFromDirection(int dir);
 
+	static constexpr int kRaycastMoveWait[6] = { 16, 8, 6, 4, 3, 2 };
+	static constexpr int kRaycastTurnWait[6] = { 64, 32, 24, 16, 12, 8 };
+
+	int raycast_wait = 0;
 protected:
 	explicit Game_Character(Type type, lcf::rpg::SaveMapEventBase* d);
 	/** Check for and fix incorrect data after loading save game */

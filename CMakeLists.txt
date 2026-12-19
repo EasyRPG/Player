@@ -298,6 +298,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/point.h
 	src/rand.cpp
 	src/rand.h
+	src/raycast_view.cpp
+	src/raycast_view.h
 	src/rect.cpp
 	src/rect.h
 	src/registry.h

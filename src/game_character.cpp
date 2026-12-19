@@ -293,6 +293,8 @@ void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::Mov
 			}
 			Move(GetDirection());
 
+			raycast_wait = kRaycastMoveWait[Utils::Clamp(GetMoveSpeed(), 1, 6) - 1];
+
 			if (IsStopping()) {
 				// Move failed
 				if (current_route.skippable) {
@@ -350,6 +352,8 @@ void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::Mov
 			SetFacing(GetDirection());
 			SetMaxStopCountForTurn();
 			SetStopCount(0);
+
+			raycast_wait = kRaycastTurnWait[Utils::Clamp(GetMoveSpeed(), 1, 6) - 1];
 		} else {
 			switch (cmd) {
 				case Code::wait:

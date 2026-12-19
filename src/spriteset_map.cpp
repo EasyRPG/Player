@@ -31,6 +31,7 @@
 #include "player.h"
 #include "drawable_list.h"
 #include "map_data.h"
+#include "game_event.h"
 
 Spriteset_Map::Spriteset_Map() {
 	panorama = std::make_unique<Plane>();
@@ -338,4 +339,111 @@ void Spriteset_Map::CalculatePanoramaRenderOffset() {
 			panorama->SetRenderOy((Player::screen_height - map_height_in_pixels) / 2);
 		}
 	}
+}
+
+BitmapRef Spriteset_Map::GetEventSprite(int event_id, int camera_dir, bool fixed_dir) {
+	for (auto& sprite_ptr : character_sprites) {
+		Game_Character* chara = sprite_ptr->GetCharacter();
+		if (!chara) {
+			continue;
+		}
+		if (event_id == 0 || event_id == Game_Character::CharPlayer) {
+			if (chara->GetType() != Game_Character::Player) {
+				continue;
+			}
+		}
+		else if (event_id == Game_Character::CharBoat) {
+			if (chara->GetType() != Game_Character::Vehicle ||
+				static_cast<Game_Vehicle*>(chara)->GetVehicleType() != Game_Vehicle::Boat) {
+				continue;
+			}
+		}
+		else if (event_id == Game_Character::CharShip) {
+			if (chara->GetType() != Game_Character::Vehicle ||
+				static_cast<Game_Vehicle*>(chara)->GetVehicleType() != Game_Vehicle::Ship) {
+				continue;
+			}
+		}
+		else if (event_id == Game_Character::CharAirship) {
+			if (chara->GetType() != Game_Character::Vehicle ||
+				static_cast<Game_Vehicle*>(chara)->GetVehicleType() != Game_Vehicle::Airship) {
+				continue;
+			}
+		}
+		else {
+			if (chara->GetType() != Game_Character::Event ||
+				static_cast<Game_Event*>(chara)->GetId() != event_id) {
+				continue;
+			}
+		}
+
+		if (!chara->IsVisible()) {
+			return nullptr;
+		}
+
+		const int opacity = chara->GetOpacity();
+		if (opacity <= 0) {
+			return nullptr;
+		}
+
+		BitmapRef bitmap = sprite_ptr->GetBitmap();
+		if (!bitmap) {
+			return nullptr;
+		}
+
+		Rect src_rect = sprite_ptr->GetSrcRect();
+		if (src_rect.width <= 0 || src_rect.height <= 0) {
+			return nullptr;
+		}
+
+		if (!chara->HasTileSprite()) {
+			const Rect slot_rect = Sprite_Character::GetCharacterRect(
+				chara->GetSpriteName(), chara->GetSpriteIndex(), bitmap->GetRect());
+			const int chara_w = slot_rect.width / 3;
+			const int chara_h = slot_rect.height / 4;
+
+			int row = chara->GetFacing();
+			const auto anim_type = chara->GetAnimationType();
+			const bool rotate_sprite = !fixed_dir &&
+				anim_type != lcf::rpg::EventPage::AnimType_fixed_graphic &&
+				anim_type != lcf::rpg::EventPage::AnimType_fixed_non_continuous &&
+				anim_type != lcf::rpg::EventPage::AnimType_fixed_continuous &&
+				anim_type != lcf::rpg::EventPage::AnimType_spin &&
+				anim_type != lcf::rpg::EventPage::AnimType_step_frame_fix;
+			if (rotate_sprite) {
+				row = (row - camera_dir + 4) % 4;
+			}
+
+			int frame = chara->GetAnimFrame();
+			if (frame >= lcf::rpg::EventPage::Frame_middle2) {
+				frame = lcf::rpg::EventPage::Frame_middle;
+			}
+
+			src_rect = {
+				slot_rect.x + frame * chara_w,
+				slot_rect.y + row * chara_h,
+				chara_w,
+				chara_h
+			};
+		}
+
+		BitmapRef out = Bitmap::Create(src_rect.width, src_rect.height, true);
+		out->Clear();
+		if (opacity >= 255) {
+			out->BlitFast(0, 0, *bitmap, src_rect, Opacity::Opaque());
+		}
+		else {
+			out->Blit(0, 0, *bitmap, src_rect, Opacity(opacity));
+		}
+		return out;
+	}
+	return nullptr;
+}
+
+uint32_t Spriteset_Map::GetTileCacheKey(int x, int y, int layer) {
+	return tilemap->GetTileCacheKey(x, y, layer);
+}
+
+BitmapRef Spriteset_Map::RenderTile(int x, int y, int layer) {
+	return tilemap->RenderTile(x, y, layer);
 }

@@ -987,3 +987,118 @@ void TilemapLayer::SetTone(Tone tone) {
 	}
 	chipset_tone_tiles.clear();
 }
+
+void TilemapLayer::GetAnimationSteps(int& anim_step_c, int& anim_step_ab) const {
+	// FIXME: When Game_Map singleton is made an object we can remove this null check
+	const auto frames = Main_Data::game_system ? static_cast<uint32_t>(Main_Data::game_system->GetFrameCounter()) : 0u;
+	anim_step_c = static_cast<int>((frames / 6) % 4);
+	anim_step_ab = static_cast<int>(frames / animation_speed);
+	if (animation_type) {
+		anim_step_ab %= 3;
+	}
+	else {
+		anim_step_ab %= 4;
+		if (anim_step_ab == 3) {
+			anim_step_ab = 1;
+		}
+	}
+}
+
+TilemapLayer::ResolvedTile TilemapLayer::ResolveTile(const TileData& tile, int anim_step_c, int anim_step_ab) {
+	ResolvedTile r;
+	if (!chipset) {
+		return r;
+	}
+
+	if (layer == 0) {
+		r.allow_fast_blit = (tile.z == TileBelow);
+		if (tile.ID >= BLOCK_E && tile.ID < BLOCK_E + BLOCK_E_TILES) {
+			const int id = substitutions[tile.ID - BLOCK_E];
+			r.col = (id < 96) ? (12 + id % 6) : (18 + (id - 96) % 6);
+			r.row = (id < 96) ? (id / 6) : ((id - 96) / 6);
+			r.src = chipset.get();
+			r.tone_src = chipset_effect.get();
+			r.tone_hash = MakeETileHash(id);
+			r.valid = true;
+		}
+		else if (tile.ID >= BLOCK_C && tile.ID < BLOCK_D) {
+			r.col = 3 + (tile.ID - BLOCK_C) / 50;
+			r.row = 4 + anim_step_c;
+			r.src = chipset.get();
+			r.tone_src = chipset_effect.get();
+			r.tone_hash = MakeCTileHash(tile.ID, anim_step_c);
+			r.valid = true;
+		}
+		else if (tile.ID < BLOCK_C) {
+			if (!autotiles_ab_screen) {
+				return r;
+			}
+			const TileXY pos = GetCachedAutotileAB(tile.ID, anim_step_ab);
+			r.col = pos.x;
+			r.row = pos.y;
+			r.src = autotiles_ab_screen.get();
+			r.tone_src = autotiles_ab_screen_effect.get();
+			r.tone_hash = MakeAbTileHash(tile.ID, anim_step_ab);
+			r.valid = true;
+		}
+		else {
+			if (!autotiles_d_screen) {
+				return r;
+			}
+			const TileXY pos = GetCachedAutotileD(tile.ID);
+			r.col = pos.x;
+			r.row = pos.y;
+			r.src = autotiles_d_screen.get();
+			r.tone_src = autotiles_d_screen_effect.get();
+			r.tone_hash = MakeDTileHash(tile.ID);
+			r.valid = true;
+		}
+	}
+	else {
+		if (tile.ID >= BLOCK_F && tile.ID < BLOCK_F + BLOCK_F_TILES) {
+			const int id = substitutions[tile.ID - BLOCK_F];
+			if (id == 0) {
+				return r; // Blank upper tile
+			}
+			r.col = (id < 48) ? (18 + id % 6) : (24 + (id - 48) % 6);
+			r.row = (id < 48) ? (8 + id / 6) : ((id - 48) / 6);
+			r.src = chipset.get();
+			r.tone_src = chipset_effect.get();
+			r.tone_hash = MakeFTileHash(id);
+			r.valid = true;
+		}
+	}
+	return r;
+}
+
+uint32_t TilemapLayer::GetTileCacheKey(int map_x, int map_y) {
+	if (!IsInMapBounds(map_x, map_y)) {
+		return 0;
+	}
+	int anim_step_c = 0;
+	int anim_step_ab = 0;
+	GetAnimationSteps(anim_step_c, anim_step_ab);
+	const ResolvedTile r = ResolveTile(GetDataCache(map_x, map_y), anim_step_c, anim_step_ab);
+	return r.valid ? r.tone_hash : 0;
+}
+
+BitmapRef TilemapLayer::RenderTile(int map_x, int map_y) {
+	if (!IsInMapBounds(map_x, map_y)) {
+		return nullptr;
+	}
+	int anim_step_c = 0;
+	int anim_step_ab = 0;
+	GetAnimationSteps(anim_step_c, anim_step_ab);
+	const ResolvedTile r = ResolveTile(GetDataCache(map_x, map_y), anim_step_c, anim_step_ab);
+	if (!r.valid || !r.src) {
+		return nullptr;
+	}
+	if (r.src->GetTileOpacity(r.col, r.row) == ImageOpacity::Transparent) {
+		return nullptr;
+	}
+
+	BitmapRef dst = Bitmap::Create(TILE_SIZE, TILE_SIZE, true);
+	dst->Clear();
+	DrawTile(*dst, *r.src, *r.tone_src, 0, 0, r.row, r.col, r.tone_hash, r.allow_fast_blit);
+	return dst;
+}

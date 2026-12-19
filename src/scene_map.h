@@ -49,6 +49,10 @@ public:
 
 	std::unique_ptr<Spriteset_Map> spriteset;
 
+	BitmapRef GetEventSprite(int event_id, int camera_dir, bool fixed_dir);
+	uint32_t GetTileCacheKey(int x, int y, int layer);
+	BitmapRef RenderTile(int x, int y, int layer);
+
 private:
 	enum TeleportTransitionRule {
 		eTransitionNormal,

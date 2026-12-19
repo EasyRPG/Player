@@ -18,11 +18,11 @@
 #ifndef EP_GAME_PICTURE_H
 #define EP_GAME_PICTURE_H
 
-// Headers
 #include <string>
 #include "async_handler.h"
 #include <lcf/rpg/savepicture.h>
 #include "sprite_picture.h"
+#include "raycast_view.h"
 
 class Sprite_Picture;
 class Scene;
@@ -133,6 +133,9 @@ public:
 		bool IsNormalPicture() const;
 		bool IsWindowAttached() const;
 		bool IsCanvas() const;
+
+		void SetRaycastView(int move_type, int sky_mode = 0);
+		std::unique_ptr<RaycastView> raycast_view;
 	};
 
 	/**
@@ -162,6 +165,8 @@ public:
 	 * @param id2 Second ID to swap with
 	 */
 	void SwapPicture(int id1, int id2);
+
+	void ShowRaycastView(int pic_id, int move_type, int sky_mode = 0);
 
 private:
 	void RequestPictureSprite(Picture& pic);
