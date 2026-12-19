@@ -175,7 +175,8 @@ public:
 		Difference,
 		Exclusion,
 		SoftLight,
-		HardLight
+		HardLight,
+		DstOut
 	};
 
 	/**

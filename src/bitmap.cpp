@@ -1297,6 +1297,8 @@ pixman_op_t Bitmap::GetOperator(pixman_image_t* mask, Bitmap::BlendMode blend_mo
 				return PIXMAN_OP_SOFT_LIGHT;
 			case BlendMode::HardLight:
 				return PIXMAN_OP_HARD_LIGHT;
+			case BlendMode::DstOut:
+				return PIXMAN_OP_OUT_REVERSE;
 			default:
 				return PIXMAN_OP_CLEAR;
 		}
