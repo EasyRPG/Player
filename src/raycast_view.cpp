@@ -44,15 +44,30 @@
 #include <lcf/data.h>
 #include <lcf/reader_util.h>
 
+#ifdef HAVE_NLOHMANN_JSON
+#include "json_helper.h"
+#include <nlohmann/json.hpp>
+#endif
+
 namespace {
 	constexpr float kPi = 3.14159265358979323846f;
 	constexpr float kTwoPi = 2.0f * kPi;
-	constexpr float kDefaultFovDeg = 90.0f;
-	constexpr float kMaxRayDist = 64.0f;
+	constexpr float kDegToRad = kPi / 180.0f;
+	constexpr int kMinFovDeg = 15;
+	constexpr int kMaxFovDeg = 150;
+	constexpr float kMinPitchDeg = -70.0f;
+	constexpr float kMaxPitchDeg = 70.0f;
 
 	constexpr float kZScaleFactor = 0.5f;
 	constexpr float kFlightElevationMult = 0.6f;
 	constexpr float kJumpHeightScale = 1.0f / 4.0f;
+
+	constexpr float kPlayerRadius = 0.28f;
+	constexpr float kThirdPersonCamZBoost = 0.15f;
+	constexpr float kThirdPersonWallMargin = 0.25f;
+	constexpr float kThirdPersonSideRayOffset = 0.25f;
+	constexpr float kThirdPersonMinHeroDepth = 0.50f;
+	constexpr float kThirdPersonHeroDepthBias = 0.25f;
 
 	constexpr std::array<float, 6> kFreeMoveSpeeds = {
 		0.03f, 0.04f, 0.055f, 0.07f, 0.09f, 0.12f
@@ -61,19 +76,25 @@ namespace {
 		0.025f, 0.035f, 0.045f, 0.055f, 0.065f, 0.08f
 	};
 
-	constexpr int kCellWall = 1;
-	constexpr int kCellSkipWall = 2;
+	constexpr int kLegacyWallTerrainIdx = 1;
+	constexpr int kLegacySkipTerrainIdx = 2;
+
+	constexpr int kTileMask = TILE_SIZE - 1;
+	constexpr float kTileSizeF = static_cast<float>(TILE_SIZE);
+	constexpr float kCharSpriteHeightF = static_cast<float>(TILE_SIZE * 2);
+	constexpr float kTileWrapBias = 16384.0f;
+
+	constexpr uint8_t kFaceNorth = 1 << 0;
+	constexpr uint8_t kFaceSouth = 1 << 1;
+	constexpr uint8_t kFaceEast = 1 << 2;
+	constexpr uint8_t kFaceWest = 1 << 3;
+	constexpr uint8_t kFaceAll = 0x0F;
 
 	static_assert((TILE_SIZE& (TILE_SIZE - 1)) == 0, "TILE_SIZE must be a power of 2");
 
-	struct ElevBillboard {
-		float world_x = 0.0f;
-		float world_y = 0.0f;
-		float z_offset = 0.0f;
-		float depth = 0.0f;
-		BitmapRef texture;
-		bool square_tile = false;
-	};
+	inline int64_t MakeCellKey(int x, int y) {
+		return (static_cast<int64_t>(y) << 32) | static_cast<uint32_t>(x);
+	}
 
 	float NormalizeAngle(float angle) {
 		angle = std::fmod(angle, kTwoPi);
@@ -122,7 +143,6 @@ namespace {
 	}
 
 	float DirectionToAngle(int dir) {
-		// RM2k/2k3: 0=Up(-Y), 1=Right(+X), 2=Down(+Y), 3=Left(-X)
 		return NormalizeAngle((dir - 1) * (kPi * 0.5f));
 	}
 
@@ -131,15 +151,47 @@ namespace {
 		return (static_cast<int>(deg / 90.0f) + 1) % 4;
 	}
 
-	float ComputeCameraZ() {
-		auto& player = *Main_Data::game_player;
-		float elev_px = static_cast<float>(player.GetJumpHeight());
-		if (player.InAirship()) {
-			if (auto* airship = Game_Map::GetVehicle(Game_Vehicle::Airship)) {
-				elev_px += static_cast<float>(airship->GetAltitude()) * kFlightElevationMult;
+	inline uint32_t DarkenPixelFast(uint32_t px, int rs, int gs, int bs, int as) {
+		const uint32_t r = (((px >> rs) & 0xFFu) * 3u) >> 2;
+		const uint32_t g = (((px >> gs) & 0xFFu) * 3u) >> 2;
+		const uint32_t b = (((px >> bs) & 0xFFu) * 3u) >> 2;
+		const uint32_t a = (px >> as) & 0xFFu;
+		return (r << rs) | (g << gs) | (b << bs) | (a << as);
+	}
+
+	inline uint32_t BlendPremulFast(uint32_t dst, uint32_t src, int rs, int gs, int bs, int as) {
+		const uint32_t sa = (src >> as) & 0xFFu;
+		const uint32_t inv_sa = 255u - sa;
+		const uint32_t r = std::min<uint32_t>(255u, ((src >> rs) & 0xFFu) + (((dst >> rs) & 0xFFu) * inv_sa) / 255u);
+		const uint32_t g = std::min<uint32_t>(255u, ((src >> gs) & 0xFFu) + (((dst >> gs) & 0xFFu) * inv_sa) / 255u);
+		const uint32_t b = std::min<uint32_t>(255u, ((src >> bs) & 0xFFu) + (((dst >> bs) & 0xFFu) * inv_sa) / 255u);
+		const uint32_t a = std::min<uint32_t>(255u, sa + (((dst >> as) & 0xFFu) * inv_sa) / 255u);
+		return (r << rs) | (g << gs) | (b << bs) | (a << as);
+	}
+
+	bool IsBitmapFullyOpaque(const Bitmap& bmp) {
+		if (bmp.bpp() != 4) return false;
+		const int w = bmp.GetWidth();
+		const int h = bmp.GetHeight();
+		const int stride = bmp.pitch() / static_cast<int>(sizeof(uint32_t));
+		const auto* px = static_cast<const uint32_t*>(bmp.pixels());
+		const uint32_t alpha_mask = 0xFFu << Bitmap::pixel_format.a.shift;
+		for (int y = 0; y < h; ++y) {
+			const uint32_t* row = px + y * stride;
+			for (int x = 0; x < w; ++x) {
+				if ((row[x] & alpha_mask) != alpha_mask) {
+					return false;
+				}
 			}
 		}
-		return std::max(0.1f, 0.5f + (elev_px * kZScaleFactor) / static_cast<float>(TILE_SIZE));
+		return true;
+	}
+
+	uint8_t GetHitFaceMask(int entry_side, float ray_dir_x, float ray_dir_y) {
+		if (entry_side == 0) {
+			return (ray_dir_x > 0.0f) ? kFaceWest : kFaceEast;
+		}
+		return (ray_dir_y > 0.0f) ? kFaceNorth : kFaceSouth;
 	}
 
 	bool IsUpperTileOverhead(int x, int y, int map_w, int map_h, const std::vector<uint8_t>& upper_subs) {
@@ -174,54 +226,6 @@ namespace {
 			return false;
 		}
 		return (passages_up[tile_id] & Passable::Above) != 0;
-	}
-
-	inline bool IsTransparentPixel(uint32_t px) {
-		return ((px >> Bitmap::pixel_format.a.shift) & 0xFFu) == 0;
-	}
-
-	inline uint32_t DarkenPixel(uint32_t px) {
-		const int rs = Bitmap::pixel_format.r.shift;
-		const int gs = Bitmap::pixel_format.g.shift;
-		const int bs = Bitmap::pixel_format.b.shift;
-		const int as = Bitmap::pixel_format.a.shift;
-
-		const uint32_t r = (((px >> rs) & 0xFFu) * 3u) >> 2;
-		const uint32_t g = (((px >> gs) & 0xFFu) * 3u) >> 2;
-		const uint32_t b = (((px >> bs) & 0xFFu) * 3u) >> 2;
-		const uint32_t a = (px >> as) & 0xFFu;
-
-		return (r << rs) | (g << gs) | (b << bs) | (a << as);
-	}
-
-	inline uint32_t BlendPremulPixel(uint32_t dst, uint32_t src) {
-		const int rs = Bitmap::pixel_format.r.shift;
-		const int gs = Bitmap::pixel_format.g.shift;
-		const int bs = Bitmap::pixel_format.b.shift;
-		const int as = Bitmap::pixel_format.a.shift;
-
-		const uint32_t sa = (src >> as) & 0xFFu;
-		if (sa == 0) {
-			return dst;
-		}
-		if (sa == 255) {
-			return src;
-		}
-		const uint32_t inv_sa = 255u - sa;
-		const uint32_t sr = (src >> rs) & 0xFFu;
-		const uint32_t sg = (src >> gs) & 0xFFu;
-		const uint32_t sb = (src >> bs) & 0xFFu;
-		const uint32_t dr = (dst >> rs) & 0xFFu;
-		const uint32_t dg = (dst >> gs) & 0xFFu;
-		const uint32_t db = (dst >> bs) & 0xFFu;
-		const uint32_t da = (dst >> as) & 0xFFu;
-
-		const uint32_t r = std::min<uint32_t>(255u, sr + (dr * inv_sa) / 255u);
-		const uint32_t g = std::min<uint32_t>(255u, sg + (dg * inv_sa) / 255u);
-		const uint32_t b = std::min<uint32_t>(255u, sb + (db * inv_sa) / 255u);
-		const uint32_t a = std::min<uint32_t>(255u, sa + (da * inv_sa) / 255u);
-
-		return (r << rs) | (g << gs) | (b << bs) | (a << as);
 	}
 
 	bool ApplyFreeStepEffects(Game_Player& player) {
@@ -317,58 +321,7 @@ namespace {
 		return false;
 	}
 
-	void DrawElevatedBillboard(uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-		float cam_x, float cam_y, float camera_z, const ElevBillboard& bb,
-		float dir_x, float dir_y, float inv_det, const std::vector<float>& z_buffer) {
-
-		const float sx = bb.world_x - cam_x;
-		const float sy = bb.world_y - cam_y;
-		const float transform_x = inv_det * (dir_y * sx - dir_x * sy);
-		const float transform_y = bb.depth;
-
-		const int sprite_screen_x = static_cast<int>((screen_w * 0.5f) * (1.0f + transform_x / transform_y));
-
-		const int tex_w = bb.texture->GetWidth();
-		const int tex_h = bb.texture->GetHeight();
-		const int tex_stride = bb.texture->pitch() / static_cast<int>(sizeof(uint32_t));
-		const auto* tex_pixels = static_cast<const uint32_t*>(bb.texture->pixels());
-
-		const float focal = static_cast<float>(screen_h);
-		const float wall_h = focal / transform_y;
-		const float half_h = static_cast<float>(screen_h) * 0.5f;
-		const float floor_y = half_h + (camera_z * focal) / transform_y;
-		const float elev_y = (bb.z_offset * focal) / transform_y;
-		const int base_y = static_cast<int>(floor_y - elev_y);
-
-		const int sprite_h = std::max(1, static_cast<int>(bb.square_tile ? wall_h : wall_h * 0.9f));
-		const int sprite_w = std::max(1, static_cast<int>(sprite_h * (static_cast<float>(tex_w) / static_cast<float>(std::max(1, tex_h)))));
-
-		const int raw_y0 = base_y - sprite_h;
-		const int raw_x0 = sprite_screen_x - sprite_w / 2;
-
-		const int draw_y0 = std::max(0, raw_y0);
-		const int draw_y1 = std::min(screen_h, base_y);
-		const int draw_x0 = std::max(0, raw_x0);
-		const int draw_x1 = std::min(screen_w, raw_x0 + sprite_w);
-
-		for (int stripe = draw_x0; stripe < draw_x1; ++stripe) {
-			if (transform_y >= z_buffer[stripe]) {
-				continue;
-			}
-			const int tex_x = Utils::Clamp((stripe - raw_x0) * tex_w / sprite_w, 0, tex_w - 1);
-
-			for (int y = draw_y0; y < draw_y1; ++y) {
-				const int tex_y = Utils::Clamp((y - raw_y0) * tex_h / sprite_h, 0, tex_h - 1);
-				const uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
-				if (!IsTransparentPixel(px)) {
-					uint32_t& dst = dst_pixels[y * dst_stride + stripe];
-					dst = BlendPremulPixel(dst, px);
-				}
-			}
-		}
-	}
-
-	void RenderSkyFlat(Bitmap& dst, float cam_angle) {
+	void RenderSkyFlat(Bitmap& dst, float cam_angle, float horizon_y) {
 		const std::string pan_name = Game_Map::Parallax::GetName();
 		if (pan_name.empty()) {
 			return;
@@ -382,13 +335,14 @@ namespace {
 		}
 		const int pan_w = pan_bmp->GetWidth();
 		const int angle_ox = static_cast<int>(std::floor((cam_angle / kTwoPi) * static_cast<float>(pan_w)));
+		const int pitch_oy = static_cast<int>(std::floor(horizon_y - static_cast<float>(dst.GetHeight()) * 0.5f));
 		const int src_x = -Game_Map::Parallax::GetX() + angle_ox;
-		const int src_y = -Game_Map::Parallax::GetY();
+		const int src_y = -Game_Map::Parallax::GetY() - pitch_oy;
 		dst.TiledBlit(src_x, src_y, pan_bmp->GetRect(), *pan_bmp, dst.GetRect(), Opacity::Opaque());
 	}
 
 	void RenderSkyPerspective(Bitmap& dst, double sky_cam_x, double sky_cam_y, float camera_z,
-		float dir_x, float dir_y, float plane_x, float plane_y) {
+		float horizon_y, float focal, float dir_x, float dir_y, float plane_x, float plane_y, float max_ray_dist) {
 		const std::string pan_name = Game_Map::Parallax::GetName();
 		if (pan_name.empty()) {
 			return;
@@ -415,10 +369,7 @@ namespace {
 		const int pan_stride = pan_bmp->pitch() / static_cast<int>(sizeof(uint32_t));
 		const auto* pan_pixels = static_cast<const uint32_t*>(pan_bmp->pixels());
 
-		const float half_h = static_cast<float>(screen_h) * 0.5f;
-		const float focal = static_cast<float>(screen_h);
 		const float sky_height = std::max(0.5f, 4.0f - camera_z);
-
 		const float ray_dir_x0 = dir_x - plane_x;
 		const float ray_dir_y0 = dir_y - plane_y;
 		const float ray_dir_x1 = dir_x + plane_x;
@@ -435,41 +386,39 @@ namespace {
 			cam_py += static_cast<float>(pan_h);
 		}
 
+		const float inv_w_tile = kTileSizeF / static_cast<float>(screen_w);
+		const float d_ray_x = (ray_dir_x1 - ray_dir_x0) * inv_w_tile;
+		const float d_ray_y = (ray_dir_y1 - ray_dir_y0) * inv_w_tile;
+
 		int last_sky_y = -1;
-		const int sky_end_y = static_cast<int>(std::ceil(half_h));
+		const int sky_end_y = Utils::Clamp(static_cast<int>(std::ceil(horizon_y)), 0, screen_h);
 		for (int y = 0; y < sky_end_y; ++y) {
-			const float denom = half_h - (static_cast<float>(y) + 0.5f);
+			const float denom = horizon_y - (static_cast<float>(y) + 0.5f);
 			if (denom <= 0.0f) {
 				continue;
 			}
 			const float row_dist = (sky_height * focal) / denom;
-			const float step_x = row_dist * (ray_dir_x1 - ray_dir_x0) * static_cast<float>(TILE_SIZE) / static_cast<float>(screen_w);
-			const float step_y = row_dist * (ray_dir_y1 - ray_dir_y0) * static_cast<float>(TILE_SIZE) / static_cast<float>(screen_w);
+			const float step_x = row_dist * d_ray_x;
+			const float step_y = row_dist * d_ray_y;
 
-			float sky_x = cam_px + row_dist * ray_dir_x0 * static_cast<float>(TILE_SIZE);
-			float sky_y = cam_py + row_dist * ray_dir_y0 * static_cast<float>(TILE_SIZE);
+			float sky_x = cam_px + row_dist * ray_dir_x0 * kTileSizeF;
+			float sky_y = cam_py + row_dist * ray_dir_y0 * kTileSizeF;
 
 			uint32_t* dst_row = dst_pixels + y * dst_stride;
 			for (int x = 0; x < screen_w; ++x) {
-				int tx = static_cast<int>(std::floor(sky_x)) % pan_w;
-				if (tx < 0) {
-					tx += pan_w;
-				}
-				int ty = static_cast<int>(std::floor(sky_y)) % pan_h;
-				if (ty < 0) {
-					ty += pan_h;
-				}
+				int tx = static_cast<int>(sky_x) % pan_w;
+				if (tx < 0) tx += pan_w;
+				int ty = static_cast<int>(sky_y) % pan_h;
+				if (ty < 0) ty += pan_h;
 				dst_row[x] = pan_pixels[ty * pan_stride + tx] | alpha_mask;
-
 				sky_x += step_x;
 				sky_y += step_y;
 			}
 			last_sky_y = y;
 		}
 
-		// Fill the narrow band between the horizon and the floor's kMaxRayDist cutoff.
 		if (last_sky_y >= 0) {
-			const int horizon_pad = static_cast<int>(std::ceil((camera_z * focal) / kMaxRayDist)) + 1;
+			const int horizon_pad = static_cast<int>(std::ceil((std::max(0.1f, camera_z) * focal) / std::max(1.0f, max_ray_dist))) + 2;
 			const int fill_end = std::min(screen_h, last_sky_y + 1 + horizon_pad);
 			const uint32_t* src_row = dst_pixels + last_sky_y * dst_stride;
 			for (int y = last_sky_y + 1; y < fill_end; ++y) {
@@ -477,11 +426,61 @@ namespace {
 			}
 		}
 	}
+
+#ifdef HAVE_NLOHMANN_JSON
+	bool ParseJsonFloat(const nlohmann::ordered_json& obj, const char* key, float& out) {
+		auto it = obj.find(key);
+		if (it != obj.end() && it->is_number()) {
+			out = static_cast<float>(it->get<double>());
+			return true;
+		}
+		return false;
+	}
+
+	bool ParseJsonInt(const nlohmann::ordered_json& obj, const char* key, int& out) {
+		auto it = obj.find(key);
+		if (it != obj.end() && it->is_number()) {
+			out = it->get<int>();
+			return true;
+		}
+		return false;
+	}
+
+	bool ParseJsonBool(const nlohmann::ordered_json& obj, const char* key, bool& out) {
+		auto it = obj.find(key);
+		if (it != obj.end() && it->is_boolean()) {
+			out = it->get<bool>();
+			return true;
+		}
+		return false;
+	}
+
+	uint8_t ParseFaceMask(const nlohmann::ordered_json& val) {
+		if (val.is_string()) {
+			const std::string s = Utils::LowerCase(val.get<std::string>());
+			if (s == "north" || s == "n") return kFaceNorth;
+			if (s == "south" || s == "s") return kFaceSouth;
+			if (s == "east" || s == "e") return kFaceEast;
+			if (s == "west" || s == "w") return kFaceWest;
+			return kFaceAll;
+		}
+		if (val.is_array()) {
+			uint8_t mask = 0;
+			for (const auto& item : val) {
+				if (item.is_string()) {
+					mask |= ParseFaceMask(item);
+				}
+			}
+			return mask ? mask : kFaceAll;
+		}
+		return kFaceAll;
+	}
+#endif
 } // namespace
 
 RaycastView::RaycastView(int move_type)
 	: move_type(move_type),
-	fov_rad(kDefaultFovDeg* (kPi / 180.0f)) {
+	fov_rad(static_cast<float>(kDefaultFovDeg)* kDegToRad) {
 	EnsureSurface();
 	RebuildMapData();
 }
@@ -494,52 +493,785 @@ void RaycastView::SetSkyMode(int new_sky_mode) {
 	sky_mode = (new_sky_mode == kSkyModePerspective) ? kSkyModePerspective : kSkyModeFlat;
 }
 
+void RaycastView::SetFov(int fov_deg) {
+	const int clamped = Utils::Clamp(fov_deg <= 0 ? kDefaultFovDeg : fov_deg, kMinFovDeg, kMaxFovDeg);
+	fov_rad = static_cast<float>(clamped) * kDegToRad;
+}
+
+void RaycastView::SetThirdPerson(bool enabled) {
+	third_person = enabled;
+}
+
+bool RaycastView::ApplyJsonConfig(std::string_view json_str) {
+#ifdef HAVE_NLOHMANN_JSON
+	auto parsed = Json_Helper::Parse(json_str);
+	if (!parsed || !parsed->is_object()) {
+		Output::Warning("RaycastView: Invalid JSON config");
+		return false;
+	}
+	return ApplyJsonConfig(&(*parsed));
+#else
+	(void)json_str;
+	Output::Warning("RaycastView: JSON support is not compiled in");
+	return false;
+#endif
+}
+
+#ifdef HAVE_NLOHMANN_JSON
+bool RaycastView::ApplyJsonConfig(const void* ordered_json_ptr) {
+	if (!ordered_json_ptr) {
+		return false;
+	}
+	const auto& root = *static_cast<const nlohmann::ordered_json*>(ordered_json_ptr);
+	if (!root.is_object()) {
+		return false;
+	}
+
+	if (auto it = root.find("sky_mode"); it != root.end()) {
+		if (it->is_string()) {
+			const std::string s = Utils::LowerCase(it->get<std::string>());
+			if (s == "perspective") {
+				sky_mode = kSkyModePerspective;
+			}
+			else if (s == "flat") {
+				sky_mode = kSkyModeFlat;
+			}
+		}
+		else if (it->is_number()) {
+			SetSkyMode(it->get<int>());
+		}
+	}
+
+	ParseJsonFloat(root, "max_dist", max_ray_dist);
+	max_ray_dist = std::max(4.0f, max_ray_dist);
+
+	if (auto sit = root.find("sprites"); sit != root.end() && sit->is_object()) {
+		ParseJsonBool(*sit, "pixel_match", sprite_pixel_match);
+		if (ParseJsonFloat(*sit, "hero_height", hero_height)) {
+			hero_height = std::max(0.05f, hero_height);
+		}
+		if (ParseJsonFloat(*sit, "event_height", event_height)) {
+			event_height = std::max(0.05f, event_height);
+		}
+	}
+
+	if (auto cit = root.find("camera"); cit != root.end() && cit->is_object()) {
+		const auto& cam = *cit;
+		if (auto mit = cam.find("mode"); mit != cam.end() && mit->is_string()) {
+			const std::string m = Utils::LowerCase(mit->get<std::string>());
+			camera_mode = (m == "manual" || m == "free") ? CameraMode::Manual : CameraMode::FollowPlayer;
+		}
+		ParseJsonFloat(cam, "x", manual_x);
+		ParseJsonFloat(cam, "y", manual_y);
+		ParseJsonFloat(cam, "z", manual_z);
+		ParseJsonBool(cam, "z_relative", manual_z_relative);
+		ParseJsonFloat(cam, "eye_height", eye_height);
+		eye_height = std::max(0.05f, eye_height);
+
+		float angle_deg = 0.0f;
+		if (ParseJsonFloat(cam, "angle", angle_deg)) {
+			manual_angle_rad = NormalizeAngle(angle_deg * kDegToRad);
+		}
+		float pitch_deg = 0.0f;
+		if (ParseJsonFloat(cam, "pitch", pitch_deg)) {
+			pitch_rad = Utils::Clamp(pitch_deg, kMinPitchDeg, kMaxPitchDeg) * kDegToRad;
+		}
+		int fov_deg = 0;
+		if (ParseJsonInt(cam, "fov", fov_deg)) {
+			SetFov(fov_deg);
+		}
+		ParseJsonBool(cam, "third_person", third_person);
+		if (ParseJsonFloat(cam, "dist", third_person_dist)) {
+			third_person_dist = std::max(0.0f, third_person_dist);
+		}
+	}
+
+	if (auto tit = root.find("terrain_heights"); tit != root.end() && tit->is_object()) {
+		for (auto& [k, v] : tit->items()) {
+			if (v.is_number()) {
+				const int tag_id = std::atoi(k.c_str());
+				if (tag_id > 0) {
+					terrain_heights[tag_id] = static_cast<float>(v.get<double>());
+				}
+			}
+		}
+		cells_dirty = true;
+	}
+
+	if (auto lit = root.find("lower_tiles"); lit != root.end() && lit->is_object()) {
+		for (auto& [k, v] : lit->items()) {
+			const int tile_idx = std::atoi(k.c_str());
+			if (tile_idx < 0) continue;
+			LowerTileRule rule;
+			if (v.is_number()) {
+				rule.has_height = true;
+				rule.height = static_cast<float>(v.get<double>());
+			}
+			else if (v.is_object()) {
+				if (ParseJsonFloat(v, "height", rule.height)) {
+					rule.has_height = true;
+				}
+				ParseJsonInt(v, "side_tile", rule.side_tile);
+				ParseJsonBool(v, "skip", rule.skip_wall);
+			}
+			else {
+				continue;
+			}
+			lower_tile_rules[tile_idx] = rule;
+		}
+		cells_dirty = true;
+	}
+
+	if (auto uit = root.find("upper_tiles"); uit != root.end() && uit->is_object()) {
+		auto parse_mode = [](std::string_view s) {
+			const std::string lower = Utils::LowerCase(s);
+			if (lower == "billboard") return UpperTileMode::Billboard;
+			if (lower == "extrude" || lower == "wall") return UpperTileMode::Extrude;
+			if (lower == "ceiling" || lower == "roof") return UpperTileMode::Ceiling;
+			if (lower == "wall_hang" || lower == "hang" || lower == "decal" || lower == "wall_overlay") return UpperTileMode::WallHang;
+			if (lower == "floor_flat" || lower == "flat" || lower == "floor" || lower == "carpet") return UpperTileMode::FloorFlat;
+			if (lower == "skip" || lower == "none") return UpperTileMode::Skip;
+			return UpperTileMode::Auto;
+			};
+
+		for (auto& [k, v] : uit->items()) {
+			const int tile_idx = std::atoi(k.c_str());
+			if (tile_idx <= 0) continue;
+			UpperTileRule rule;
+			if (v.is_string()) {
+				rule.mode = parse_mode(v.get<std::string>());
+			}
+			else if (v.is_object()) {
+				if (auto mit = v.find("mode"); mit != v.end() && mit->is_string()) {
+					rule.mode = parse_mode(mit->get<std::string>());
+				}
+				ParseJsonFloat(v, "z", rule.z);
+				ParseJsonBool(v, "z_relative", rule.z_relative);
+				if (ParseJsonFloat(v, "height", rule.height)) {
+					rule.has_height = true;
+					rule.height = std::max(0.05f, rule.height);
+				}
+				ParseJsonFloat(v, "shift_x", rule.shift_x);
+				ParseJsonFloat(v, "shift_y", rule.shift_y);
+				ParseJsonFloat(v, "depth_bias", rule.depth_bias);
+				ParseJsonBool(v, "square_tile", rule.square_tile);
+				ParseJsonBool(v, "repeat", rule.repeat);
+				if (auto fit = v.find("face"); fit != v.end()) {
+					rule.face_mask = ParseFaceMask(*fit);
+				}
+
+				if (auto sit = v.find("stack"); sit != v.end() && sit->is_array()) {
+					for (const auto& entry : *sit) {
+						if (!entry.is_object()) continue;
+						StackedBillboard sb;
+						if (!ParseJsonInt(entry, "tile", sb.tile) || sb.tile <= 0) continue;
+						ParseJsonFloat(entry, "z", sb.z);
+						if (ParseJsonFloat(entry, "height", sb.height)) {
+							sb.has_height = true;
+							sb.height = std::max(0.05f, sb.height);
+						}
+						ParseJsonFloat(entry, "shift_x", sb.shift_x);
+						ParseJsonFloat(entry, "shift_y", sb.shift_y);
+						ParseJsonFloat(entry, "depth_bias", sb.depth_bias);
+						rule.stack.push_back(sb);
+					}
+				}
+			}
+			else {
+				continue;
+			}
+			upper_tile_rules[tile_idx] = rule;
+		}
+		cells_dirty = true;
+	}
+
+	if (auto cmpit = root.find("composites"); cmpit != root.end() && cmpit->is_array()) {
+		composite_rules.clear();
+		for (const auto& entry : *cmpit) {
+			if (!entry.is_object()) continue;
+			auto tit = entry.find("tiles");
+			if (tit == entry.end() || !tit->is_array() || tit->empty()) continue;
+
+			CompositeRule rule;
+			std::vector<std::vector<int>> grid;
+			int max_cols = 0;
+			bool has_visible_tile = false;
+
+			for (const auto& row : *tit) {
+				if (!row.is_array()) continue;
+				std::vector<int> rvals;
+				rvals.reserve(row.size());
+				for (const auto& cell : row) {
+					int tid = cell.is_number() ? cell.get<int>() : -1;
+					if (tid > 0) has_visible_tile = true;
+					rvals.push_back(tid);
+				}
+				max_cols = std::max(max_cols, static_cast<int>(rvals.size()));
+				grid.push_back(std::move(rvals));
+			}
+
+			if (grid.empty() || max_cols <= 0 || !has_visible_tile) continue;
+
+			rule.rows = static_cast<int>(grid.size());
+			rule.cols = max_cols;
+			rule.tiles.assign(rule.rows * rule.cols, -1);
+			for (int r = 0; r < rule.rows; ++r) {
+				for (int c = 0; c < static_cast<int>(grid[r].size()); ++c) {
+					rule.tiles[r * rule.cols + c] = grid[r][c];
+				}
+			}
+
+			rule.height = static_cast<float>(rule.rows);
+			ParseJsonFloat(entry, "z", rule.z);
+			ParseJsonBool(entry, "z_relative", rule.z_relative);
+			if (ParseJsonFloat(entry, "height", rule.height)) {
+				rule.has_height = true;
+				rule.height = std::max(0.05f, rule.height);
+			}
+			ParseJsonFloat(entry, "shift_x", rule.shift_x);
+			ParseJsonFloat(entry, "shift_y", rule.shift_y);
+			ParseJsonFloat(entry, "depth_bias", rule.depth_bias);
+
+			if (auto ait = entry.find("anchor"); ait != entry.end() && ait->is_string()) {
+				const std::string a = Utils::LowerCase(ait->get<std::string>());
+				rule.anchor_bottom = (a != "center");
+			}
+
+			composite_rules.push_back(std::move(rule));
+		}
+		cells_dirty = true;
+	}
+
+	if (auto hit = root.find("heightmap"); hit != root.end() && hit->is_object()) {
+		const auto& hm = *hit;
+		if (auto clr = hm.find("clear"); clr != hm.end() && clr->is_boolean() && clr->get<bool>()) {
+			tile_overrides.clear();
+			heightmap_grid.clear();
+			has_heightmap_grid = false;
+		}
+		ParseJsonFloat(hm, "default", default_height);
+
+		if (auto git = hm.find("grid"); git != hm.end() && git->is_array()) {
+			heightmap_grid.clear();
+			ParseJsonInt(hm, "x", heightmap_grid_ox);
+			ParseJsonInt(hm, "y", heightmap_grid_oy);
+			for (const auto& row : *git) {
+				if (!row.is_array()) continue;
+				std::vector<float> rvals;
+				rvals.reserve(row.size());
+				for (const auto& cell : row) {
+					rvals.push_back(cell.is_number() ? static_cast<float>(cell.get<double>()) : default_height);
+				}
+				heightmap_grid.push_back(std::move(rvals));
+			}
+			has_heightmap_grid = !heightmap_grid.empty();
+		}
+
+		if (auto tlist = hm.find("tiles"); tlist != hm.end() && tlist->is_array()) {
+			for (const auto& t : *tlist) {
+				if (!t.is_object()) continue;
+				int tx = 0, ty = 0, tw = 1, td = 1;
+				if (!ParseJsonInt(t, "x", tx) || !ParseJsonInt(t, "y", ty)) continue;
+				ParseJsonInt(t, "w", tw);
+				ParseJsonInt(t, "d", td);
+				tw = std::max(1, tw);
+				td = std::max(1, td);
+
+				HeightOverride ov;
+				if (ParseJsonFloat(t, "h", ov.height) || ParseJsonFloat(t, "height", ov.height)) {
+					ov.has_height = true;
+				}
+				ParseJsonInt(t, "side_tile", ov.side_tile);
+				ParseJsonBool(t, "skip", ov.skip_wall);
+
+				for (int dy = 0; dy < td; ++dy) {
+					for (int dx = 0; dx < tw; ++dx) {
+						tile_overrides[MakeCellKey(tx + dx, ty + dy)] = ov;
+					}
+				}
+			}
+		}
+		cells_dirty = true;
+	}
+
+	return true;
+}
+#endif
+
+bool RaycastView::IsValidCell(int x, int y) const {
+	if (Game_Map::LoopHorizontal()) x = Game_Map::RoundX(x);
+	if (Game_Map::LoopVertical()) y = Game_Map::RoundY(y);
+	return x >= 0 && x < map_w && y >= 0 && y < map_h;
+}
+
+int RaycastView::WrapCellX(int x) const {
+	return Game_Map::LoopHorizontal() ? Game_Map::RoundX(x) : x;
+}
+
+int RaycastView::WrapCellY(int y) const {
+	return Game_Map::LoopVertical() ? Game_Map::RoundY(y) : y;
+}
+
+const RaycastView::CellData* RaycastView::GetCell(int x, int y) const {
+	if (!IsValidCell(x, y)) return nullptr;
+	return &cells[WrapCellY(y) * map_w + WrapCellX(x)];
+}
+
+int RaycastView::GetLowerTileIndex(int x, int y, const std::vector<uint8_t>& lower_subs) const {
+	const auto& lower_data = Game_Map::GetMapDataDown();
+	const int idx = y * map_w + x;
+	if (idx < 0 || idx >= static_cast<int>(lower_data.size())) return 0;
+	const int tile_raw = lower_data[idx];
+	if (tile_raw >= BLOCK_E) {
+		const int sub = tile_raw - BLOCK_E;
+		return (sub >= 0 && sub < static_cast<int>(lower_subs.size())) ? (lower_subs[sub] + 18) : 18;
+	}
+	if (tile_raw >= BLOCK_D) return (tile_raw - BLOCK_D) / BLOCK_D_STRIDE + 6;
+	if (tile_raw >= BLOCK_C) return (tile_raw - BLOCK_C) / BLOCK_C_STRIDE + 3;
+	return tile_raw / BLOCK_B_STRIDE;
+}
+
+int RaycastView::GetUpperTileIndex(int x, int y, const std::vector<uint8_t>& upper_subs) const {
+	const auto& upper_data = Game_Map::GetMapDataUp();
+	const int idx = y * map_w + x;
+	if (idx < 0 || idx >= static_cast<int>(upper_data.size())) return 0;
+	const int tile_raw = upper_data[idx];
+	if (tile_raw < BLOCK_F || tile_raw >= BLOCK_F_END) return 0;
+	const int sub = tile_raw - BLOCK_F;
+	return (sub >= 0 && sub < static_cast<int>(upper_subs.size())) ? upper_subs[sub] : 0;
+}
+
+float RaycastView::ComputeCameraZ() const {
+	if (camera_mode == CameraMode::Manual) {
+		float base = 0.0f;
+		if (manual_z_relative) {
+			if (const CellData* c = GetCell(static_cast<int>(std::floor(cam_x)), static_cast<int>(std::floor(cam_y)))) {
+				base = c->floor_h;
+			}
+		}
+		return base + manual_z;
+	}
+
+	auto& player = *Main_Data::game_player;
+	float base_h = 0.0f;
+	if (const CellData* c = GetCell(player.GetX(), player.GetY())) {
+		base_h = c->floor_h;
+	}
+	float elev_px = static_cast<float>(player.GetJumpHeight());
+	if (player.InAirship()) {
+		if (auto* airship = Game_Map::GetVehicle(Game_Vehicle::Airship)) {
+			elev_px += static_cast<float>(airship->GetAltitude()) * kFlightElevationMult;
+		}
+	}
+	float z = base_h + eye_height + (elev_px * kZScaleFactor) / kTileSizeF;
+	if (third_person && third_person_cam_offset > 0.0f && third_person_dist > 0.0f) {
+		z += kThirdPersonCamZBoost * (third_person_cam_offset / third_person_dist);
+	}
+	return z;
+}
+
+float RaycastView::ComputeHorizonY(int screen_h) const {
+	const float plane_len = std::tan(fov_rad * 0.5f);
+	const float focal = (static_cast<float>(Player::screen_width) * 0.5f) / plane_len;
+	return static_cast<float>(screen_h) * 0.5f + std::tan(pitch_rad) * focal;
+}
+
+float RaycastView::ComputeThirdPersonOffset(float origin_x, float origin_y, float angle) const {
+	if (third_person_dist <= 0.0f) return 0.0f;
+	const bool loop_h = Game_Map::LoopHorizontal();
+	const bool loop_v = Game_Map::LoopVertical();
+	if (!loop_h && (origin_x < 0.0f || origin_x >= static_cast<float>(map_w))) return 0.0f;
+	if (!loop_v && (origin_y < 0.0f || origin_y >= static_cast<float>(map_h))) return 0.0f;
+
+	const float base_eye = ComputeCameraZ();
+	const float ray_dir_x = -std::cos(angle);
+	const float ray_dir_y = -std::sin(angle);
+	const float delta_dist_x = (ray_dir_x == 0.0f) ? 1e30f : std::fabs(1.0f / ray_dir_x);
+	const float delta_dist_y = (ray_dir_y == 0.0f) ? 1e30f : std::fabs(1.0f / ray_dir_y);
+
+	auto is_solid = [&](int mx, int my) {
+		const CellData* c = GetCell(mx, my);
+		if (!c || c->solid_top >= base_eye - 0.1f) return true;
+		if (const WallEvent* we = GetWallEventAt(mx, my)) {
+			if (we->kind == WallEventKind::SolidTile || we->kind == WallEventKind::SolidSprite) return true;
+		}
+		return false;
+		};
+
+	auto cast_back_ray = [&](float sx, float sy) {
+		int map_x = static_cast<int>(std::floor(sx));
+		int map_y = static_cast<int>(std::floor(sy));
+		int step_x = (ray_dir_x < 0.0f) ? -1 : 1;
+		int step_y = (ray_dir_y < 0.0f) ? -1 : 1;
+		float side_dist_x = (ray_dir_x < 0.0f) ? (sx - map_x) * delta_dist_x : (map_x + 1.0f - sx) * delta_dist_x;
+		float side_dist_y = (ray_dir_y < 0.0f) ? (sy - map_y) * delta_dist_y : (map_y + 1.0f - sy) * delta_dist_y;
+
+		while (true) {
+			float hit_dist;
+			if (side_dist_x < side_dist_y) {
+				hit_dist = side_dist_x;
+				side_dist_x += delta_dist_x;
+				map_x += step_x;
+			}
+			else {
+				hit_dist = side_dist_y;
+				side_dist_y += delta_dist_y;
+				map_y += step_y;
+			}
+			if (hit_dist >= third_person_dist) return third_person_dist;
+			if (is_solid(map_x, map_y)) return std::max(0.0f, hit_dist - kThirdPersonWallMargin);
+		}
+		};
+
+	float dist = cast_back_ray(origin_x, origin_y);
+	const float perp_x = -ray_dir_y;
+	const float perp_y = ray_dir_x;
+	for (float side_sign : { -1.0f, 1.0f }) {
+		float sx = origin_x + perp_x * (kThirdPersonSideRayOffset * side_sign);
+		float sy = origin_y + perp_y * (kThirdPersonSideRayOffset * side_sign);
+		if (loop_h) sx = WrapCoord(sx, map_w);
+		if (loop_v) sy = WrapCoord(sy, map_h);
+		if (!is_solid(static_cast<int>(std::floor(sx)), static_cast<int>(std::floor(sy)))) {
+			dist = std::min(dist, cast_back_ray(sx, sy));
+		}
+	}
+	return dist;
+}
+
 void RaycastView::EnsureSurface() {
 	const int w = Player::screen_width;
 	const int h = Player::screen_height;
 	if (!surface || surface->GetWidth() != w || surface->GetHeight() != h) {
 		surface = Bitmap::Create(w, h, true);
-		z_buffer.assign(w, kMaxRayDist);
+		col_spans.assign(w * kMaxColSpans, {});
+		col_span_counts.assign(w, 0);
+		inv_denom_table.assign(h, 0.0f);
 	}
 }
 
 void RaycastView::RebuildMapData() {
 	cached_map_id = Game_Map::GetMapId();
 	cached_chipset_id = Game_Map::GetChipset();
+	cached_anim_c = -1;
+	cached_anim_ab = -1;
 	map_w = Game_Map::GetTilesX();
 	map_h = Game_Map::GetTilesY();
 
 	floor_wall_cache.clear();
 	upper_cache.clear();
+	chipset_lower_cache.clear();
+	chipset_upper_cache.clear();
+	for (auto& rule : composite_rules) {
+		rule.texture.reset();
+	}
 
 	const int total = map_w * map_h;
-	grid.assign(total, 0);
 	upper_visited.assign(total, 0);
 	visit_stamp = 1;
-
-	for (int y = 0; y < map_h; ++y) {
-		for (int x = 0; x < map_w; ++x) {
-			grid[y * map_w + x] = Game_Map::GetTerrainTag(x, y) - 1;
-		}
-	}
 
 	wall_events.clear();
 	wall_event_grid.assign(total, -1);
 
+	RebuildCellHeights();
+
 	auto& player = *Main_Data::game_player;
-	cam_x = player.GetX() + 0.5f;
-	cam_y = player.GetY() + 0.5f;
+	player_x = player.GetX() + 0.5f;
+	player_y = player.GetY() + 0.5f;
+	cam_x = player_x;
+	cam_y = player_y;
 	sky_cam_x = cam_x;
 	sky_cam_y = cam_y;
 	cam_angle = DirectionToAngle(player.GetDirection());
+	third_person_cam_offset = 0.0f;
+
+	was_pan_locked = player.IsPanLocked();
+	last_pan_x = player.GetPanX();
+	last_pan_y = player.GetPanY();
+	locked_cam_x = cam_x;
+	locked_cam_y = cam_y;
+}
+
+void RaycastView::RebuildCellHeights() {
+	const int total = map_w * map_h;
+	cells.assign(total, {});
+	shifted_upper_cells.clear();
+	composite_instances.clear();
+
+	const auto lower_subs = Game_Map::GetTilesLayer(0);
+	const auto upper_subs = Game_Map::GetTilesLayer(1);
+
+	for (int y = 0; y < map_h; ++y) {
+		for (int x = 0; x < map_w; ++x) {
+			CellData cell;
+			const int tag_id = Game_Map::GetTerrainTag(x, y);
+			const int legacy_idx = tag_id - 1;
+			cell.lower_idx = GetLowerTileIndex(x, y, lower_subs);
+			cell.upper_idx = GetUpperTileIndex(x, y, upper_subs);
+
+			if (auto it = terrain_heights.find(tag_id); it != terrain_heights.end()) {
+				cell.floor_h = it->second;
+			}
+			else if (legacy_idx == kLegacyWallTerrainIdx) {
+				cell.floor_h = 1.0f;
+			}
+			else if (legacy_idx == kLegacySkipTerrainIdx) {
+				cell.floor_h = default_height;
+				cell.skip_wall = true;
+			}
+			else {
+				cell.floor_h = default_height;
+			}
+
+			if (auto it = lower_tile_rules.find(cell.lower_idx); it != lower_tile_rules.end()) {
+				const auto& rule = it->second;
+				if (rule.has_height) cell.floor_h = rule.height;
+				if (rule.side_tile >= 0) cell.side_tile_idx = rule.side_tile;
+				if (rule.skip_wall) cell.skip_wall = true;
+			}
+
+			if (has_heightmap_grid) {
+				const int gy = y - heightmap_grid_oy;
+				const int gx = x - heightmap_grid_ox;
+				if (gy >= 0 && gy < static_cast<int>(heightmap_grid.size())) {
+					const auto& row = heightmap_grid[gy];
+					if (gx >= 0 && gx < static_cast<int>(row.size())) {
+						cell.floor_h = row[gx];
+					}
+				}
+			}
+
+			if (auto it = tile_overrides.find(MakeCellKey(x, y)); it != tile_overrides.end()) {
+				const auto& ov = it->second;
+				if (ov.has_height) cell.floor_h = ov.height;
+				if (ov.side_tile >= 0) cell.side_tile_idx = ov.side_tile;
+				if (ov.skip_wall) cell.skip_wall = true;
+			}
+
+			cell.solid_top = cell.floor_h;
+
+			if (cell.upper_idx > 0) {
+				const bool overhead = IsUpperTileOverhead(x, y, map_w, map_h, upper_subs);
+				auto uit = upper_tile_rules.find(cell.upper_idx);
+				if (uit != upper_tile_rules.end()) {
+					const auto& ur = uit->second;
+					if (ur.mode == UpperTileMode::Extrude) {
+						cell.has_extrude = true;
+						cell.extrude_top = (ur.z_relative ? cell.floor_h : 0.0f) + ur.z + ur.height;
+						// Actual solid_top is finalized in RefreshCellTextures once we know upper_opaque
+						cell.solid_top = std::max(cell.floor_h, cell.extrude_top);
+					}
+					else if (ur.mode == UpperTileMode::Ceiling) {
+						cell.has_ceiling = true;
+						cell.ceil_z = (ur.z_relative ? cell.floor_h : 0.0f) + ur.z;
+					}
+					else if (ur.mode == UpperTileMode::WallHang) {
+						cell.has_wall_hang = true;
+						cell.wall_hang_z = ur.z;
+						cell.wall_hang_z_rel = ur.z_relative;
+						cell.wall_hang_h = ur.height;
+						cell.wall_hang_repeat = ur.repeat;
+						cell.wall_hang_faces = ur.face_mask;
+					}
+					else if (ur.mode == UpperTileMode::FloorFlat) {
+						cell.has_floor_flat = true;
+						cell.floor_flat_z = ur.z;
+						cell.floor_flat_z_rel = ur.z_relative;
+					}
+					else if (ur.mode == UpperTileMode::Auto && overhead) {
+						cell.has_ceiling = true;
+						cell.ceil_z = cell.floor_h + 1.0f;
+					}
+					else if (ur.mode == UpperTileMode::Billboard || ur.mode == UpperTileMode::Auto) {
+						cell.has_upper_bb = true;
+					}
+				}
+				else {
+					if (overhead) {
+						cell.has_ceiling = true;
+						cell.ceil_z = cell.floor_h + 1.0f;
+					}
+					else {
+						cell.has_upper_bb = true;
+					}
+				}
+			}
+
+			cells[y * map_w + x] = cell;
+		}
+	}
+
+	// Match multi-tile composite matrices (largest footprint first)
+	if (!composite_rules.empty() && map_w > 0 && map_h > 0) {
+		const bool loop_h = Game_Map::LoopHorizontal();
+		const bool loop_v = Game_Map::LoopVertical();
+
+		std::vector<size_t> order(composite_rules.size());
+		for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+		std::stable_sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+			return composite_rules[a].rows * composite_rules[a].cols >
+				composite_rules[b].rows * composite_rules[b].cols;
+			});
+
+		std::vector<uint8_t> consumed(total, 0);
+
+		for (size_t rule_idx : order) {
+			const CompositeRule& rule = composite_rules[rule_idx];
+			if (rule.cols > map_w || rule.rows > map_h) continue;
+
+			const int y_end = loop_v ? map_h : (map_h - rule.rows + 1);
+			const int x_end = loop_h ? map_w : (map_w - rule.cols + 1);
+
+			for (int y = 0; y < y_end; ++y) {
+				for (int x = 0; x < x_end; ++x) {
+					bool match = true;
+					for (int r = 0; r < rule.rows && match; ++r) {
+						const int cy = WrapCellY(y + r);
+						for (int c = 0; c < rule.cols; ++c) {
+							const int expected = rule.tiles[r * rule.cols + c];
+							if (expected == -1) continue;
+							const int cx = WrapCellX(x + c);
+							const int cidx = cy * map_w + cx;
+							if (consumed[cidx] || cells[cidx].upper_idx != expected) {
+								match = false;
+								break;
+							}
+						}
+					}
+					if (!match) continue;
+
+					for (int r = 0; r < rule.rows; ++r) {
+						const int cy = WrapCellY(y + r);
+						for (int c = 0; c < rule.cols; ++c) {
+							const int expected = rule.tiles[r * rule.cols + c];
+							if (expected <= 0) continue;
+							const int cx = WrapCellX(x + c);
+							const int cidx = cy * map_w + cx;
+							consumed[cidx] = 1;
+							CellData& cell = cells[cidx];
+							cell.has_upper_bb = false;
+							cell.has_extrude = false;
+							cell.has_ceiling = false;
+							cell.has_wall_hang = false;
+							cell.has_floor_flat = false;
+							cell.solid_top = cell.floor_h;
+						}
+					}
+
+					float wx = static_cast<float>(x) + static_cast<float>(rule.cols) * 0.5f + rule.shift_x;
+					float wy = rule.anchor_bottom
+						? (static_cast<float>(y) + static_cast<float>(rule.rows) - 0.5f + rule.shift_y)
+						: (static_cast<float>(y) + static_cast<float>(rule.rows) * 0.5f + rule.shift_y);
+					if (loop_h) wx = WrapCoord(wx, map_w);
+					if (loop_v) wy = WrapCoord(wy, map_h);
+
+					const int anchor_x = WrapCellX(static_cast<int>(std::floor(wx)));
+					const int anchor_y = WrapCellY(static_cast<int>(std::floor(wy)));
+					composite_instances.push_back({ rule_idx, wx, wy, anchor_x, anchor_y });
+				}
+			}
+		}
+	}
+
+	// Build shifted_upper_cells after composites so consumed tiles aren't re-emitted
+	for (int y = 0; y < map_h; ++y) {
+		for (int x = 0; x < map_w; ++x) {
+			const CellData& cell = cells[y * map_w + x];
+			if (!cell.has_upper_bb) continue;
+			auto uit = upper_tile_rules.find(cell.upper_idx);
+			if (uit != upper_tile_rules.end() && (uit->second.shift_x != 0.0f || uit->second.shift_y != 0.0f)) {
+				shifted_upper_cells.push_back({ x, y, cell.upper_idx });
+			}
+		}
+	}
+
+	cells_dirty = false;
+	textures_dirty = true;
+}
+
+void RaycastView::RefreshCellTextures(Scene_Map& scene) {
+	for (int y = 0; y < map_h; ++y) {
+		for (int x = 0; x < map_w; ++x) {
+			CellData& cell = cells[y * map_w + x];
+
+			if (BitmapRef ltex = GetTileTexture(scene, x, y, 0); ltex && ltex->bpp() == 4) {
+				cell.lower_px = static_cast<const uint32_t*>(ltex->pixels());
+				cell.lower_stride = ltex->pitch() / static_cast<int>(sizeof(uint32_t));
+			}
+			else {
+				cell.lower_px = nullptr;
+				cell.lower_stride = 0;
+			}
+
+			if (cell.side_tile_idx >= 0) {
+				if (BitmapRef stex = GetChipsetLowerTexture(cell.side_tile_idx); stex && stex->bpp() == 4) {
+					cell.side_px = static_cast<const uint32_t*>(stex->pixels());
+					cell.side_stride = stex->pitch() / static_cast<int>(sizeof(uint32_t));
+				}
+				else {
+					cell.side_px = cell.lower_px;
+					cell.side_stride = cell.lower_stride;
+				}
+			}
+			else {
+				cell.side_px = cell.lower_px;
+				cell.side_stride = cell.lower_stride;
+			}
+
+			const bool needs_upper_tex = cell.upper_idx > 0 &&
+				(cell.has_extrude || cell.has_ceiling || cell.has_wall_hang || cell.has_floor_flat);
+			if (needs_upper_tex) {
+				if (BitmapRef utex = GetTileTexture(scene, x, y, 1); utex && utex->bpp() == 4) {
+					cell.upper_px = static_cast<const uint32_t*>(utex->pixels());
+					cell.upper_stride = utex->pitch() / static_cast<int>(sizeof(uint32_t));
+					cell.upper_opaque = IsBitmapFullyOpaque(*utex);
+				}
+				else {
+					cell.upper_px = nullptr;
+					cell.upper_stride = 0;
+					cell.upper_opaque = false;
+				}
+			}
+			else {
+				cell.upper_px = nullptr;
+				cell.upper_stride = 0;
+				cell.upper_opaque = true;
+			}
+
+			// Non-opaque extruded tiles keep solid_top at floor_h so walls/floors behind holes stay visible
+			if (cell.has_extrude) {
+				cell.solid_top = cell.upper_opaque ? std::max(cell.floor_h, cell.extrude_top) : cell.floor_h;
+			}
+			else {
+				cell.solid_top = cell.floor_h;
+			}
+		}
+	}
+	textures_dirty = false;
 }
 
 void RaycastView::SyncCamera() {
-	auto& player = *Main_Data::game_player;
 	const bool loop_h = Game_Map::LoopHorizontal();
 	const bool loop_v = Game_Map::LoopVertical();
 	const float prev_x = cam_x;
 	const float prev_y = cam_y;
+
+	if (camera_mode == CameraMode::Manual) {
+		cam_x = manual_x;
+		cam_y = manual_y;
+		cam_angle = manual_angle_rad;
+		third_person_cam_offset = 0.0f;
+
+		if (loop_h) cam_x = WrapCoord(cam_x, map_w);
+		else if (map_w > 0) cam_x = Utils::Clamp(cam_x, 0.05f, static_cast<float>(map_w) - 0.05f);
+		if (loop_v) cam_y = WrapCoord(cam_y, map_h);
+		else if (map_h > 0) cam_y = Utils::Clamp(cam_y, 0.05f, static_cast<float>(map_h) - 0.05f);
+
+		sky_cam_x += static_cast<double>(ShortestLinearDelta(prev_x, cam_x, loop_h, map_w));
+		sky_cam_y += static_cast<double>(ShortestLinearDelta(prev_y, cam_y, loop_v, map_h));
+		return;
+	}
+
+	auto& player = *Main_Data::game_player;
 
 	if (move_type == kMoveTypeFree) {
 		UpdateFreeMovement();
@@ -548,26 +1280,63 @@ void RaycastView::SyncCamera() {
 		const float target_x = player.GetX() + 0.5f;
 		const float target_y = player.GetY() + 0.5f;
 		const float target_angle = DirectionToAngle(player.GetDirection());
-
 		const int wait = player.raycast_wait;
 		if (wait > 0) {
 			const float inv = 1.0f / static_cast<float>(wait);
-			cam_x += ShortestLinearDelta(cam_x, target_x, loop_h, map_w) * inv;
-			cam_y += ShortestLinearDelta(cam_y, target_y, loop_v, map_h) * inv;
-			if (loop_h) {
-				cam_x = WrapCoord(cam_x, map_w);
-			}
-			if (loop_v) {
-				cam_y = WrapCoord(cam_y, map_h);
-			}
+			player_x += ShortestLinearDelta(player_x, target_x, loop_h, map_w) * inv;
+			player_y += ShortestLinearDelta(player_y, target_y, loop_v, map_h) * inv;
+			if (loop_h) player_x = WrapCoord(player_x, map_w);
+			if (loop_v) player_y = WrapCoord(player_y, map_h);
 			cam_angle = NormalizeAngle(cam_angle + ShortestAngleDelta(cam_angle, target_angle) * inv);
 		}
 		else {
-			cam_x = target_x;
-			cam_y = target_y;
+			player_x = target_x;
+			player_y = target_y;
 			cam_angle = target_angle;
 		}
 	}
+
+	const int cur_pan_x = player.GetPanX();
+	const int cur_pan_y = player.GetPanY();
+	const bool pan_locked = player.IsPanLocked();
+
+	if (pan_locked) {
+		if (!was_pan_locked) {
+			locked_cam_x = cam_x;
+			locked_cam_y = cam_y;
+		}
+		else {
+			locked_cam_x += static_cast<float>(last_pan_x - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
+			locked_cam_y += static_cast<float>(last_pan_y - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
+		}
+		cam_x = locked_cam_x;
+		cam_y = locked_cam_y;
+	}
+	else {
+		const float pan_off_x = static_cast<float>(Game_Player::GetDefaultPanX() - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
+		const float pan_off_y = static_cast<float>(Game_Player::GetDefaultPanY() - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
+		cam_x = player_x + pan_off_x;
+		cam_y = player_y + pan_off_y;
+
+		if (third_person) {
+			const float back_dist = ComputeThirdPersonOffset(cam_x, cam_y, cam_angle);
+			cam_x -= std::cos(cam_angle) * back_dist;
+			cam_y -= std::sin(cam_angle) * back_dist;
+			third_person_cam_offset = back_dist;
+		}
+		else {
+			third_person_cam_offset = 0.0f;
+		}
+	}
+
+	if (loop_h) cam_x = WrapCoord(cam_x, map_w);
+	else if (map_w > 0) cam_x = Utils::Clamp(cam_x, 0.05f, static_cast<float>(map_w) - 0.05f);
+	if (loop_v) cam_y = WrapCoord(cam_y, map_h);
+	else if (map_h > 0) cam_y = Utils::Clamp(cam_y, 0.05f, static_cast<float>(map_h) - 0.05f);
+
+	was_pan_locked = pan_locked;
+	last_pan_x = cur_pan_x;
+	last_pan_y = cur_pan_y;
 
 	sky_cam_x += static_cast<double>(ShortestLinearDelta(prev_x, cam_x, loop_h, map_w));
 	sky_cam_y += static_cast<double>(ShortestLinearDelta(prev_y, cam_y, loop_v, map_h));
@@ -578,31 +1347,23 @@ void RaycastView::UpdateFreeMovement() {
 	const bool loop_h = Game_Map::LoopHorizontal();
 	const bool loop_v = Game_Map::LoopVertical();
 
-	if (loop_h) {
-		cam_x = WrapCoord(cam_x, map_w);
-	}
-	if (loop_v) {
-		cam_y = WrapCoord(cam_y, map_h);
-	}
+	if (loop_h) player_x = WrapCoord(player_x, map_w);
+	if (loop_v) player_y = WrapCoord(player_y, map_h);
 
-	const int cam_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(cam_x))) : static_cast<int>(std::floor(cam_x));
-	const int cam_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(cam_y))) : static_cast<int>(std::floor(cam_y));
+	const int cam_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(player_x))) : static_cast<int>(std::floor(player_x));
+	const int cam_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(player_y))) : static_cast<int>(std::floor(player_y));
 
 	if (!player.raycast_can_move) {
-		if (player.IsMoving()) {
-			cam_x = static_cast<float>(player.GetSpriteX()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
-			cam_y = static_cast<float>(player.GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
+		if (player.IsMoving() || player.IsJumping()) {
+			player_x = static_cast<float>(player.GetSpriteX()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
+			player_y = static_cast<float>(player.GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
 		}
 		else if (cam_tx != player.GetX() || cam_ty != player.GetY()) {
-			cam_x = player.GetX() + 0.5f;
-			cam_y = player.GetY() + 0.5f;
+			player_x = player.GetX() + 0.5f;
+			player_y = player.GetY() + 0.5f;
 		}
-		if (loop_h) {
-			cam_x = WrapCoord(cam_x, map_w);
-		}
-		if (loop_v) {
-			cam_y = WrapCoord(cam_y, map_h);
-		}
+		if (loop_h) player_x = WrapCoord(player_x, map_w);
+		if (loop_v) player_y = WrapCoord(player_y, map_h);
 		if (AngleToDirection(cam_angle) != player.GetDirection()) {
 			cam_angle = DirectionToAngle(player.GetDirection());
 		}
@@ -610,8 +1371,8 @@ void RaycastView::UpdateFreeMovement() {
 	}
 
 	if (cam_tx != player.GetX() || cam_ty != player.GetY()) {
-		cam_x = player.GetX() + 0.5f;
-		cam_y = player.GetY() + 0.5f;
+		player_x = player.GetX() + 0.5f;
+		player_y = player.GetY() + 0.5f;
 	}
 	if (AngleToDirection(cam_angle) != player.GetDirection()) {
 		cam_angle = DirectionToAngle(player.GetDirection());
@@ -620,65 +1381,84 @@ void RaycastView::UpdateFreeMovement() {
 	const int speed_idx = Utils::Clamp(player.GetMoveSpeed(), 1, 6) - 1;
 	const float move_speed = kFreeMoveSpeeds[speed_idx];
 	const float turn_speed = kFreeTurnSpeeds[speed_idx];
-
 	const float step_x = std::cos(cam_angle) * move_speed;
 	const float step_y = std::sin(cam_angle) * move_speed;
 
 	const bool orig_through = player.GetThrough();
 	player.SetThrough((Player::debug_flag && Input::IsPressed(Input::DEBUG_THROUGH)) || orig_through);
 
-	bool abort_movement = false;
-	auto try_move = [&](float dx, float dy, int bump_dir) {
-		if (abort_movement) {
-			return;
+	const CellData* cur_cell = GetCell(player.GetX(), player.GetY());
+	const float cur_h = cur_cell ? cur_cell->floor_h : 0.0f;
+
+	auto is_wall_tile = [&](int rx, int ry) {
+		const CellData* c = GetCell(rx, ry);
+		if (!c || c->floor_h - cur_h > 0.45f || c->has_extrude) return true;
+		if (const WallEvent* we = GetWallEventAt(rx, ry)) {
+			if (we->kind == WallEventKind::SolidTile || we->kind == WallEventKind::SolidSprite) return true;
 		}
+		return false;
+		};
 
-		const int cur_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(cam_x))) : static_cast<int>(std::floor(cam_x));
-		const int cur_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(cam_y))) : static_cast<int>(std::floor(cam_y));
-		const float next_x = cam_x + dx;
-		const float next_y = cam_y + dy;
-		const int next_tx = static_cast<int>(std::floor(next_x));
-		const int next_ty = static_cast<int>(std::floor(next_y));
+	bool abort_movement = false;
+	bool any_moved = false;
+	auto try_move = [&](float dx, float dy, int bump_dir) {
+		if (abort_movement) return;
 
-		auto can_enter = [&](int tx, int ty) {
+		const int cur_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(player_x))) : static_cast<int>(std::floor(player_x));
+		const int cur_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(player_y))) : static_cast<int>(std::floor(player_y));
+		const float next_x = player_x + dx;
+		const float next_y = player_y + dy;
+
+		auto can_enter = [&](float cand_x, float cand_y) {
+			const int tx = static_cast<int>(std::floor(cand_x));
+			const int ty = static_cast<int>(std::floor(cand_y));
 			const int rtx = loop_h ? Game_Map::RoundX(tx) : tx;
 			const int rty = loop_v ? Game_Map::RoundY(ty) : ty;
-			if (!Game_Map::IsValid(rtx, rty)) {
-				return false;
+			if (!Game_Map::IsValid(rtx, rty)) return false;
+
+			if (!player.GetThrough() && !player.IsFlying()) {
+				for (float sx : { -1.0f, 1.0f }) {
+					for (float sy : { -1.0f, 1.0f }) {
+						const int old_cx = static_cast<int>(std::floor(player_x + sx * kPlayerRadius));
+						const int old_cy = static_cast<int>(std::floor(player_y + sy * kPlayerRadius));
+						const int new_cx = static_cast<int>(std::floor(cand_x + sx * kPlayerRadius));
+						const int new_cy = static_cast<int>(std::floor(cand_y + sy * kPlayerRadius));
+						if (new_cx != old_cx || new_cy != old_cy) {
+							const int rx = loop_h ? Game_Map::RoundX(new_cx) : new_cx;
+							const int ry = loop_v ? Game_Map::RoundY(new_cy) : new_cy;
+							if ((rx != cur_tx || ry != cur_ty) && is_wall_tile(rx, ry)) return false;
+						}
+					}
+				}
 			}
-			if (rtx == cur_tx && rty == cur_ty) {
-				return true;
-			}
-			// Pass unrounded tx/ty so MakeWay infers the true direction across looping seams.
+
+			if (rtx == cur_tx && rty == cur_ty) return true;
 			return player.MakeWay(cur_tx, cur_ty, tx, ty);
 			};
 
 		bool moved = false;
-		if (can_enter(next_tx, next_ty)) {
-			cam_x = next_x;
-			cam_y = next_y;
+		if (can_enter(next_x, next_y)) {
+			player_x = next_x;
+			player_y = next_y;
 			moved = true;
 		}
 		else {
-			if (can_enter(next_tx, cur_ty)) {
-				cam_x = next_x;
+			if (can_enter(next_x, player_y)) {
+				player_x = next_x;
 				moved = true;
 			}
-			if (can_enter(cur_tx, next_ty)) {
-				cam_y = next_y;
+			if (can_enter(player_x, next_y)) {
+				player_y = next_y;
 				moved = true;
 			}
 		}
 
-		if (loop_h) {
-			cam_x = WrapCoord(cam_x, map_w);
-		}
-		if (loop_v) {
-			cam_y = WrapCoord(cam_y, map_h);
-		}
+		if (moved) any_moved = true;
+		if (loop_h) player_x = WrapCoord(player_x, map_w);
+		if (loop_v) player_y = WrapCoord(player_y, map_h);
 
-		const int new_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(cam_x))) : static_cast<int>(std::floor(cam_x));
-		const int new_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(cam_y))) : static_cast<int>(std::floor(cam_y));
+		const int new_tx = loop_h ? Game_Map::RoundX(static_cast<int>(std::floor(player_x))) : static_cast<int>(std::floor(player_x));
+		const int new_ty = loop_v ? Game_Map::RoundY(static_cast<int>(std::floor(player_y))) : static_cast<int>(std::floor(player_y));
 		const bool changed_tile = (new_tx != cur_tx || new_ty != cur_ty);
 
 		player.SetX(new_tx);
@@ -686,9 +1466,7 @@ void RaycastView::UpdateFreeMovement() {
 
 		if (changed_tile) {
 			player.CheckEventTriggerHere({ lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision }, false);
-			if (ApplyFreeStepEffects(player)) {
-				abort_movement = true;
-			}
+			if (ApplyFreeStepEffects(player)) abort_movement = true;
 		}
 		else if (!moved) {
 			const int front_x = Game_Map::XwithDirection(player.GetX(), bump_dir);
@@ -700,12 +1478,8 @@ void RaycastView::UpdateFreeMovement() {
 		};
 
 	const int cur_dir = player.GetDirection();
-	if (Input::IsPressed(Input::UP)) {
-		try_move(step_x, step_y, cur_dir);
-	}
-	if (Input::IsPressed(Input::DOWN)) {
-		try_move(-step_x, -step_y, (cur_dir + 2) % 4);
-	}
+	if (Input::IsPressed(Input::UP)) try_move(step_x, step_y, cur_dir);
+	if (Input::IsPressed(Input::DOWN)) try_move(-step_x, -step_y, (cur_dir + 2) % 4);
 
 	const bool strafing = Input::IsPressed(Input::SHIFT);
 	if (Input::IsPressed(Input::LEFT)) {
@@ -715,9 +1489,7 @@ void RaycastView::UpdateFreeMovement() {
 		else if (!abort_movement) {
 			cam_angle = NormalizeAngle(cam_angle - turn_speed);
 			const int dir = AngleToDirection(cam_angle);
-			if (!player.IsFacingLocked()) {
-				player.SetFacing(dir);
-			}
+			if (!player.IsFacingLocked()) player.SetFacing(dir);
 			player.SetDirection(dir);
 		}
 	}
@@ -728,55 +1500,59 @@ void RaycastView::UpdateFreeMovement() {
 		else if (!abort_movement) {
 			cam_angle = NormalizeAngle(cam_angle + turn_speed);
 			const int dir = AngleToDirection(cam_angle);
-			if (!player.IsFacingLocked()) {
-				player.SetFacing(dir);
-			}
+			if (!player.IsFacingLocked()) player.SetFacing(dir);
 			player.SetDirection(dir);
 		}
 	}
 
+	if (any_moved) player.SetStopCount(-1);
 	player.SetThrough(orig_through);
 }
 
 void RaycastView::Update() {
 	auto scene_base = Scene::Find(Scene::Map);
-	if (!scene_base) {
-		return;
-	}
+	if (!scene_base) return;
 	auto& scene = static_cast<Scene_Map&>(*scene_base);
 
 	EnsureSurface();
-	if (surface->bpp() != 4) {
-		return;
-	}
+	if (surface->bpp() != 4) return;
 
 	if (cached_map_id != Game_Map::GetMapId() || cached_chipset_id != Game_Map::GetChipset()) {
 		RebuildMapData();
 	}
+	else if (cells_dirty) {
+		RebuildCellHeights();
+	}
 
-	// Rebuild wall events each frame so moving, cloned, destroyed, or page-switched events stay current.
+	const uint32_t frames = Main_Data::game_system ? static_cast<uint32_t>(Main_Data::game_system->GetFrameCounter()) : 0u;
+	const int anim_c = static_cast<int>((frames / 6) % 4);
+	const int anim_speed = std::max(1, Game_Map::GetAnimationSpeed());
+	int anim_ab = static_cast<int>(frames / anim_speed);
+	if (Game_Map::GetAnimationType()) {
+		anim_ab %= 3;
+	}
+	else {
+		anim_ab %= 4;
+		if (anim_ab == 3) anim_ab = 1;
+	}
+	if (textures_dirty || anim_c != cached_anim_c || anim_ab != cached_anim_ab) {
+		cached_anim_c = anim_c;
+		cached_anim_ab = anim_ab;
+		RefreshCellTextures(scene);
+	}
+
 	wall_events.clear();
 	wall_event_grid.assign(map_w * map_h, -1);
 	const bool loop_h = Game_Map::LoopHorizontal();
 	const bool loop_v = Game_Map::LoopVertical();
 	for (auto& ev : Game_Map::GetEvents()) {
-		if (!ev.IsActive() || !ev.GetActivePage()) {
-			continue;
-		}
+		if (!ev.IsActive() || !ev.GetActivePage()) continue;
 		WallEventKind kind;
 		const auto name = ev.GetName();
-		if (name == "[WALL]") {
-			kind = WallEventKind::SolidTile;
-		}
-		else if (name == "[WALL_D]") {
-			kind = WallEventKind::Door;
-		}
-		else if (name == "[WALL_S]") {
-			kind = WallEventKind::SolidSprite;
-		}
-		else {
-			continue;
-		}
+		if (name == "[WALL]") kind = WallEventKind::SolidTile;
+		else if (name == "[WALL_D]") kind = WallEventKind::Door;
+		else if (name == "[WALL_S]") kind = WallEventKind::SolidSprite;
+		else continue;
 
 		const int ex = loop_h ? Game_Map::RoundX(ev.GetX()) : ev.GetX();
 		const int ey = loop_v ? Game_Map::RoundY(ev.GetY()) : ev.GetY();
@@ -793,66 +1569,184 @@ void RaycastView::Update() {
 	RenderScene(scene);
 }
 
-int RaycastView::GetCell(int x, int y) const {
-	if (Game_Map::LoopHorizontal()) {
-		x = Game_Map::RoundX(x);
-	}
-	if (Game_Map::LoopVertical()) {
-		y = Game_Map::RoundY(y);
-	}
-	if (x < 0 || x >= map_w || y < 0 || y >= map_h) {
-		return -1;
-	}
-	return grid[y * map_w + x];
-}
-
 const RaycastView::WallEvent* RaycastView::GetWallEventAt(int x, int y) const {
-	if (Game_Map::LoopHorizontal()) {
-		x = Game_Map::RoundX(x);
-	}
-	if (Game_Map::LoopVertical()) {
-		y = Game_Map::RoundY(y);
-	}
-	if (x < 0 || x >= map_w || y < 0 || y >= map_h) {
-		return nullptr;
-	}
-	const int idx = wall_event_grid[y * map_w + x];
-	if (idx < 0) {
-		return nullptr;
-	}
+	if (!IsValidCell(x, y)) return nullptr;
+	const int idx = wall_event_grid[WrapCellY(y) * map_w + WrapCellX(x)];
+	if (idx < 0) return nullptr;
 	const auto& we = wall_events[idx];
 	auto* ev = Game_Map::GetEvent(we.event_id);
-	if (!ev || !ev->IsActive() || !ev->GetActivePage()) {
-		return nullptr;
-	}
+	if (!ev || !ev->IsActive() || !ev->GetActivePage()) return nullptr;
 	return &we;
 }
 
 BitmapRef RaycastView::GetTileTexture(Scene_Map& scene, int x, int y, int layer) {
-	if (Game_Map::LoopHorizontal()) {
-		x = Game_Map::RoundX(x);
-	}
-	if (Game_Map::LoopVertical()) {
-		y = Game_Map::RoundY(y);
-	}
-	if (x < 0 || x >= map_w || y < 0 || y >= map_h) {
-		return nullptr;
-	}
-
-	const uint32_t key = scene.GetTileCacheKey(x, y, layer);
-	if (key == 0) {
-		return nullptr;
-	}
+	if (!IsValidCell(x, y)) return nullptr;
+	const int rx = WrapCellX(x);
+	const int ry = WrapCellY(y);
+	const uint32_t key = scene.GetTileCacheKey(rx, ry, layer);
+	if (key == 0) return nullptr;
 
 	auto& cache = (layer == 0) ? floor_wall_cache : upper_cache;
 	auto it = cache.find(key);
-	if (it != cache.end()) {
-		return it->second;
-	}
+	if (it != cache.end()) return it->second;
 
-	BitmapRef tex = scene.RenderTile(x, y, layer);
+	BitmapRef tex = scene.RenderTile(rx, ry, layer);
 	cache.emplace(key, tex);
 	return tex;
+}
+
+BitmapRef RaycastView::GetChipsetLowerTexture(int lower_idx) {
+	if (lower_idx < 0 || lower_idx >= 162) return nullptr;
+	if (auto it = chipset_lower_cache.find(lower_idx); it != chipset_lower_cache.end()) return it->second;
+	const auto name = Game_Map::GetChipsetName();
+	if (name.empty()) return nullptr;
+	BitmapRef chipset = Cache::Chipset(name);
+	if (!chipset || chipset->bpp() != 4) return nullptr;
+
+	int col = 0, row = 0;
+	if (lower_idx >= 18) {
+		const int id = lower_idx - 18;
+		if (id < 96) { col = 12 + id % 6; row = id / 6; }
+		else { col = 18 + (id - 96) % 6; row = (id - 96) / 6; }
+	}
+	else if (lower_idx >= 6) {
+		const int block = lower_idx - 6;
+		if (block < 4) { col = (block % 2) * 3; row = 8 + (block / 2) * 4; }
+		else { col = 6 + (block % 2) * 3; row = ((block - 4) / 2) * 4; }
+	}
+	else if (lower_idx >= 3) {
+		col = 3 + (lower_idx - 3); row = 4;
+	}
+	else {
+		col = (lower_idx == 1) ? 3 : 0; row = (lower_idx == 2) ? 4 : 0;
+	}
+
+	const Rect src_rect(col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+	if (src_rect.x + src_rect.width > chipset->GetWidth() || src_rect.y + src_rect.height > chipset->GetHeight()) return nullptr;
+
+	BitmapRef dst = Bitmap::Create(TILE_SIZE, TILE_SIZE, true);
+	dst->Clear();
+	dst->BlitFast(0, 0, *chipset, src_rect, Opacity::Opaque());
+	chipset_lower_cache.emplace(lower_idx, dst);
+	return dst;
+}
+
+BitmapRef RaycastView::GetChipsetUpperTexture(int upper_idx) {
+	if (upper_idx <= 0 || upper_idx >= 144) return nullptr;
+	if (auto it = chipset_upper_cache.find(upper_idx); it != chipset_upper_cache.end()) return it->second;
+	const auto name = Game_Map::GetChipsetName();
+	if (name.empty()) return nullptr;
+	BitmapRef chipset = Cache::Chipset(name);
+	if (!chipset || chipset->bpp() != 4) return nullptr;
+
+	int col = 0, row = 0;
+	if (upper_idx < 48) { col = 18 + upper_idx % 6; row = 8 + upper_idx / 6; }
+	else { col = 24 + (upper_idx - 48) % 6; row = (upper_idx - 48) / 6; }
+
+	const Rect src_rect(col * TILE_SIZE, row * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+	if (src_rect.x + src_rect.width > chipset->GetWidth() || src_rect.y + src_rect.height > chipset->GetHeight()) return nullptr;
+
+	BitmapRef dst = Bitmap::Create(TILE_SIZE, TILE_SIZE, true);
+	dst->Clear();
+	dst->BlitFast(0, 0, *chipset, src_rect, Opacity::Opaque());
+	chipset_upper_cache.emplace(upper_idx, dst);
+	return dst;
+}
+
+BitmapRef RaycastView::GetCompositeTexture(size_t rule_idx) {
+	if (rule_idx >= composite_rules.size()) return nullptr;
+	CompositeRule& rule = composite_rules[rule_idx];
+	if (rule.texture) return rule.texture;
+
+	const auto chipset_name = Game_Map::GetChipsetName();
+	if (chipset_name.empty()) return nullptr;
+	if (!AsyncHandler::RequestFile("ChipSet", chipset_name)->IsReady()) return nullptr;
+
+	BitmapRef chipset = Cache::Chipset(chipset_name);
+	if (!chipset || chipset->bpp() != 4) return nullptr;
+
+	BitmapRef stitched = Bitmap::Create(rule.cols * TILE_SIZE, rule.rows * TILE_SIZE, true);
+	stitched->Clear();
+
+	for (int r = 0; r < rule.rows; ++r) {
+		for (int c = 0; c < rule.cols; ++c) {
+			const int tile_idx = rule.tiles[r * rule.cols + c];
+			if (tile_idx <= 0) continue;
+			BitmapRef tile_bmp = GetChipsetUpperTexture(tile_idx);
+			if (!tile_bmp) continue;
+			stitched->BlitFast(c * TILE_SIZE, r * TILE_SIZE, *tile_bmp, tile_bmp->GetRect(), Opacity::Opaque());
+		}
+	}
+
+	rule.texture = stitched;
+	return rule.texture;
+}
+
+void RaycastView::PushColumnSpan(int x, float depth, int y_top, int y_bottom) {
+	int& count = col_span_counts[x];
+	ColumnSpan* base = &col_spans[x * kMaxColSpans];
+	if (count > 0 && std::fabs(base[count - 1].depth - depth) < 1e-4f) {
+		if (y_top > base[count - 1].y_top) base[count - 1].y_top = y_top;
+		if (y_bottom < base[count - 1].y_bottom) base[count - 1].y_bottom = y_bottom;
+		return;
+	}
+	if (count < kMaxColSpans) {
+		base[count++] = { depth, y_top, y_bottom };
+	}
+}
+
+void RaycastView::QueryColumnClip(int x, float depth, int screen_h, int& out_top, int& out_bottom) const {
+	out_top = 0;
+	out_bottom = screen_h;
+	const int count = col_span_counts[x];
+	const ColumnSpan* base = &col_spans[x * kMaxColSpans];
+	for (int i = 0; i < count; ++i) {
+		if (base[i].depth >= depth) break;
+		if (base[i].y_top > out_top) out_top = base[i].y_top;
+		if (base[i].y_bottom < out_bottom) out_bottom = base[i].y_bottom;
+	}
+}
+
+float RaycastView::ComputeSpriteHeight(const Bitmap& tex, float fallback) const {
+	if (sprite_pixel_match) {
+		return static_cast<float>(tex.GetHeight()) / kTileSizeF;
+	}
+	return fallback * (static_cast<float>(tex.GetHeight()) / kCharSpriteHeightF);
+}
+
+void RaycastView::EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx) {
+	if (upper_idx <= 0) return;
+
+	auto uit = upper_tile_rules.find(upper_idx);
+	if (uit == upper_tile_rules.end()) {
+		if (BitmapRef tex = GetTileTexture(scene, rx, ry, 1)) {
+			const float base_z = cells[ry * map_w + rx].floor_h;
+			const float h = ComputeSpriteHeight(*tex, event_height);
+			billboards.push_back({ rx + 0.5f, ry + 0.5f, base_z, h, 0.1f, 0.0f, 0, std::move(tex), true });
+		}
+		return;
+	}
+
+	const UpperTileRule& rule = uit->second;
+	if (rule.mode != UpperTileMode::Billboard && rule.mode != UpperTileMode::Auto) return;
+
+	const float wx = static_cast<float>(rx) + 0.5f + rule.shift_x;
+	const float wy = static_cast<float>(ry) + 0.5f + rule.shift_y;
+	const CellData* anchor_cell = GetCell(static_cast<int>(std::floor(wx)), static_cast<int>(std::floor(wy)));
+	const float base_z = (rule.z_relative && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+
+	if (BitmapRef tex = GetTileTexture(scene, rx, ry, 1)) {
+		const float h = rule.has_height ? rule.height : ComputeSpriteHeight(*tex, event_height);
+		billboards.push_back({ wx, wy, base_z + rule.z, h, 0.1f, rule.depth_bias, 0, std::move(tex), rule.square_tile });
+	}
+
+	int extra_order = 1;
+	for (const auto& sb : rule.stack) {
+		if (BitmapRef stex = GetChipsetUpperTexture(sb.tile)) {
+			const float sh = sb.has_height ? sb.height : ComputeSpriteHeight(*stex, event_height);
+			billboards.push_back({ wx + sb.shift_x, wy + sb.shift_y, base_z + sb.z, sh, 0.1f, sb.depth_bias, extra_order++, std::move(stex), true });
+		}
+	}
 }
 
 void RaycastView::RenderScene(Scene_Map& scene) {
@@ -862,169 +1756,177 @@ void RaycastView::RenderScene(Scene_Map& scene) {
 	auto* dst_pixels = static_cast<uint32_t*>(surface->pixels());
 
 	const float plane_len = std::tan(fov_rad * 0.5f);
+	// Square-pixel focal length: matches horizontal wall/tile scale (screen_w * 0.5 / tan(fov/2))
+	const float focal = (static_cast<float>(screen_w) * 0.5f) / plane_len;
+	const float camera_z = ComputeCameraZ();
+	const float horizon_y = static_cast<float>(screen_h) * 0.5f + std::tan(pitch_rad) * focal;
 	const float dir_x = std::cos(cam_angle);
 	const float dir_y = std::sin(cam_angle);
 	const float plane_x = -dir_y * plane_len;
 	const float plane_y = dir_x * plane_len;
+
+	for (int y = 0; y < screen_h; ++y) {
+		const float d = (static_cast<float>(y) + 0.5f) - horizon_y;
+		inv_denom_table[y] = (std::fabs(d) > 1e-4f) ? (1.0f / d) : 0.0f;
+	}
 
 	if (++visit_stamp == 0) {
 		std::fill(upper_visited.begin(), upper_visited.end(), 0);
 		visit_stamp = 1;
 	}
 	billboards.clear();
+	trans_draws.clear();
 
 	if (sky_mode == kSkyModePerspective) {
-		RenderSkyPerspective(*surface, sky_cam_x, sky_cam_y, ComputeCameraZ(), dir_x, dir_y, plane_x, plane_y);
+		RenderSkyPerspective(*surface, sky_cam_x, sky_cam_y, camera_z, horizon_y, focal, dir_x, dir_y, plane_x, plane_y, max_ray_dist);
 	}
 	else {
-		RenderSkyFlat(*surface, cam_angle);
-	}
-	RenderFloor(scene, dst_pixels, dst_stride, screen_w, screen_h, dir_x, dir_y, plane_x, plane_y);
-	RenderWalls(scene, dst_pixels, dst_stride, screen_w, screen_h, dir_x, dir_y, plane_x, plane_y);
-	RenderBillboards(scene, dst_pixels, dst_stride, screen_w, screen_h, dir_x, dir_y, plane_x, plane_y);
-}
-
-void RaycastView::RenderFloor(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-	float dir_x, float dir_y, float plane_x, float plane_y) {
-
-	const float half_h = static_cast<float>(screen_h) * 0.5f;
-	const float focal = static_cast<float>(screen_h);
-	const float camera_z = ComputeCameraZ();
-	const float ray_dir_x0 = dir_x - plane_x;
-	const float ray_dir_y0 = dir_y - plane_y;
-	const float ray_dir_x1 = dir_x + plane_x;
-	const float ray_dir_y1 = dir_y + plane_y;
-
-	// Floor pass
-	{
-		int last_cx = -999999;
-		int last_cy = -999999;
-		const uint32_t* tex_pixels = nullptr;
-		int tex_stride = 0;
-
-		for (int y = static_cast<int>(half_h); y < screen_h; ++y) {
-			const float denom = (static_cast<float>(y) + 0.5f) - half_h;
-			if (denom <= 0.0f) {
-				continue;
-			}
-			const float row_dist = (camera_z * focal) / denom;
-			if (row_dist > kMaxRayDist) {
-				continue;
-			}
-
-			const float step_x = row_dist * (ray_dir_x1 - ray_dir_x0) / static_cast<float>(screen_w);
-			const float step_y = row_dist * (ray_dir_y1 - ray_dir_y0) / static_cast<float>(screen_w);
-
-			float floor_x = cam_x + row_dist * ray_dir_x0;
-			float floor_y = cam_y + row_dist * ray_dir_y0;
-
-			uint32_t* dst_row = dst_pixels + y * dst_stride;
-
-			for (int x = 0; x < screen_w; ++x) {
-				const int cx = static_cast<int>(std::floor(floor_x));
-				const int cy = static_cast<int>(std::floor(floor_y));
-
-				if (cx != last_cx || cy != last_cy) {
-					last_cx = cx;
-					last_cy = cy;
-					tex_pixels = nullptr;
-
-					if (GetCell(cx, cy) != kCellWall) {
-						BitmapRef tex = GetTileTexture(scene, cx, cy, 0);
-						if (tex && tex->bpp() == 4) {
-							tex_pixels = static_cast<const uint32_t*>(tex->pixels());
-							tex_stride = tex->pitch() / static_cast<int>(sizeof(uint32_t));
-						}
-					}
-				}
-
-				if (tex_pixels) {
-					const int tx = static_cast<int>(std::floor(floor_x * TILE_SIZE)) & (TILE_SIZE - 1);
-					const int ty = static_cast<int>(std::floor(floor_y * TILE_SIZE)) & (TILE_SIZE - 1);
-					const uint32_t px = tex_pixels[ty * tex_stride + tx];
-					if (!IsTransparentPixel(px)) {
-						dst_row[x] = px;
-					}
-				}
-
-				floor_x += step_x;
-				floor_y += step_y;
-			}
-		}
+		RenderSkyFlat(*surface, cam_angle, horizon_y);
 	}
 
-	// Ceiling pass (upper-layer tiles marked Passable::Above when camera is below ceiling height)
-	if (camera_z < 1.0f) {
-		const auto upper_subs = Game_Map::GetTilesLayer(1);
-		int last_cx = -999999;
-		int last_cy = -999999;
-		const uint32_t* tex_pixels = nullptr;
-		int tex_stride = 0;
+	RenderColumns(scene, dst_pixels, dst_stride, screen_w, screen_h, camera_z, horizon_y, focal, dir_x, dir_y, plane_x, plane_y);
 
-		for (int y = 0; y < static_cast<int>(std::ceil(half_h)); ++y) {
-			const float denom = half_h - (static_cast<float>(y) + 0.5f);
-			if (denom <= 0.0f) {
-				continue;
-			}
-			const float row_dist = ((1.0f - camera_z) * focal) / denom;
-			if (row_dist > kMaxRayDist) {
-				continue;
-			}
-
-			const float step_x = row_dist * (ray_dir_x1 - ray_dir_x0) / static_cast<float>(screen_w);
-			const float step_y = row_dist * (ray_dir_y1 - ray_dir_y0) / static_cast<float>(screen_w);
-
-			float ceil_x = cam_x + row_dist * ray_dir_x0;
-			float ceil_y = cam_y + row_dist * ray_dir_y0;
-
-			uint32_t* dst_row = dst_pixels + y * dst_stride;
-
-			for (int x = 0; x < screen_w; ++x) {
-				const int cx = static_cast<int>(std::floor(ceil_x));
-				const int cy = static_cast<int>(std::floor(ceil_y));
-
-				if (cx != last_cx || cy != last_cy) {
-					last_cx = cx;
-					last_cy = cy;
-					tex_pixels = nullptr;
-
-					if (IsUpperTileOverhead(cx, cy, map_w, map_h, upper_subs)) {
-						BitmapRef tex = GetTileTexture(scene, cx, cy, 1);
-						if (tex && tex->bpp() == 4) {
-							tex_pixels = static_cast<const uint32_t*>(tex->pixels());
-							tex_stride = tex->pitch() / static_cast<int>(sizeof(uint32_t));
-						}
-					}
-				}
-
-				if (tex_pixels) {
-					const int tx = static_cast<int>(std::floor(ceil_x * TILE_SIZE)) & (TILE_SIZE - 1);
-					const int ty = static_cast<int>(std::floor(ceil_y * TILE_SIZE)) & (TILE_SIZE - 1);
-					const uint32_t px = tex_pixels[ty * tex_stride + tx];
-					if (!IsTransparentPixel(px)) {
-						dst_row[x] = px;
-					}
-				}
-
-				ceil_x += step_x;
-				ceil_y += step_y;
-			}
-		}
+	const float denom = plane_x * dir_y - dir_x * plane_y;
+	if (std::fabs(denom) >= 1e-6f) {
+		RenderBillboards(scene, dst_pixels, dst_stride, screen_w, screen_h, camera_z, horizon_y, focal, dir_x, dir_y, plane_x, plane_y, 1.0f / denom);
 	}
 }
 
-void RaycastView::RenderWalls(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-	float dir_x, float dir_y, float plane_x, float plane_y) {
+void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
+	float camera_z, float horizon_y, float focal, float dir_x, float dir_y, float plane_x, float plane_y) {
 
 	const int start_x = static_cast<int>(std::floor(cam_x));
 	const int start_y = static_cast<int>(std::floor(cam_y));
-	const float half_h = static_cast<float>(screen_h) * 0.5f;
-	const float focal = static_cast<float>(screen_h);
-	const float camera_z = ComputeCameraZ();
-	const auto upper_subs = Game_Map::GetTilesLayer(1);
-	const int cam_dir = Main_Data::game_player->GetDirection();
+	const bool loop_h = Game_Map::LoopHorizontal();
+	const bool loop_v = Game_Map::LoopVertical();
+	const int mw = map_w;
+	const int mh = map_h;
+	const float max_dist = max_ray_dist;
+	const float inv_focal_val = 1.0f / focal;
+	const int cam_dir = AngleToDirection(cam_angle);
+
+	const int rs = Bitmap::pixel_format.r.shift;
+	const int gs = Bitmap::pixel_format.g.shift;
+	const int bs = Bitmap::pixel_format.b.shift;
+	const int as = Bitmap::pixel_format.a.shift;
+	const uint32_t alpha_mask = 0xFFu << as;
+
+	const CellData* cell_arr = cells.data();
+	uint32_t* visited_arr = upper_visited.data();
+	const uint32_t vstamp = visit_stamp;
+	const int* wall_ev_arr = wall_event_grid.data();
+	const float* inv_d_arr = inv_denom_table.data();
+
+	auto draw_vertical_raw = [&](int x, int draw_y0, int draw_y1, float dist, float z_top, float wall_x, int side,
+		const uint32_t* tex_pixels, int tex_w, int tex_h, int tex_stride, bool repeat, float world_h) {
+			if (draw_y0 >= draw_y1 || !tex_pixels) return;
+			const int tex_x = Utils::Clamp(static_cast<int>(wall_x * static_cast<float>(tex_w)), 0, tex_w - 1);
+			const float inv_focal = dist * inv_focal_val;
+			float v = z_top - (camera_z - (static_cast<float>(draw_y0) + 0.5f - horizon_y) * inv_focal);
+			const bool shade = (side == 1);
+
+			if (!repeat) {
+				const float inv_wh = (world_h > 1e-4f) ? (static_cast<float>(tex_h) / world_h) : static_cast<float>(tex_h);
+				for (int y = draw_y0; y < draw_y1; ++y) {
+					const int tex_y = static_cast<int>(v * inv_wh);
+					v += inv_focal;
+					if (tex_y < 0 || tex_y >= tex_h) continue;
+					uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
+					const uint32_t a = px & alpha_mask;
+					if (a == 0u) continue;
+					if (shade) px = DarkenPixelFast(px, rs, gs, bs, as);
+					uint32_t& dst = dst_pixels[y * dst_stride + x];
+					dst = (a == alpha_mask) ? px : BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+			else if (tex_h == TILE_SIZE) {
+				for (int y = draw_y0; y < draw_y1; ++y) {
+					const int tex_y = static_cast<int>(v * kTileSizeF + kTileWrapBias) & kTileMask;
+					v += inv_focal;
+					uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
+					const uint32_t a = px & alpha_mask;
+					if (a == 0u) continue;
+					if (shade) px = DarkenPixelFast(px, rs, gs, bs, as);
+					uint32_t& dst = dst_pixels[y * dst_stride + x];
+					dst = (a == alpha_mask) ? px : BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+			else {
+				const float th_f = static_cast<float>(tex_h);
+				const int bias = tex_h * 1024;
+				for (int y = draw_y0; y < draw_y1; ++y) {
+					const int tex_y = (static_cast<int>(v * th_f) + bias) % tex_h;
+					v += inv_focal;
+					uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
+					const uint32_t a = px & alpha_mask;
+					if (a == 0u) continue;
+					if (shade) px = DarkenPixelFast(px, rs, gs, bs, as);
+					uint32_t& dst = dst_pixels[y * dst_stride + x];
+					dst = (a == alpha_mask) ? px : BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+		};
+
+	// Clamped local-cell UVs prevent 1px opposite-edge wrap artifacts on shoreline/border autotiles
+	auto draw_horizontal_raw = [&](int x, int draw_y0, int draw_y1, float plane_z, float ray_dir_x, float ray_dir_y,
+		int map_x, int map_y, const uint32_t* tex_pixels, int tex_stride) {
+			if (draw_y0 >= draw_y1 || !tex_pixels) return;
+			const float dz_focal = (camera_z - plane_z) * focal;
+			const float rdx_t = ray_dir_x * kTileSizeF;
+			const float rdy_t = ray_dir_y * kTileSizeF;
+			const float base_x = (cam_x - static_cast<float>(map_x)) * kTileSizeF;
+			const float base_y = (cam_y - static_cast<float>(map_y)) * kTileSizeF;
+
+			for (int y = draw_y0; y < draw_y1; ++y) {
+				const float id = inv_d_arr[y];
+				if (id == 0.0f) continue;
+				const float row_dist = dz_focal * id;
+				if (row_dist <= 0.0f || row_dist > max_dist) continue;
+				const int tx = Utils::Clamp(static_cast<int>(base_x + row_dist * rdx_t), 0, TILE_SIZE - 1);
+				const int ty = Utils::Clamp(static_cast<int>(base_y + row_dist * rdy_t), 0, TILE_SIZE - 1);
+				const uint32_t px = tex_pixels[ty * tex_stride + tx];
+				const uint32_t a = px & alpha_mask;
+				if (a == alpha_mask) {
+					dst_pixels[y * dst_stride + x] = px;
+				}
+				else if (a != 0u) {
+					uint32_t& dst = dst_pixels[y * dst_stride + x];
+					dst = BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+		};
+
+	auto queue_trans_vert = [&](int x, int y0, int y1, float dist, float z_top, float wall_x, int side,
+		const uint32_t* tex_px, int tex_stride, bool repeat, float world_h) {
+			if (y0 >= y1 || !tex_px) return;
+			TransColDraw td;
+			td.is_horiz = false;
+			td.x = x; td.y0 = y0; td.y1 = y1;
+			td.depth = dist; td.z_ref = z_top;
+			td.wall_x = wall_x; td.side = side;
+			td.repeat = repeat; td.world_h = world_h;
+			td.tex_px = tex_px; td.tex_stride = tex_stride;
+			trans_draws.push_back(td);
+		};
+
+	auto queue_trans_horiz = [&](int x, int y0, int y1, float depth, float plane_z, float rdx, float rdy,
+		int map_x, int map_y, const uint32_t* tex_px, int tex_stride) {
+			if (y0 >= y1 || !tex_px) return;
+			TransColDraw td;
+			td.is_horiz = true;
+			td.x = x; td.y0 = y0; td.y1 = y1;
+			td.depth = depth; td.z_ref = plane_z;
+			td.rdx = rdx; td.rdy = rdy;
+			td.map_x = map_x; td.map_y = map_y;
+			td.tex_px = tex_px; td.tex_stride = tex_stride;
+			trans_draws.push_back(td);
+		};
 
 	for (int x = 0; x < screen_w; ++x) {
+		col_span_counts[x] = 0;
+		int y_top = 0;
+		int y_bottom = screen_h;
+
 		const float camera_x = 2.0f * static_cast<float>(x) / static_cast<float>(screen_w) - 1.0f;
 		const float ray_dir_x = dir_x + plane_x * camera_x;
 		const float ray_dir_y = dir_y + plane_y * camera_x;
@@ -1035,11 +1937,8 @@ void RaycastView::RenderWalls(Scene_Map& scene, uint32_t* dst_pixels, int dst_st
 		const float delta_dist_x = (ray_dir_x == 0.0f) ? 1e30f : std::fabs(1.0f / ray_dir_x);
 		const float delta_dist_y = (ray_dir_y == 0.0f) ? 1e30f : std::fabs(1.0f / ray_dir_y);
 
-		int step_x = 0;
-		int step_y = 0;
-		float side_dist_x = 0.0f;
-		float side_dist_y = 0.0f;
-
+		int step_x, step_y;
+		float side_dist_x, side_dist_y;
 		if (ray_dir_x < 0.0f) {
 			step_x = -1;
 			side_dist_x = (cam_x - map_x) * delta_dist_x;
@@ -1048,7 +1947,6 @@ void RaycastView::RenderWalls(Scene_Map& scene, uint32_t* dst_pixels, int dst_st
 			step_x = 1;
 			side_dist_x = (map_x + 1.0f - cam_x) * delta_dist_x;
 		}
-
 		if (ray_dir_y < 0.0f) {
 			step_y = -1;
 			side_dist_y = (cam_y - map_y) * delta_dist_y;
@@ -1058,204 +1956,419 @@ void RaycastView::RenderWalls(Scene_Map& scene, uint32_t* dst_pixels, int dst_st
 			side_dist_y = (map_y + 1.0f - cam_y) * delta_dist_y;
 		}
 
-		int side = 0;
-		float perp_dist = kMaxRayDist;
-		bool hit = false;
-		const WallEvent* hit_event = nullptr;
+		float entry_dist = 0.0f;
+		int entry_side = 0;
+		float prev_top_h = 0.0f;
+		if (const CellData* sc = GetCell(start_x, start_y)) {
+			prev_top_h = sc->floor_h;
+		}
+		bool first_step = true;
 
-		while (true) {
+		while (y_top < y_bottom) {
+			float exit_dist;
+			int next_map_x = map_x;
+			int next_map_y = map_y;
+			int next_side;
 			if (side_dist_x < side_dist_y) {
+				exit_dist = side_dist_x;
 				side_dist_x += delta_dist_x;
-				map_x += step_x;
-				side = 0;
-				perp_dist = side_dist_x - delta_dist_x;
+				next_map_x += step_x;
+				next_side = 0;
 			}
 			else {
+				exit_dist = side_dist_y;
 				side_dist_y += delta_dist_y;
-				map_y += step_y;
-				side = 1;
-				perp_dist = side_dist_y - delta_dist_y;
+				next_map_y += step_y;
+				next_side = 1;
 			}
 
-			if (perp_dist > kMaxRayDist) {
+			int rx = map_x;
+			int ry = map_y;
+			if (loop_h) { rx %= mw; if (rx < 0) rx += mw; }
+			if (loop_v) { ry %= mh; if (ry < 0) ry += mh; }
+			if (rx < 0 || rx >= mw || ry < 0 || ry >= mh) {
 				break;
 			}
 
-			const int cell = GetCell(map_x, map_y);
-			if (cell < 0) {
+			const int cell_idx = ry * mw + rx;
+			const CellData& cell = cell_arr[cell_idx];
+
+			if (cell.has_upper_bb && visited_arr[cell_idx] != vstamp) {
+				visited_arr[cell_idx] = vstamp;
+				EmitUpperTileBillboards(scene, rx, ry, cell.upper_idx);
+			}
+
+			if (cell.skip_wall) {
 				break;
 			}
 
-			// Collect non-overhead upper-layer tiles as billboards once per frame
-			const int rx = Game_Map::LoopHorizontal() ? Game_Map::RoundX(map_x) : map_x;
-			const int ry = Game_Map::LoopVertical() ? Game_Map::RoundY(map_y) : map_y;
-			const int cell_idx = ry * map_w + rx;
-			if (upper_visited[cell_idx] != visit_stamp) {
-				upper_visited[cell_idx] = visit_stamp;
-				if (!IsUpperTileOverhead(rx, ry, map_w, map_h, upper_subs)) {
-					if (BitmapRef upper_tex = GetTileTexture(scene, rx, ry, 1)) {
-						billboards.push_back({ rx + 0.5f, ry + 0.5f, 0.0f, std::move(upper_tex), true });
+			const float cell_h = cell.floor_h;
+			const float solid_top = cell.solid_top;
+			const bool has_trans_extrude = (cell.has_extrude && !cell.upper_opaque);
+			const bool height_changed = (!first_step && std::fabs(solid_top - prev_top_h) > 1e-4f);
+
+			const int we_idx = (!first_step) ? wall_ev_arr[cell_idx] : -1;
+			bool has_wall_event = false;
+
+			if (!first_step && entry_dist > 0.001f) {
+				if (solid_top < prev_top_h) {
+					PushColumnSpan(x, entry_dist, y_top, y_bottom);
+				}
+
+				float wall_x = (entry_side == 0) ? (cam_y + entry_dist * ray_dir_y) : (cam_x + entry_dist * ray_dir_x);
+				wall_x -= std::floor(wall_x);
+				if ((entry_side == 0 && ray_dir_x > 0.0f) || (entry_side == 1 && ray_dir_y < 0.0f)) wall_x = 1.0f - wall_x;
+
+				const float inv_e = focal / entry_dist;
+				const int y_bot_before_wall = y_bottom;
+
+				if (we_idx >= 0) {
+					const auto& we = wall_events[we_idx];
+					if (we.kind == WallEventKind::SolidTile || we.kind == WallEventKind::SolidSprite) {
+						has_wall_event = true;
+						const float ev_top = cell_h + 1.0f;
+						const int dy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + (camera_z - ev_top) * inv_e - 0.5f)));
+						const int dy1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + (camera_z - cell_h) * inv_e - 0.5f)));
+						if (dy0 < dy1) {
+							if (BitmapRef tex = scene.GetEventSprite(we.event_id, cam_dir, false); tex && tex->bpp() == 4) {
+								draw_vertical_raw(x, dy0, dy1, entry_dist, ev_top, wall_x, entry_side,
+									static_cast<const uint32_t*>(tex->pixels()), tex->GetWidth(), tex->GetHeight(),
+									tex->pitch() / static_cast<int>(sizeof(uint32_t)), true, 1.0f);
+							}
+							if (dy0 < y_bottom) {
+								y_bottom = dy0;
+								PushColumnSpan(x, entry_dist, y_top, y_bottom);
+							}
+						}
+						if (cell_h > prev_top_h) {
+							const int s0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + (camera_z - cell_h) * inv_e - 0.5f)));
+							const int s1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + (camera_z - prev_top_h) * inv_e - 0.5f)));
+							if (s0 < s1) {
+								draw_vertical_raw(x, s0, s1, entry_dist, cell_h, wall_x, entry_side, cell.side_px, TILE_SIZE, TILE_SIZE, cell.side_stride, true, 1.0f);
+								y_bottom = std::min(y_bottom, s0);
+								PushColumnSpan(x, entry_dist, y_top, y_bottom);
+							}
+						}
+					}
+				}
+				else if (solid_top > prev_top_h) {
+					const int dy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + (camera_z - solid_top) * inv_e - 0.5f)));
+					const int dy1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + (camera_z - prev_top_h) * inv_e - 0.5f)));
+
+					if (dy0 < dy1) {
+						if (cell.has_extrude && cell.upper_opaque && cell.extrude_top >= cell_h && cell_h > prev_top_h) {
+							const int m0 = std::max(dy0, static_cast<int>(std::ceil(horizon_y + (camera_z - cell_h) * inv_e - 0.5f)));
+							if (m0 < dy1) {
+								draw_vertical_raw(x, m0, dy1, entry_dist, cell_h, wall_x, entry_side, cell.side_px, TILE_SIZE, TILE_SIZE, cell.side_stride, true, 1.0f);
+							}
+							if (dy0 < m0) {
+								draw_vertical_raw(x, dy0, m0, entry_dist, cell.extrude_top, wall_x, entry_side, cell.upper_px, TILE_SIZE, TILE_SIZE, cell.upper_stride, true, 1.0f);
+							}
+						}
+						else if (cell.has_extrude && cell.upper_opaque) {
+							draw_vertical_raw(x, dy0, dy1, entry_dist, cell.extrude_top, wall_x, entry_side, cell.upper_px, TILE_SIZE, TILE_SIZE, cell.upper_stride, true, 1.0f);
+						}
+						else {
+							draw_vertical_raw(x, dy0, dy1, entry_dist, cell_h, wall_x, entry_side, cell.side_px, TILE_SIZE, TILE_SIZE, cell.side_stride, true, 1.0f);
+						}
+						y_bottom = std::min(y_bottom, dy0);
+						PushColumnSpan(x, entry_dist, y_top, y_bottom);
+					}
+				}
+
+				// Hanging wall overlay (ladders, stairs, windows, paintings, torches, signs)
+				if (cell.has_wall_hang && cell.upper_px && cell_h > prev_top_h) {
+					const uint8_t hit_face = GetHitFaceMask(entry_side, ray_dir_x, ray_dir_y);
+					if (cell.wall_hang_faces & hit_face) {
+						const float hang_bot = (cell.wall_hang_z_rel ? prev_top_h : 0.0f) + cell.wall_hang_z;
+						const float hang_top = hang_bot + cell.wall_hang_h;
+						const int hy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + (camera_z - hang_top) * inv_e - 0.5f)));
+						const int hy1 = std::min(y_bot_before_wall, static_cast<int>(std::ceil(horizon_y + (camera_z - hang_bot) * inv_e - 0.5f)));
+						if (hy0 < hy1) {
+							draw_vertical_raw(x, hy0, hy1, entry_dist, hang_top, wall_x, entry_side,
+								cell.upper_px, TILE_SIZE, TILE_SIZE, cell.upper_stride,
+								cell.wall_hang_repeat, cell.wall_hang_h);
+						}
+					}
+				}
+
+				// Transparent / cutout extruded side face (does NOT block y_bottom!)
+				if (has_trans_extrude && cell.upper_px && cell.extrude_top > cell_h) {
+					const int ey0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + (camera_z - cell.extrude_top) * inv_e - 0.5f)));
+					const int ey1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + (camera_z - cell_h) * inv_e - 0.5f)));
+					queue_trans_vert(x, ey0, ey1, entry_dist, cell.extrude_top, wall_x, entry_side,
+						cell.upper_px, cell.upper_stride, true, 1.0f);
+				}
+			}
+
+			// Horizontal top / floor surface (exact pixel-center rounding)
+			if (camera_z > solid_top && exit_dist > 0.001f && y_top < y_bottom) {
+				const int sy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + ((camera_z - solid_top) * focal) / exit_dist - 0.5f)));
+				int sy1 = y_bottom;
+				if (!first_step && entry_dist > 0.001f) {
+					sy1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + ((camera_z - solid_top) * focal) / entry_dist - 0.5f)));
+				}
+				if (sy0 < sy1) {
+					if (cell.has_extrude && cell.upper_opaque) {
+						draw_horizontal_raw(x, sy0, sy1, solid_top, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
+					}
+					else {
+						draw_horizontal_raw(x, sy0, sy1, solid_top, ray_dir_x, ray_dir_y, map_x, map_y, cell.lower_px, cell.lower_stride);
+					}
+
+					// Flat upper-layer decal on the floor (rugs, grates, cracks, bones)
+					if (cell.has_floor_flat && cell.upper_px) {
+						const float fz = (cell.floor_flat_z_rel ? cell_h : 0.0f) + cell.floor_flat_z;
+						if (std::fabs(fz - solid_top) < 1e-4f) {
+							draw_horizontal_raw(x, sy0, sy1, fz, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
+						}
+						else if (camera_z > fz) {
+							const int fy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + ((camera_z - fz) * focal) / exit_dist - 0.5f)));
+							int fy1 = y_bottom;
+							if (!first_step && entry_dist > 0.001f) {
+								fy1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + ((camera_z - fz) * focal) / entry_dist - 0.5f)));
+							}
+							const float fdepth = (entry_dist + exit_dist) * 0.5f;
+							queue_trans_horiz(x, fy0, fy1, fdepth, fz, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
+						}
+					}
+
+					if (sy0 < y_bottom) {
+						y_bottom = sy0;
+						if (height_changed) {
+							PushColumnSpan(x, exit_dist, y_top, y_bottom);
+						}
 					}
 				}
 			}
 
-			if (map_x == start_x && map_y == start_y) {
-				continue;
+			// Transparent / cutout extruded top cap
+			if (has_trans_extrude && cell.upper_px && camera_z > cell.extrude_top && exit_dist > 0.001f && y_top < y_bottom) {
+				const int ty0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + ((camera_z - cell.extrude_top) * focal) / exit_dist - 0.5f)));
+				int ty1 = y_bottom;
+				if (!first_step && entry_dist > 0.001f) {
+					ty1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + ((camera_z - cell.extrude_top) * focal) / entry_dist - 0.5f)));
+				}
+				const float tdepth = (entry_dist + exit_dist) * 0.5f;
+				queue_trans_horiz(x, ty0, ty1, tdepth, cell.extrude_top, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
 			}
 
-			if (const WallEvent* we = GetWallEventAt(map_x, map_y)) {
-				if (we->kind == WallEventKind::SolidTile || we->kind == WallEventKind::SolidSprite) {
-					hit = true;
-					hit_event = we;
-					break;
+			// Overhead ceiling plane
+			if (cell.has_ceiling && exit_dist > 0.001f && y_top < y_bottom && camera_z < cell.ceil_z) {
+				int cy0 = y_top;
+				if (!first_step && entry_dist > 0.001f) {
+					cy0 = std::max(y_top, static_cast<int>(std::ceil(horizon_y + ((camera_z - cell.ceil_z) * focal) / entry_dist - 0.5f)));
+				}
+				const int cy1 = std::min(y_bottom, static_cast<int>(std::ceil(horizon_y + ((camera_z - cell.ceil_z) * focal) / exit_dist - 0.5f)));
+				if (cy0 < cy1) {
+					if (cell.upper_opaque) {
+						draw_horizontal_raw(x, cy0, cy1, cell.ceil_z, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
+						if (cy1 > y_top) {
+							y_top = cy1;
+							PushColumnSpan(x, exit_dist, y_top, y_bottom);
+						}
+					}
+					else {
+						const float cdepth = (entry_dist + exit_dist) * 0.5f;
+						queue_trans_horiz(x, cy0, cy1, cdepth, cell.ceil_z, ray_dir_x, ray_dir_y, map_x, map_y, cell.upper_px, cell.upper_stride);
+					}
 				}
 			}
 
-			if (cell == kCellWall || cell == kCellSkipWall) {
-				if (cell == kCellWall) {
-					hit = true;
-				}
+			if (has_wall_event || exit_dist >= max_dist) {
 				break;
 			}
-		}
 
-		z_buffer[x] = hit ? std::max(perp_dist, 0.01f) : kMaxRayDist;
-		if (!hit) {
-			continue;
-		}
-
-		perp_dist = z_buffer[x];
-		BitmapRef tex = hit_event
-			? scene.GetEventSprite(hit_event->event_id, cam_dir, false)
-			: GetTileTexture(scene, map_x, map_y, 0);
-
-		if (!tex || tex->bpp() != 4) {
-			continue;
-		}
-
-		const int tex_w = tex->GetWidth();
-		const int tex_h = tex->GetHeight();
-		const int tex_stride = tex->pitch() / static_cast<int>(sizeof(uint32_t));
-		const auto* tex_pixels = static_cast<const uint32_t*>(tex->pixels());
-
-		float wall_x = (side == 0)
-			? (cam_y + perp_dist * ray_dir_y)
-			: (cam_x + perp_dist * ray_dir_x);
-		wall_x -= std::floor(wall_x);
-
-		int tex_x = Utils::Clamp(static_cast<int>(wall_x * static_cast<float>(tex_w)), 0, tex_w - 1);
-		if ((side == 0 && ray_dir_x > 0.0f) || (side == 1 && ray_dir_y < 0.0f)) {
-			tex_x = tex_w - tex_x - 1;
-		}
-
-		const float floor_y = half_h + (camera_z * focal) / perp_dist;
-		const float ceil_y = half_h - ((1.0f - camera_z) * focal) / perp_dist;
-		const int draw_start = std::max(0, static_cast<int>(std::floor(ceil_y)));
-		const int draw_end = std::min(screen_h, static_cast<int>(std::ceil(floor_y)));
-		if (draw_start >= draw_end) {
-			continue;
-		}
-
-		const float wall_h = std::max(1.0f, floor_y - ceil_y);
-		const float step = static_cast<float>(tex_h) / wall_h;
-		float tex_pos = (static_cast<float>(draw_start) - ceil_y) * step;
-
-		const bool shade = (side == 1);
-		for (int y = draw_start; y < draw_end; ++y) {
-			const int tex_y = Utils::Clamp(static_cast<int>(tex_pos), 0, tex_h - 1);
-			tex_pos += step;
-
-			uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
-			if (IsTransparentPixel(px)) {
-				continue;
-			}
-			if (shade) {
-				px = DarkenPixel(px);
-			}
-			uint32_t& dst = dst_pixels[y * dst_stride + x];
-			dst = BlendPremulPixel(dst, px);
+			prev_top_h = solid_top;
+			entry_dist = exit_dist;
+			entry_side = next_side;
+			map_x = next_map_x;
+			map_y = next_map_y;
+			first_step = false;
 		}
 	}
 }
 
 void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-	float dir_x, float dir_y, float plane_x, float plane_y) {
-
-	const float denom = plane_x * dir_y - dir_x * plane_y;
-	if (std::fabs(denom) < 1e-6f) {
-		return;
-	}
-	const float inv_det = 1.0f / denom;
+	float camera_z, float horizon_y, float focal, float dir_x, float dir_y, float plane_x, float plane_y, float inv_det) {
 
 	const bool loop_h = Game_Map::LoopHorizontal();
 	const bool loop_v = Game_Map::LoopVertical();
-	const float camera_z = ComputeCameraZ();
-	const int cam_dir = Main_Data::game_player->GetDirection();
+	const float plane_len = std::tan(fov_rad * 0.5f);
+	const float inv_focal_val = 1.0f / focal;
+	const int cam_dir = AngleToDirection(cam_angle);
 
-	std::vector<ElevBillboard> entries;
-	entries.reserve(billboards.size() + Game_Map::GetEvents().size() + 3);
+	const int rs = Bitmap::pixel_format.r.shift;
+	const int gs = Bitmap::pixel_format.g.shift;
+	const int bs = Bitmap::pixel_format.b.shift;
+	const int as = Bitmap::pixel_format.a.shift;
+	const uint32_t alpha_mask = 0xFFu << as;
+	const float* inv_d_arr = inv_denom_table.data();
+
+	auto draw_trans_col = [&](const TransColDraw& td) {
+		int clip_y0 = 0;
+		int clip_y1 = screen_h;
+		QueryColumnClip(td.x, td.depth, screen_h, clip_y0, clip_y1);
+		const int y0 = std::max(td.y0, clip_y0);
+		const int y1 = std::min(td.y1, clip_y1);
+		if (y0 >= y1 || !td.tex_px) return;
+
+		if (td.is_horiz) {
+			const float dz_focal = (camera_z - td.z_ref) * focal;
+			const float rdx_t = td.rdx * kTileSizeF;
+			const float rdy_t = td.rdy * kTileSizeF;
+			const float base_x = (cam_x - static_cast<float>(td.map_x)) * kTileSizeF;
+			const float base_y = (cam_y - static_cast<float>(td.map_y)) * kTileSizeF;
+			for (int y = y0; y < y1; ++y) {
+				const float id = inv_d_arr[y];
+				if (id == 0.0f) continue;
+				const float row_dist = dz_focal * id;
+				if (row_dist <= 0.0f || row_dist > max_ray_dist) continue;
+				const int tx = Utils::Clamp(static_cast<int>(base_x + row_dist * rdx_t), 0, TILE_SIZE - 1);
+				const int ty = Utils::Clamp(static_cast<int>(base_y + row_dist * rdy_t), 0, TILE_SIZE - 1);
+				const uint32_t px = td.tex_px[ty * td.tex_stride + tx];
+				const uint32_t a = px & alpha_mask;
+				if (a == alpha_mask) dst_pixels[y * dst_stride + td.x] = px;
+				else if (a != 0u) {
+					uint32_t& dst = dst_pixels[y * dst_stride + td.x];
+					dst = BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+		}
+		else {
+			const int tex_x = Utils::Clamp(static_cast<int>(td.wall_x * kTileSizeF), 0, TILE_SIZE - 1);
+			const float inv_focal = td.depth * inv_focal_val;
+			float v = td.z_ref - (camera_z - (static_cast<float>(y0) + 0.5f - horizon_y) * inv_focal);
+			const bool shade = (td.side == 1);
+			for (int y = y0; y < y1; ++y) {
+				int tex_y;
+				if (!td.repeat) {
+					tex_y = static_cast<int>((v / std::max(1e-4f, td.world_h)) * kTileSizeF);
+					v += inv_focal;
+					if (tex_y < 0 || tex_y >= TILE_SIZE) continue;
+				}
+				else {
+					tex_y = static_cast<int>(v * kTileSizeF + kTileWrapBias) & kTileMask;
+					v += inv_focal;
+				}
+				uint32_t px = td.tex_px[tex_y * td.tex_stride + tex_x];
+				const uint32_t a = px & alpha_mask;
+				if (a == 0u) continue;
+				if (shade) px = DarkenPixelFast(px, rs, gs, bs, as);
+				uint32_t& dst = dst_pixels[y * dst_stride + td.x];
+				dst = (a == alpha_mask) ? px : BlendPremulFast(dst, px, rs, gs, bs, as);
+			}
+		}
+		};
+
+	std::vector<Billboard> entries;
+	entries.reserve(billboards.size() + shifted_upper_cells.size() + composite_instances.size() + Game_Map::GetEvents().size() + 4);
 
 	for (auto& bb : billboards) {
-		entries.push_back({ bb.world_x, bb.world_y, 0.0f, 0.0f, std::move(bb.texture), bb.square_tile });
+		entries.push_back(std::move(bb));
 	}
 	billboards.clear();
 
-	// Normal events & [WALL_D] doors
-	for (auto& ev : Game_Map::GetEvents()) {
-		if (!ev.IsActive() || !ev.GetActivePage()) {
-			continue;
+	for (const auto& sc : shifted_upper_cells) {
+		const int cidx = sc.ry * map_w + sc.rx;
+		if (upper_visited[cidx] == visit_stamp) continue;
+		upper_visited[cidx] = visit_stamp;
+		EmitUpperTileBillboards(scene, sc.rx, sc.ry, sc.upper_idx);
+		for (auto& b : billboards) {
+			entries.push_back(std::move(b));
 		}
-		const auto name = ev.GetName();
-		if (name == "[WALL]" || name == "[WALL_S]") {
-			continue;
-		}
-		BitmapRef tex = scene.GetEventSprite(ev.GetId(), cam_dir, false);
-		if (!tex || tex->bpp() != 4) {
-			continue;
-		}
-		float ex = static_cast<float>(ev.GetSpriteX()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
-		float ey = static_cast<float>(ev.GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
-		if (loop_h) {
-			ex = WrapCoord(ex, map_w);
-		}
-		if (loop_v) {
-			ey = WrapCoord(ey, map_h);
-		}
-		const float ez = (static_cast<float>(ev.GetJumpHeight()) * kJumpHeightScale) / static_cast<float>(TILE_SIZE);
-		entries.push_back({ ex, ey, ez, 0.0f, std::move(tex), ev.HasTileSprite() });
+		billboards.clear();
 	}
 
-	// Vehicles (Boat, Ship, Airship)
+	for (const auto& inst : composite_instances) {
+		const CompositeRule& rule = composite_rules[inst.rule_idx];
+		BitmapRef tex = GetCompositeTexture(inst.rule_idx);
+		if (!tex || tex->bpp() != 4) continue;
+		const CellData* anchor_cell = GetCell(inst.anchor_x, inst.anchor_y);
+		const float base_z = (rule.z_relative && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+		const float ch = rule.has_height ? rule.height : ComputeSpriteHeight(*tex, event_height);
+		entries.push_back({
+			inst.world_x,
+			inst.world_y,
+			base_z + rule.z,
+			ch,
+			0.1f,
+			rule.depth_bias,
+			0,
+			std::move(tex),
+			true
+			});
+	}
+
+	if (third_person && camera_mode == CameraMode::FollowPlayer) {
+		auto& player = *Main_Data::game_player;
+		BitmapRef hero_tex;
+		float hero_z = 0.0f;
+		if (const CellData* hc = GetCell(player.GetX(), player.GetY())) hero_z = hc->floor_h;
+
+		if (player.IsAboard()) {
+			if (auto* vehicle = player.GetVehicle()) {
+				const int vid = vehicle->GetVehicleType();
+				const int char_id = (vid == Game_Vehicle::Boat) ? Game_Character::CharBoat
+					: (vid == Game_Vehicle::Ship) ? Game_Character::CharShip
+					: Game_Character::CharAirship;
+				hero_tex = scene.GetEventSprite(char_id, cam_dir, false);
+				if (vehicle->IsFlying()) hero_z += (static_cast<float>(vehicle->GetAltitude()) * kFlightElevationMult) / kTileSizeF;
+			}
+		}
+		else {
+			hero_tex = scene.GetEventSprite(Game_Character::CharPlayer, cam_dir, false);
+			hero_z += (static_cast<float>(player.GetJumpHeight()) * kJumpHeightScale) / kTileSizeF;
+		}
+
+		if (hero_tex && hero_tex->bpp() == 4) {
+			float hx = loop_h ? WrapCoord(player_x, map_w) : player_x;
+			float hy = loop_v ? WrapCoord(player_y, map_h) : player_y;
+			const float hs = ComputeSpriteHeight(*hero_tex, hero_height);
+			entries.push_back({ hx, hy, hero_z, hs, kThirdPersonMinHeroDepth, kThirdPersonHeroDepthBias, 0, std::move(hero_tex), false });
+		}
+	}
+
+	for (auto& ev : Game_Map::GetEvents()) {
+		if (!ev.IsActive() || !ev.GetActivePage()) continue;
+		const auto name = ev.GetName();
+		if (name == "[WALL]" || name == "[WALL_S]") continue;
+		BitmapRef tex = scene.GetEventSprite(ev.GetId(), cam_dir, false);
+		if (!tex || tex->bpp() != 4) continue;
+		float ex = static_cast<float>(ev.GetSpriteX()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
+		float ey = static_cast<float>(ev.GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
+		if (loop_h) ex = WrapCoord(ex, map_w);
+		if (loop_v) ey = WrapCoord(ey, map_h);
+		float base_z = 0.0f;
+		if (const CellData* ec = GetCell(ev.GetX(), ev.GetY())) base_z = ec->floor_h;
+		const float ez = base_z + (static_cast<float>(ev.GetJumpHeight()) * kJumpHeightScale) / kTileSizeF;
+		const bool is_tile = ev.HasTileSprite();
+		const float es = ComputeSpriteHeight(*tex, event_height);
+		entries.push_back({ ex, ey, ez, es, 0.1f, 0.0f, 0, std::move(tex), is_tile });
+	}
+
 	for (int vid : { Game_Vehicle::Boat, Game_Vehicle::Ship, Game_Vehicle::Airship }) {
 		auto* vehicle = Game_Map::GetVehicle(static_cast<Game_Vehicle::Type>(vid));
-		if (!vehicle || !vehicle->IsInCurrentMap() || vehicle->IsAboard()) {
-			continue;
-		}
+		if (!vehicle || !vehicle->IsInCurrentMap() || vehicle->IsAboard()) continue;
 		const int char_id = (vid == Game_Vehicle::Boat) ? Game_Character::CharBoat
 			: (vid == Game_Vehicle::Ship) ? Game_Character::CharShip
 			: Game_Character::CharAirship;
 		BitmapRef tex = scene.GetEventSprite(char_id, cam_dir, false);
-		if (!tex || tex->bpp() != 4) {
-			continue;
-		}
+		if (!tex || tex->bpp() != 4) continue;
 		float vx = static_cast<float>(vehicle->GetSpriteX()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
 		float vy = static_cast<float>(vehicle->GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
-		if (loop_h) {
-			vx = WrapCoord(vx, map_w);
-		}
-		if (loop_v) {
-			vy = WrapCoord(vy, map_h);
-		}
-		const float vz = vehicle->IsFlying()
-			? (static_cast<float>(vehicle->GetAltitude()) * kFlightElevationMult) / static_cast<float>(TILE_SIZE)
-			: 0.0f;
-		entries.push_back({ vx, vy, vz, 0.0f, std::move(tex), false });
+		if (loop_h) vx = WrapCoord(vx, map_w);
+		if (loop_v) vy = WrapCoord(vy, map_h);
+		float vz = 0.0f;
+		if (const CellData* vc = GetCell(vehicle->GetX(), vehicle->GetY())) vz = vc->floor_h;
+		if (vehicle->IsFlying()) vz += (static_cast<float>(vehicle->GetAltitude()) * kFlightElevationMult) / kTileSizeF;
+		const float vs = ComputeSpriteHeight(*tex, event_height);
+		entries.push_back({ vx, vy, vz, vs, 0.1f, 0.0f, 0, std::move(tex), false });
 	}
 
-	// Expand looped instances across map seams within view distance and frustum
-	const float plane_len = std::tan(fov_rad * 0.5f);
-	const float max_bound = kMaxRayDist * (plane_len + 0.5f);
-	const float max_horiz = plane_len + 0.5f;
+	const float max_bound = max_ray_dist * (plane_len + 0.5f);
+	const float max_horiz = std::max(1.0f, plane_len + 0.5f);
+	const float focal_over_w = focal / static_cast<float>(std::max(1, screen_w));
 
 	std::vector<ElevBillboard> draw_entries;
 	draw_entries.reserve(entries.size());
@@ -1263,46 +2376,104 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 	for (const auto& e : entries) {
 		const float base_sx = ShortestLinearDelta(cam_x, e.world_x, loop_h, map_w);
 		const float base_sy = ShortestLinearDelta(cam_y, e.world_y, loop_v, map_h);
+		const float tex_aspect = static_cast<float>(e.texture->GetWidth()) / static_cast<float>(std::max(1, e.texture->GetHeight()));
+		const float world_half_w = e.height_scale * tex_aspect * 0.5f;
+		const float tx_half_w = focal_over_w * e.height_scale * tex_aspect;
+		const float cull_bound = max_bound + world_half_w;
 
-		const int kx_min = (loop_h && map_w > 0) ? static_cast<int>(std::ceil((-max_bound - base_sx) / static_cast<float>(map_w))) : 0;
-		const int kx_max = (loop_h && map_w > 0) ? static_cast<int>(std::floor((max_bound - base_sx) / static_cast<float>(map_w))) : 0;
-		const int ky_min = (loop_v && map_h > 0) ? static_cast<int>(std::ceil((-max_bound - base_sy) / static_cast<float>(map_h))) : 0;
-		const int ky_max = (loop_v && map_h > 0) ? static_cast<int>(std::floor((max_bound - base_sy) / static_cast<float>(map_h))) : 0;
+		const int kx_min = (loop_h && map_w > 0) ? static_cast<int>(std::ceil((-cull_bound - base_sx) / static_cast<float>(map_w))) : 0;
+		const int kx_max = (loop_h && map_w > 0) ? static_cast<int>(std::floor((cull_bound - base_sx) / static_cast<float>(map_w))) : 0;
+		const int ky_min = (loop_v && map_h > 0) ? static_cast<int>(std::ceil((-cull_bound - base_sy) / static_cast<float>(map_h))) : 0;
+		const int ky_max = (loop_v && map_h > 0) ? static_cast<int>(std::floor((cull_bound - base_sy) / static_cast<float>(map_h))) : 0;
 
 		for (int ky = ky_min; ky <= ky_max; ++ky) {
 			const float sy = base_sy + static_cast<float>(ky * map_h);
 			for (int kx = kx_min; kx <= kx_max; ++kx) {
 				const float sx = base_sx + static_cast<float>(kx * map_w);
 				const float depth = inv_det * (-plane_y * sx + plane_x * sy);
-				if (depth <= 0.1f || depth >= kMaxRayDist) {
-					continue;
-				}
+				if (depth <= e.min_depth || depth >= max_ray_dist) continue;
 				const float transform_x = inv_det * (dir_y * sx - dir_x * sy);
-				if (std::fabs(transform_x) > depth * max_horiz) {
-					continue;
-				}
-				draw_entries.push_back({ cam_x + sx, cam_y + sy, e.z_offset, depth, e.texture, e.square_tile });
+				if (std::fabs(transform_x) > depth * max_horiz + tx_half_w) continue;
+				ElevBillboard eb;
+				static_cast<Billboard&>(eb) = e;
+				eb.world_x = cam_x + sx;
+				eb.world_y = cam_y + sy;
+				eb.depth = depth;
+				draw_entries.push_back(std::move(eb));
 			}
 		}
 	}
 
-	// Sort far-to-near so nearer sprites draw over farther ones
 	std::sort(draw_entries.begin(), draw_entries.end(), [](const ElevBillboard& a, const ElevBillboard& b) {
+		if (std::fabs(a.depth - b.depth) > 1e-4f) return a.depth > b.depth;
+		if (std::fabs(a.z_offset - b.z_offset) > 1e-4f) return a.z_offset < b.z_offset;
+		return a.layer_order < b.layer_order;
+		});
+
+	std::sort(trans_draws.begin(), trans_draws.end(), [](const TransColDraw& a, const TransColDraw& b) {
 		return a.depth > b.depth;
 		});
 
-	for (const auto& e : draw_entries) {
-		DrawElevatedBillboard(dst_pixels, dst_stride, screen_w, screen_h,
-			cam_x, cam_y, camera_z, e, dir_x, dir_y, inv_det, z_buffer);
+	// Interleave deferred transparent extrude/ceiling columns and billboards strictly back-to-front
+	size_t td_idx = 0;
+	const size_t td_count = trans_draws.size();
+
+	for (const auto& bb : draw_entries) {
+		while (td_idx < td_count && trans_draws[td_idx].depth >= bb.depth) {
+			draw_trans_col(trans_draws[td_idx++]);
+		}
+
+		const float sx = bb.world_x - cam_x;
+		const float sy = bb.world_y - cam_y;
+		const float transform_x = inv_det * (dir_y * sx - dir_x * sy);
+		const float transform_y = bb.depth;
+		const int sprite_screen_x = static_cast<int>((screen_w * 0.5f) * (1.0f + transform_x / transform_y));
+
+		const int tex_w = bb.texture->GetWidth();
+		const int tex_h = bb.texture->GetHeight();
+		const int tex_stride = bb.texture->pitch() / static_cast<int>(sizeof(uint32_t));
+		const auto* tex_pixels = static_cast<const uint32_t*>(bb.texture->pixels());
+
+		const float wall_h = focal / transform_y;
+		const int base_y = static_cast<int>(horizon_y + ((camera_z - bb.z_offset) * focal) / transform_y);
+		const int sprite_h = std::max(1, static_cast<int>(wall_h * bb.height_scale));
+		const int sprite_w = std::max(1, static_cast<int>(sprite_h * (static_cast<float>(tex_w) / static_cast<float>(std::max(1, tex_h)))));
+
+		const int raw_y0 = base_y - sprite_h;
+		const int raw_x0 = sprite_screen_x - sprite_w / 2;
+		const int draw_y0 = std::max(0, raw_y0);
+		const int draw_y1 = std::min(screen_h, base_y);
+		const int draw_x0 = std::max(0, raw_x0);
+		const int draw_x1 = std::min(screen_w, raw_x0 + sprite_w);
+
+		const float test_depth = std::max(0.01f, transform_y - bb.depth_bias);
+
+		for (int stripe = draw_x0; stripe < draw_x1; ++stripe) {
+			int clip_y0 = 0;
+			int clip_y1 = screen_h;
+			QueryColumnClip(stripe, test_depth, screen_h, clip_y0, clip_y1);
+
+			const int y0 = std::max(draw_y0, clip_y0);
+			const int y1 = std::min(draw_y1, clip_y1);
+			if (y0 >= y1) continue;
+
+			const int tex_x = Utils::Clamp((stripe - raw_x0) * tex_w / sprite_w, 0, tex_w - 1);
+			for (int y = y0; y < y1; ++y) {
+				const int tex_y = Utils::Clamp((y - raw_y0) * tex_h / sprite_h, 0, tex_h - 1);
+				const uint32_t px = tex_pixels[tex_y * tex_stride + tex_x];
+				const uint32_t a = px & alpha_mask;
+				if (a == alpha_mask) {
+					dst_pixels[y * dst_stride + stripe] = px;
+				}
+				else if (a != 0u) {
+					uint32_t& dst = dst_pixels[y * dst_stride + stripe];
+					dst = BlendPremulFast(dst, px, rs, gs, bs, as);
+				}
+			}
+		}
 	}
-}
 
-void RaycastView::DrawBillboard(uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-	const Billboard& bb, float dir_x, float dir_y, float /*plane_x*/, float /*plane_y*/, float inv_det) {
-
-	const float sx = ShortestLinearDelta(cam_x, bb.world_x, Game_Map::LoopHorizontal(), map_w);
-	const float sy = ShortestLinearDelta(cam_y, bb.world_y, Game_Map::LoopVertical(), map_h);
-	ElevBillboard e{ cam_x + sx, cam_y + sy, 0.0f, bb.depth, bb.texture, bb.square_tile };
-	DrawElevatedBillboard(dst_pixels, dst_stride, screen_w, screen_h,
-		cam_x, cam_y, ComputeCameraZ(), e, dir_x, dir_y, inv_det, z_buffer);
+	while (td_idx < td_count) {
+		draw_trans_col(trans_draws[td_idx++]);
+	}
 }

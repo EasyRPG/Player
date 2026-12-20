@@ -894,15 +894,32 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 	std::swap(*src_pic, *dst_pic);
 }
 
-void Game_Pictures::ShowRaycastView(int pic_id, int move_type, int sky_mode) {
+void Game_Pictures::ShowRaycastView(int pic_id, int move_type, int sky_mode, int fov, bool third_person,
+	std::string_view json_config, const void* ordered_json_ptr) {
 	auto& pic = GetPicture(pic_id);
-	pic.SetRaycastView(move_type, sky_mode);
+	pic.SetRaycastView(move_type, sky_mode, fov, third_person, json_config, ordered_json_ptr);
 }
 
-void Game_Pictures::Picture::SetRaycastView(int move_type, int sky_mode) {
+void Game_Pictures::Picture::SetRaycastView(int move_type, int sky_mode, int fov, bool third_person,
+	std::string_view json_config, const void* ordered_json_ptr) {
+	auto apply_json = [&]() {
+#ifdef HAVE_NLOHMANN_JSON
+		if (ordered_json_ptr) {
+			raycast_view->ApplyJsonConfig(ordered_json_ptr);
+		}
+		else
+#endif
+			if (!json_config.empty()) {
+				raycast_view->ApplyJsonConfig(json_config);
+			}
+		};
+
 	if (raycast_view) {
 		raycast_view->SetMoveType(move_type);
 		raycast_view->SetSkyMode(sky_mode);
+		raycast_view->SetFov(fov);
+		raycast_view->SetThirdPerson(third_person);
+		apply_json();
 		if (sprite) {
 			sprite->SetVisible(true);
 		}
@@ -944,6 +961,9 @@ void Game_Pictures::Picture::SetRaycastView(int move_type, int sky_mode) {
 
 	raycast_view = std::make_unique<RaycastView>(move_type);
 	raycast_view->SetSkyMode(sky_mode);
+	raycast_view->SetFov(fov);
+	raycast_view->SetThirdPerson(third_person);
+	apply_json();
 	CreateSprite();
 	sprite->SetBitmap(raycast_view->GetBitmap());
 	sprite->OnPictureShow();

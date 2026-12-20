@@ -983,7 +983,8 @@ void Game_Player::UpdatePan() {
 		// Depending on the position, floor or ceil the value
 		dx = Utils::RoundTo<double>(std::abs(maniac_pan_current_x)) == std::ceil(std::abs(maniac_pan_current_x)) ? static_cast<int>(std::floor(dx2)) : static_cast<int>(std::ceil(dx2));
 		dy = Utils::RoundTo<double>(std::abs(maniac_pan_current_y)) == std::ceil(std::abs(maniac_pan_current_y)) ? static_cast<int>(std::floor(dy2)) : static_cast<int>(std::ceil(dy2));
-	} else {
+	}
+	else {
 		dx = std::min(step, std::abs(pan_remain_x));
 		dy = std::min(step, std::abs(pan_remain_y));
 
@@ -991,21 +992,30 @@ void Game_Player::UpdatePan() {
 		dy = pan_remain_y >= 0 ? dy : -dy;
 	}
 
+	int pan_dx = dx;
+	int pan_dy = dy;
+
 	int screen_x = Game_Map::GetPositionX();
 	int screen_y = Game_Map::GetPositionY();
 
 	Game_Map::AddScreenX(screen_x, dx);
 	Game_Map::AddScreenY(screen_y, dy);
 
-	// If we hit the edge of the map before pan finishes.
-	if (dx == 0 && dy == 0) {
-		return;
+	if (raycast_move_type == RaycastView::kMoveTypeDisabled) {
+		// If we hit the edge of the map before pan finishes.
+		if (dx == 0 && dy == 0) {
+			return;
+		}
+		pan_dx = dx;
+		pan_dy = dy;
 	}
 
-	Game_Map::Scroll(dx, dy);
+	if (dx != 0 || dy != 0) {
+		Game_Map::Scroll(dx, dy);
+	}
 
-	data()->pan_current_x -= dx;
-	data()->pan_current_y -= dy;
+	data()->pan_current_x -= pan_dx;
+	data()->pan_current_y -= pan_dy;
 }
 
 bool Game_Player::TriggerEventAt(int x, int y, bool triggered_by_decision_key, bool face_player) {

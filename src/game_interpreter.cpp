@@ -6499,6 +6499,15 @@ bool Game_Interpreter::CommandEasyRpgSetRaycastView(lcf::rpg::EventCommand const
 	const int move_type = (com.parameters.size() >= 3) ? com.parameters[2] : RaycastView::kMoveTypeGrid;
 	const int sky_mode = (com.parameters.size() >= 4) ? com.parameters[3] : RaycastView::kSkyModeFlat;
 
+	int fov = RaycastView::kDefaultFovDeg;
+	if (com.parameters.size() >= 6) {
+		const int param_fov = ValueOrVariable(com.parameters[4], com.parameters[5]);
+		if (param_fov > 0) {
+			fov = param_fov;
+		}
+	}
+	const bool third_person = (com.parameters.size() >= 7) ? (com.parameters[6] != 0) : false;
+
 	if (pic_id <= 0 || move_type < 0) {
 		Main_Data::game_player->SetRaycastMoveType(RaycastView::kMoveTypeDisabled);
 		if (pic_id > 0) {
@@ -6507,8 +6516,31 @@ bool Game_Interpreter::CommandEasyRpgSetRaycastView(lcf::rpg::EventCommand const
 		return true;
 	}
 
+	std::string inline_json;
+	const void* cached_json_ptr = nullptr;
+
+#ifdef HAVE_NLOHMANN_JSON
+	// Optional parameters [7, 8]: Maniac string variable (mode 1 = direct, 2 = indirect)
+	if (com.parameters.size() >= 9 && com.parameters[7] > 0 && Player::IsPatchManiac()) {
+		const int str_id = ValueOrVariable(com.parameters[7] - 1, com.parameters[8]);
+		if (auto* j = Main_Data::game_strings->ParseJson(str_id)) {
+			cached_json_ptr = j;
+		}
+	}
+#endif
+
+	// Auto-detect inline JSON in com.string (e.g. "{ \"camera\": { ... } }")
+	if (!cached_json_ptr && !com.string.empty()) {
+		std::string expanded = PendingMessage::ApplyTextInsertingCommands(
+			ToString(com.string), Player::escape_char, Game_Message::CommandCodeInserter);
+		std::string_view sv = Utils::TrimWhitespace(expanded);
+		if (!sv.empty() && sv.front() == '{') {
+			inline_json = ToString(sv);
+		}
+	}
+
 	Main_Data::game_player->SetRaycastMoveType(move_type);
-	Main_Data::game_pictures->ShowRaycastView(pic_id, move_type, sky_mode);
+	Main_Data::game_pictures->ShowRaycastView(pic_id, move_type, sky_mode, fov, third_person, inline_json, cached_json_ptr);
 	return true;
 }
 

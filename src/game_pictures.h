@@ -134,8 +134,8 @@ public:
 		bool IsWindowAttached() const;
 		bool IsCanvas() const;
 
-		void SetRaycastView(int move_type, int sky_mode = 0);
 		std::unique_ptr<RaycastView> raycast_view;
+		void SetRaycastView(int move_type, int sky_mode, int fov, bool third_person, std::string_view json_config = {}, const void* ordered_json_ptr = nullptr);
 	};
 
 	/**
@@ -166,8 +166,7 @@ public:
 	 */
 	void SwapPicture(int id1, int id2);
 
-	void ShowRaycastView(int pic_id, int move_type, int sky_mode = 0);
-
+	void ShowRaycastView(int pic_id, int move_type, int sky_mode, int fov, bool third_person, std::string_view json_config = {}, const void* ordered_json_ptr = nullptr);
 private:
 	void RequestPictureSprite(Picture& pic);
 	void OnPictureSpriteReady(FileRequestResult*, int id);
