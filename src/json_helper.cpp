@@ -21,6 +21,7 @@
 
 #include "output.h"
 #include <nlohmann/json.hpp>
+#include <algorithm>
 #include <charconv>
 #include "string_view.h"
 
@@ -45,21 +46,79 @@ namespace {
 		return json_obj.dump();
 	}
 
+	std::optional<unsigned> GetArrayIndex(std::string_view key) {
+		unsigned index;
+		auto [p, ec] = std::from_chars(key.data(), key.data() + key.size(), index);
+		if (ec != std::errc() || p != key.data() + key.size() || (key.size() > 1 && key.front() == '0')) {
+			return {};
+		}
+		return index;
+	}
+
+	std::vector<std::string> SplitPath(std::string_view json_path) {
+		std::vector<std::string> keys;
+		for (json::json_pointer ptr{std::string(json_path)}; !ptr.empty(); ptr.pop_back()) {
+			keys.push_back(ptr.back());
+		}
+		std::reverse(keys.begin(), keys.end());
+		return keys;
+	}
+
+	template <typename JsonType>
+	JsonType* GetChild(JsonType& parent, const std::string& key) {
+		if (parent.is_object()) {
+			auto it = parent.find(key);
+			return it != parent.end() ? &*it : nullptr;
+		}
+		if (parent.is_array()) {
+			auto index = GetArrayIndex(key);
+			return index && *index < parent.size() ? &parent[*index] : nullptr;
+		}
+		return nullptr;
+	}
+
 	// Helper to get a reference to the target json value, handling the root path case.
+	// Does not use json::contains because it throws on some invalid array indices.
 	template <typename JsonType>
 	JsonType* GetJsonTarget(JsonType& json_obj, std::string_view json_path) {
+		JsonType* target = &json_obj;
+
 		if (json_path == "/") {
-			return &json_obj;
+			return target;
 		}
 
-		std::string path_str(json_path);
-		json::json_pointer ptr(path_str);
-
-		if (json_obj.contains(ptr)) {
-			return &json_obj[ptr];
+		for (const auto& key: SplitPath(json_path)) {
+			target = GetChild(*target, key);
+			if (!target) {
+				return nullptr;
+			}
 		}
 
-		return nullptr;
+		return target;
+	}
+
+	// Checks if json::operator[] can create the path without throwing
+	bool CanSetValue(const json& json_obj, std::string_view json_path) {
+		const json* parent = &json_obj;
+
+		for (const auto& key: SplitPath(json_path)) {
+			if (!parent || parent->is_null()) {
+				// Will be created: As an array when the key is numeric, otherwise as an object
+				if (key.find_first_not_of("0123456789") == std::string::npos && !GetArrayIndex(key)) {
+					return false;
+				}
+			} else if (parent->is_array()) {
+				if (key != "-" && !GetArrayIndex(key)) {
+					return false;
+				}
+			} else if (!parent->is_object()) {
+				return false;
+			}
+
+			parent = parent ? GetChild(*parent, key) : nullptr;
+		}
+
+		return true;
 	}
 
 } // namespace
@@ -85,6 +144,14 @@ namespace Json_Helper {
 			return false;
 		}
 
+		for (auto pos = json_path.find('~'); pos != std::string_view::npos; pos = json_path.find('~', pos + 1)) {
+			auto escaped = json_path.substr(pos + 1, 1);
+			if (escaped != "0" && escaped != "1") {
+				Output::Warning("JSON: ~ must be followed by 0 or 1: {}", json_path);
+				return false;
+			}
+		}
+
 		return true;
 	}
 
@@ -105,10 +172,13 @@ namespace Json_Helper {
 		if (json_path == "/") {
 			json_obj = obj_value;
 		}
-		else {
+		else if (CanSetValue(json_obj, json_path)) {
 			std::string path_str(json_path);
 			json::json_pointer ptr(path_str);
 			json_obj[ptr] = obj_value;
+		}
+		else {
+			Output::Warning("JSON: Cannot set value at: {}", json_path);
 		}
 
 		return json_obj.dump();
@@ -191,12 +261,12 @@ namespace Json_Helper {
 			return json_obj.dump();
 		}
 
-		std::string path_str(json_path);
-		json::json_pointer ptr(path_str);
-
-		if (!json_obj.contains(ptr)) {
+		if (!GetJsonTarget(json_obj, json_path)) {
 			return {};
 		}
+
+		std::string path_str(json_path);
+		json::json_pointer ptr(path_str);
 
 		auto parent_ptr = ptr.parent_pointer();
 		json& parent = json_obj[parent_ptr];
@@ -259,13 +329,7 @@ namespace Json_Helper {
 	}
 
 	bool Contains(const json& json_obj, std::string_view json_path) {
-		if (json_path == "/") {
-			return true;
-		}
-		std::string path_str(json_path);
-		json::json_pointer ptr(path_str);
-
-		return json_obj.contains(ptr);
+		return GetJsonTarget(json_obj, json_path) != nullptr;
 	}
 
 } // namespace Json_Helper

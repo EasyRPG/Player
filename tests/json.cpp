@@ -59,6 +59,60 @@ TEST_CASE("Set Value") {
 
 	set("/obj", R"({"key":"value"})");
 	CHECK_EQ(get("/obj/key"), "value");
+
+	set("/class/name", "Knight");
+	set("/new/0/key", "1");
+	CHECK_EQ(get("/new"), R"([{"key":1}])");
+}
+
+TEST_CASE("Set Value with invalid path") {
+	auto check = [](std::string_view source, std::string_view path) {
+		CAPTURE(source);
+		CAPTURE(path);
+		auto obj = *Json_Helper::Parse(source);
+		CHECK_EQ(Json_Helper::SetValue(obj, path, "1"), source);
+	};
+
+	for (auto source: {R"("text")", "1", "1.5", "true"}) {
+		check(source, "/key");
+	}
+
+	check(R"({"key":"text"})", "/key/sub");
+	check(R"({"key":"text"})", "/key/sub/sub");
+	check("[1]", "/key");
+	check("[1]", "/01");
+	check("[1]", "/1a");
+	check("{}", "/key/01");
+	check("{}", "/key/");
+	check("[[1]]", "/0/");
+	check("[1]", "/99999999999999999999");
+}
+
+TEST_CASE("Invalid array index") {
+	auto obj = load("obj.json");
+	const auto orig = obj;
+
+	for (auto path: {"/atk/", "/atk//0", "/atk/99999999999999999999"}) {
+		CAPTURE(path);
+		CHECK_EQ(Json_Helper::GetValue(obj, path), "");
+		CHECK_EQ(Json_Helper::GetLength(obj, path), 0);
+		CHECK_EQ(Json_Helper::GetType(obj, path), "");
+		CHECK_EQ(Json_Helper::RemoveValue(obj, path), "");
+		CHECK_EQ(Json_Helper::PushValue(obj, path, "1"), "");
+		CHECK_FALSE(Json_Helper::Contains(obj, path));
+	}
+
+	CHECK_EQ(obj, orig);
+}
+
+TEST_CASE("Check Json Pointer") {
+	CHECK(Json_Helper::CheckJsonPointer("/"));
+	CHECK(Json_Helper::CheckJsonPointer("/a~0b~1c"));
+
+	CHECK_FALSE(Json_Helper::CheckJsonPointer(""));
+	CHECK_FALSE(Json_Helper::CheckJsonPointer("key"));
+	CHECK_FALSE(Json_Helper::CheckJsonPointer("/a~b"));
+	CHECK_FALSE(Json_Helper::CheckJsonPointer("/a~"));
 }
 
 TEST_CASE("Get Length") {
