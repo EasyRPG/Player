@@ -817,6 +817,17 @@ void Bitmap::Clear() {
 	memset(pixels(), '\0', height() * pitch());
 }
 
+void Bitmap::SetClipRect(Rect const& rect) {
+	pixman_region32_t region;
+	pixman_region32_init_rect(&region, rect.x, rect.y, rect.width, rect.height);
+	pixman_image_set_clip_region32(bitmap.get(), &region);
+	pixman_region32_fini(&region);
+}
+
+void Bitmap::ResetClipRect() {
+	pixman_image_set_clip_region32(bitmap.get(), nullptr);
+}
+
 void Bitmap::ClearRect(Rect const& dst_rect) {
 	pixman_color_t pcolor = {};
 	pixman_box32_t box = {

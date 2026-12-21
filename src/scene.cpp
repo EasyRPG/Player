@@ -324,7 +324,7 @@ std::shared_ptr<Scene> Scene::Find(SceneType type) {
 void Scene::DrawBackground(Bitmap& dst) {
 	dst.Fill(Main_Data::game_system->GetBackgroundColor());
 	if (Main_Data::game_dynrpg) {
-		Main_Data::game_dynrpg->OnSystemBackgroundDrawn(type, dst);
+		Main_Data::game_dynrpg->OnSystemBackgroundDrawn(dst);
 	}
 }
 
