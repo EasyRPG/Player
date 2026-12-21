@@ -57,10 +57,14 @@ NOTE: For games that only use ASCII (English games) use '1252'.
   Disable autodetection of the simulated engine. Possible options:
    - 'rpg2k'       - RPG Maker 2000 (v1.00 - v1.10)
    - 'rpg2kv150'   - RPG Maker 2000 (v1.50 - v1.51)
-   - 'rpg2ke'      - RPG Maker 2000 RPG Maker 2000 (English release, v1.61)
+   - 'rpg2ke'      - RPG Maker 2000 (English release, v1.61)
    - 'rpg2k3'      - RPG Maker 2003 (v1.00 - v1.04)
    - 'rpg2k3v105'  - RPG Maker 2003 (v1.05 - v1.09a)
-   - 'rpg2k3e'     - RPG Maker 2003 RPG Maker 2003 (English release, v1.12)
+   - 'rpg2k3e'     - RPG Maker 2003 (English release, v1.12)
+
+*--engine-path* _FILE_::
+  Path to the executable (e.g. 'RPG_RT.exe') used by the automatic engine
+  detection.
 
 *--font1* _FILE_::
   Path to a font to use for the first font. The system graphic of the game
@@ -108,6 +112,12 @@ NOTE: For games that only use ASCII (English games) use '1252'.
 *--patch-antilag-switch* _SWITCH_::
   Disables event page refreshing when the switch 'SWITCH' is set to 'ON'.
 
+*--patch-better-aep* _VAR_::
+  Enable support for the BetterAEP Patch by Cherry, commonly used for custom
+  title screens. The built-in title screen is skipped and a new game is started.
+  When End Event Processing is executed and variable _VAR_ has the value 1 the
+  load menu is opened, when the value is 2 the game is closed.
+
 *--patch-common-this*::
   Enable usage of __This Event__ in common events in any version of the engine.
   By default, this behaviour is only enabled for RPG Maker 2003 v1.12.
@@ -124,6 +134,37 @@ NOTE: For games that only use ASCII (English games) use '1252'.
 *--patch-easyrpg*::
   Enable EasyRPG extensions such as support for 32 bit images and large charsets.
 
+*--patch-encounter-alert* _ARG_ _VAR_::
+  Variable or Switch to set when a random encounter occurs. If the EncounterAlert
+  variable is set, random encounters will no longer start battles.
+  Feature from the Encounter Randomness Alert Patch by KotatsuAkira.
+  When no ARG is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=encounter_alert
+  https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=encounter_alert_mepr
+    Values for ARG:
+   - -sw: Switch to set ON when a random encounter is triggered (default: 1018)
+   - -var: Variable that receives the ID of the troop when a random encounter
+     is triggered (default: 3355)
+
+*--patch-explus* [-var _VAR_ [-var _VAR2_]]::
+  Feature from the EXPlus [+] Patch by bugmenot.
+  The selected variable and the 3 variables after set the EXP boost in percent to
+  gain during battles for the party members (default: 3333).
+  The second -var sets the variable to retrieve the actor position in the party
+  when using Conditional Branch: Actor is in the party (default: 3332, 0 disables
+  this feature).
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=explus_plus
+
+*--patch-guardrevamp* _ARG_ _VAL_::
+  Feature from the GuardRevamp Patch by bugmenot.
+  When no ARG is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=guard_revamp
+  Values for ARG:
+   - -normal: When a target with a normal defense is attacked, alter the damage by the
+  percentage value set instead of halving damage (default: 50).
+   - -strong: When a target with a strong defense is attacked, alter the damage by the
+  percentage value set instead of dividing damage by 4 (default: 25).
+
 *--patch-key-patch*::
   Enable support for the Key Patch by Ineluki.
 
@@ -136,9 +177,45 @@ NOTE: For games that only use ASCII (English games) use '1252'.
   Not adjusting the variable ranges is useful if you are adding the patch to an
   existing game, as this reduces the likelihood that the game will stop working.
 
+*--patch-monsca* _ARG_ _VAR_::
+  Feature from the MonSca and MonScaPlus Patch by bugmenot.
+  The stats are scaled by the formula: stat * value of the variable / 1000.
+  When no ARG is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=mon_sca
+  Values for ARG:
+   - -maxhp: Use the value of the variable to scale the Max HP stat of the enemy
+     (default: 1001).
+   - -maxsp: Use the value of the variable to scale the Max MP stat of the enemy
+     (default: 1002).
+   - -atk: Use the value of the variable to scale the Attack stat of the enemy
+     (default: 1003).
+   - -def: Use the value of the variable to scale the Defense stat of the enemy
+     (default: 1004).
+   - -spi: Use the value of the variable to scale the Mind stat of the enemy
+     (default: 1005).
+   - -agi: Use the value of the variable to scale the Agility stat of the enemy
+     (default: 1006).
+   - -exp: Use the value of the variable to scale the experience received after
+     beating an enemy (default: 1007).
+   - -gold:  Use the value of the variable to scale the money received after beating
+     an enemy (default: 1008).
+   - -item: Add the value of the variable to the item ID dropped by an enemy
+     (default: 1009).
+   - -droprate: Use the value of the variable to scale the item drop rate of an enemy
+     (default: 1010).
+   - -lvlscale: If the Switch ID is set to ON, use the alternative scaling formula
+     for enemy battle stats: the value is also multiplied by the average party level
+     (default: 1001).
+   - -plus: If set to 1, Variables used for enemy scaling will be offset by the
+     position of the enemy in the troop (default: 0).
+
 *--patch-pic-unlock*::
   Picture movement is not interrupted by messages in any version of the engine.
-  By default, this behaviour is only enabled for RPG Maker 2003 v1.12.
+  By default, this behaviour is only enabled for RPG Maker 2000 v1.61 and RPG Maker 2003 v1.12.
+
+*--patch-powermode*::
+  Enable support for the PowerMode 2003 Patch by firesta.
+  See also: https://www.makerpendium.de/index.php?title=PowerMode_2003
 
 *--patch-rpg2k3-cmds*::
   Support all RPG Maker 2003 event commands in any version of the engine.
@@ -184,7 +261,8 @@ NOTE: When using the game browser all games will share the same save directory!
 
 *--fps-render-window*::
   Render the frames per second counter in both fullscreen and windowed mode.
-  Can be disabled with *--no-fps-render-window*.
+  Use *--show-fps* to restore the default behaviour or *--no-show-fps* to
+  disable the counter.
 
 *--fullscreen*::
   Start in fullscreen mode.
@@ -228,6 +306,10 @@ NOTE: When using the game browser all games will share the same save directory!
 *--window*::
   Start in windowed mode.
 
+*--window-zoom* _N_::
+  In windowed mode the window size is 'N' times the game resolution.
+  The default is 2.
+
 
 === Audio options
 
@@ -244,7 +326,7 @@ NOTE: When using the game browser all games will share the same save directory!
   Adds 'FILE' to the list of soundfonts used for playing MIDI files and use
   this one with highest precedence. The soundfont must be in SF2 format.
 
-*--soundfont-path* _P_::
+*--soundfont-path* _PATH_::
   Configures the path where the settings scene looks for soundfonts. The user
   can choose from any soundfont in the directory. This is more flexible than
   using *--soundfont* directly. The default path is 'config-path/Soundfont'.
@@ -308,6 +390,10 @@ arguments are supported:
 
 == Environment
 
+'RPG_GAME_PATH', 'RPG_TEST_GAME_PATH'::
+  Path to the game that is used when *--project-path* is not specified.
+  'RPG_TEST_GAME_PATH' takes precedence.
+
 'RPG2K_RTP_PATH'::
   Full path to a directory containing an extracted RPG Maker 2000
   Runtime Package (RTP).
@@ -330,6 +416,18 @@ option supports directory lists as well.
 NOTE: Use colon (':') or semicolon (';') as separator. Use '--soundfont'
 to specify a soundfont on the command line.
 
+'TIMIDITY_CFG'::
+  Path to the Timidity configuration used by the WildMidi MIDI synthesizer.
+
+'WINEPREFIX'::
+  Wine prefix whose registry is searched for the RTP installation path.
+  The default is '$HOME/.wine'.
+
+'XDG_DATA_HOME', 'XDG_DATA_DIRS'::
+  The RTP is also searched in the folders 'rtp/2000' and 'rtp/2003' of these
+  directories. The defaults are '$HOME/.local/share' and
+  '/usr/local/share:/usr/share'.
+
 
 == Files
 
@@ -349,13 +447,22 @@ Options in section 'Game':
 *Engine*=_ENGINE_::
   Same as *--engine*.
 
+*EnginePath*=_FILE_::
+  Same as *--engine-path*.
+
 Options in section 'Patch' (see also options starting with *--patch*):
 
 *AntiLagSwitch*=_SWITCH_::
-  Same as *--patch-anti-lag-switch* 'SWITCH'.
+  Same as *--patch-antilag-switch* 'SWITCH'.
+
+*BetterAEP*=_VAR_::
+  Same as *--patch-better-aep* _VAR_.
 
 *CommonThisEvent*=_1_::
   Same as *--patch-common-this*.
+
+*Destiny*=_1_::
+  Enables support for the Destiny Patch (stub, not currently supported).
 
 *DirectMenu*=_VAR_::
   Same as *--patch-direct-menu* 'VAR'.
@@ -366,17 +473,74 @@ Options in section 'Patch' (see also options starting with *--patch*):
 *EasyRPG*=_1_::
   Same as *--patch-easyrpg*.
 
+*EncounterAlert.Switch*=_SW_::
+  Same as *--patch-encounter-alert -sw* 'SW'.
+
+*EncounterAlert.Var*=_VAR_::
+  Same as *--patch-encounter-alert -var* 'VAR'.
+
+*EXPlus.VarActorInParty*=_VAR_::
+  Same as the second *-var* of *--patch-explus*.
+  
+*EXPlus.VarExpBoost*=_VAR_::
+  Same as the first *-var* of *--patch-explus*.
+
+*GuardRevamp.NormalDefense*=_VAL_::
+  Same as *--patch-guardrevamp -normal* 'VAL'.
+  
+*GuardRevamp.StrongDefense*=_VAL_::
+  Same as *--patch-guardrevamp -strong* 'VAL'.
+
 *KeyPatch*=_1_::
   Same as *--patch-key-patch*.
 
 *Maniac*=_[N]_::
   Same as *--patch-maniac* 'N'.
 
+*MonSca.MaxHP*=_VAR_::
+  Same as *--patch-monsca -maxhp* 'VAR'.
+
+*MonSca.MaxSP*=_VAR_::
+  Same as *--patch-monsca -maxsp* 'VAR'.
+
+*MonSca.Attack*=_VAR_::
+  Same as *--patch-monsca -atk* 'VAR'.
+
+*MonSca.Defense*=_VAR_::
+  Same as *--patch-monsca -def* 'VAR'.
+
+*MonSca.Spirit*=_VAR_::
+  Same as *--patch-monsca -spi* 'VAR'.
+
+*MonSca.Agility*=_VAR_::
+  Same as *--patch-monsca -agi* 'VAR'.
+
+*MonSca.Experience*=_VAR_::
+  Same as *--patch-monsca -exp* 'VAR'.
+
+*MonSca.Money*=_VAR_::
+  Same as *--patch-monsca -gold* 'VAR'.
+
+*MonSca.ItemId*=_VAR_::
+  Same as *--patch-monsca -item* 'VAR'.
+
+*MonSca.ItemDropRate*=_VAR_::
+  Same as *--patch-monsca -droprate* 'VAR'.
+
+*MonSca.LevelScaling*=_SW_::
+  Same as *--patch-monsca -lvlscale* 'SW'.
+
+*MonSca.Plus*=_1_::
+  Same as *--patch-monsca -plus 1*.
+
 *PicUnlock*=_1_::
   Same as *--patch-pic-unlock*.
 
+*PowerMode2003*=_1_::
+  Same as *--patch-powermode*.
+
 *RPG2k3Commands*=_1_::
-  Same as *--patch-rpg2k3-commands*.
+  Same as *--patch-rpg2k3-cmds*.
 
 NOTE: Providing any patch option disables the patch autodetection of the engine.
 
@@ -455,19 +619,19 @@ https://github.com/EasyRPG/Player/issues
 
 == Copyright / Authors
 
-EasyRPG Player is Copyright (C) 2007-2025 the EasyRPG authors, see file
+EasyRPG Player is Copyright (C) 2007-2026 the EasyRPG authors, see file
 AUTHORS.md for details.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU GPL version 3.
-See the file COPYING or http://gnu.org/licenses/gpl.html for details.
+See the file COPYING or https://www.gnu.org/licenses/gpl-3.0.html for details.
 
 
 == See Also
 
 mkxp - An open source RGSS (Ruby Game Scripting System) interface
 implementation that aims to support games created by "RPG Maker XP",
-"RPG Maker VX" and "RPG Maker VX Ace".
+"RPG Maker VX" and "RPG Maker VX Ace": https://github.com/Ancurio/mkxp
 
 For additional information about EasyRPG software and related projects there
 is a wiki: https://wiki.easyrpg.org
