@@ -2111,6 +2111,9 @@ static Game_Map::Parallax::Params GetParallaxParams() {
 std::string Game_Map::Parallax::GetName() {
 	return GetParallaxParams().name;
 }
+Game_Map::Parallax::Params Game_Map::Parallax::GetParams() {
+	return GetParallaxParams();
+}
 
 int Game_Map::Parallax::GetX() {
 	return (-panorama.pan_x / TILE_SIZE) / 2;

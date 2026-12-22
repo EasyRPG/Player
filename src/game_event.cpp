@@ -164,6 +164,7 @@ void Game_Event::RefreshPage() {
 		ClearWaitingForegroundExecution();
 		SetPaused(false);
 		SetThrough(true);
+		ClearAuroraGraphic();
 		this->page = new_page;
 		return;
 	}

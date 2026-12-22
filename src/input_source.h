@@ -145,6 +145,25 @@ namespace Input {
 		*/
 		void SimulateKeyPress(Input::Keys::InputKey key);
 
+		/**
+		* Persist a simulated key hold until released with SimulateKeyUp.
+		* @param key
+		*/
+		void SimulateKeyDown(Input::Keys::InputKey key);
+
+		/**
+		* Release a persistent simulated key hold.
+		* @param key
+		*/
+		void SimulateKeyUp(Input::Keys::InputKey key);
+
+		/**
+		* Clears all persistent simulated key holds.
+		*/
+		void ClearSimulatedKeys();
+
+		void SetMousePosition(int x, int y) { mouse_pos = { x, y }; }
+
 	protected:
 		void Record();
 		void UpdateGamepad();
@@ -159,6 +178,7 @@ namespace Input {
 		KeyStatus keystates;
 		KeyStatus keymask;
 		KeyStatus keystates_virtual;
+		KeyStatus keystates_held;
 		Point mouse_pos;
 		AnalogInput analog_input;
 

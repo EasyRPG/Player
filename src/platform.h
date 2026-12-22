@@ -95,6 +95,31 @@ namespace Platform {
 		 * @return true when the directory was created or already exists.
 		 */
 		bool MakeDirectory(bool follow_symlinks) const;
+		/**
+		 * Removes/deletes the file.
+		 * @return true on success.
+		 */
+		bool Remove() const;
+
+		/**
+		 * Removes the directory.
+		 * @return true on success.
+		 */
+		bool RemoveDir() const;
+
+		/**
+		 * Renames the file or directory.
+		 * @param new_name New path or filename
+		 * @return true on success.
+		 */
+		bool Rename(const std::string& new_name) const;
+
+		/**
+		 * Sets file attributes.
+		 * @param attrs Attributes bitmask
+		 * @return true on success.
+		 */
+		bool SetAttributes(int attrs) const;
 
 	private:
 #ifdef _WIN32

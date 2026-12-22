@@ -189,6 +189,14 @@ void Spriteset_Map::ReplaceUpAt(int x, int y, int tile_index) {
 	tilemap->SetMapTileDataUpAt(x, y, tile_id);
 }
 
+void Spriteset_Map::ReplaceDownRawAt(int x, int y, int chip_id, bool disable_autotile) {
+	tilemap->SetMapTileDataDownAt(x, y, chip_id, disable_autotile);
+}
+
+void Spriteset_Map::ReplaceUpRawAt(int x, int y, int chip_id) {
+	tilemap->SetMapTileDataUpAt(x, y, chip_id);
+}
+
 bool Spriteset_Map::RequireClear(DrawableList& drawable_list) {
 	if (drawable_list.empty()) {
 		return true;

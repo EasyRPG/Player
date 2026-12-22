@@ -35,6 +35,51 @@ Filesystem::Filesystem(std::string base_path, FilesystemView parent_fs) : base_p
 	tree = DirectoryTree::Create(*this);
 };
 
+bool Filesystem::RemoveFile(std::string_view path) const {
+	bool res = vRemoveFile(path);
+	if (res) {
+		ClearCache(path);
+	}
+	return res;
+}
+
+bool Filesystem::RemoveDir(std::string_view path) const {
+	bool res = vRemoveDir(path);
+	if (res) {
+		ClearCache(path);
+	}
+	return res;
+}
+
+bool Filesystem::Rename(std::string_view from, std::string_view to) const {
+	bool res = vRename(from, to);
+	if (res) {
+		ClearCache(from);
+		ClearCache(to);
+	}
+	return res;
+}
+
+bool Filesystem::SetAttributes(std::string_view path, int attrs) const {
+	return vSetAttributes(path, attrs);
+}
+
+bool Filesystem::vRemoveFile(std::string_view) const {
+	return false;
+}
+
+bool Filesystem::vRemoveDir(std::string_view) const {
+	return false;
+}
+
+bool Filesystem::vRename(std::string_view, std::string_view) const {
+	return false;
+}
+
+bool Filesystem::vSetAttributes(std::string_view, int) const {
+	return false;
+}
+
 Filesystem_Stream::InputStream Filesystem::OpenInputStream(std::string_view name, std::ios_base::openmode m) const {
 	if (name.empty()) {
 		return Filesystem_Stream::InputStream();
@@ -431,4 +476,24 @@ std::string FilesystemView::Describe() const {
 	} else {
 		return fs->Describe() + " -> " + GetSubPath();
 	}
+}
+
+bool FilesystemView::RemoveFile(std::string_view path) const {
+	assert(fs);
+	return fs->RemoveFile(MakePath(path));
+}
+
+bool FilesystemView::RemoveDir(std::string_view path) const {
+	assert(fs);
+	return fs->RemoveDir(MakePath(path));
+}
+
+bool FilesystemView::Rename(std::string_view from, std::string_view to) const {
+	assert(fs);
+	return fs->Rename(MakePath(from), MakePath(to));
+}
+
+bool FilesystemView::SetAttributes(std::string_view path, int attrs) const {
+	assert(fs);
+	return fs->SetAttributes(MakePath(path), attrs);
 }

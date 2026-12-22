@@ -933,7 +933,8 @@ std::vector<std::string> Game_Interpreter::GetChoices(int max_num_choices) {
 
 		if (static_cast<Cmd>(com.code) == Cmd::ShowChoiceOption && com.parameters.size() > 0 && com.parameters[0] < max_num_choices) {
 			// Choice found
-			s_choices.push_back(ToString(com.string));
+			std::string choice = ToString(com.string);
+			s_choices.push_back(std::move(choice));
 		}
 
 		if (static_cast<Cmd>(com.code) == Cmd::ShowChoiceEnd) {
@@ -966,6 +967,7 @@ bool Game_Interpreter::CommandShowMessage(lcf::rpg::EventCommand const& com) { /
 	PendingMessage pm(Game_Message::CommandCodeInserter);
 	pm.SetIsEventMessage(true);
 	pm.SetFromForegroundInterpreter(main_flag);
+	pm.SetCallingEventId(GetThisEventId());
 
 	// Set first line
 	pm.PushLine(ToString(com.string));
@@ -1038,6 +1040,11 @@ bool Game_Interpreter::CommandChangeFaceGraphic(lcf::rpg::EventCommand const& co
 		return false;
 	}
 
+	Main_Data::game_system->ClearAuroraFaceBitmap();
+	if (Main_Data::game_destiny) {
+		Main_Data::game_destiny->InvalidateSheet(Destiny::FACESET_HANDLE);
+	}
+
 	Main_Data::game_system->SetMessageFaceName(ToString(CommandStringOrVariableBitfield(com, 3, 0, 4)));
 	Main_Data::game_system->SetMessageFaceIndex(ValueOrVariableBitfield(com, 3, 1, 0));
 	Main_Data::game_system->SetMessageFaceRightPosition(com.parameters[1] != 0);
@@ -1072,6 +1079,7 @@ bool Game_Interpreter::CommandShowChoices(lcf::rpg::EventCommand const& com) { /
 	PendingMessage pm(Game_Message::CommandCodeInserter);
 	pm.SetIsEventMessage(true);
 	pm.SetFromForegroundInterpreter(main_flag);
+	pm.SetCallingEventId(GetThisEventId());
 
 	// Choices setup
 	std::vector<std::string> choices = GetChoices(4);
@@ -1100,16 +1108,9 @@ bool Game_Interpreter::CommandInputNumber(lcf::rpg::EventCommand const& com) { /
 		return false;
 	}
 
-	PendingMessage pm(Game_Message::CommandCodeInserter);
-	pm.SetIsEventMessage(true);
-	pm.SetFromForegroundInterpreter(main_flag);
-
 	int variable_id = com.parameters[1];
 	int digits = com.parameters[0];
 
-	pm.PushNumInput(variable_id, digits);
-
-	Game_Message::SetPendingMessage(std::move(pm));
 	_state.show_message = true;
 
 	// Continue
@@ -2192,6 +2193,9 @@ std::optional<bool> Game_Interpreter::HandleDynRpgScript(const lcf::rpg::EventCo
 std::optional<bool> Game_Interpreter::HandleDestinyScript(const lcf::rpg::EventCommand& com) {
 	// DestinyScript
 	if (Player::IsPatchDestiny()) {
+		if (com.code == static_cast<int32_t>(Cmd::Comment_2)) {
+			return {};
+		}
 		if (com.string.empty() || com.string[0] != '$') {
 			// Not a DestinyScript
 			return {};

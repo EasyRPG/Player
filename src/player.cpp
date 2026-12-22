@@ -389,6 +389,10 @@ void Player::Update(bool update_scene) {
 		if (Main_Data::game_ineluki) {
 			Main_Data::game_ineluki->Update();
 		}
+
+		if (Player::IsPatchDestiny() && Main_Data::game_destiny) {
+			Main_Data::game_destiny->Update();
+		}
 		RuntimePatches::OnUpdate();
 		Scene::instance->Update();
 	}
@@ -1514,6 +1518,9 @@ Engine options:
                       enabled.
  --patch-common-this  Enable usage of "This Event" in common events in any
                       version of the engine.
+ --patch-destiny      Enable support of Destiny Patch (DestinyScript,
+                      MessageLink, AuroraSheet).
+ --patch-direct-menu VAR
  --patch-direct-menu VAR
                       Directly access subscreens of the default menu by setting
                       VAR.

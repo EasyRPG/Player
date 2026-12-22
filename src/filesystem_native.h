@@ -43,6 +43,10 @@ protected:
 	std::streambuf* CreateOutputStreambuffer(std::string_view path, std::ios_base::openmode mode) const override;
 	bool GetDirectoryContent(std::string_view path, std::vector<DirectoryTree::Entry>& entries) const override;
 	bool vMakeDirectory(std::string_view path, bool follow_symlinks) const override;
+	bool vRemoveFile(std::string_view path) const override;
+	bool vRemoveDir(std::string_view path) const override;
+	bool vRename(std::string_view from, std::string_view to) const override;
+	bool vSetAttributes(std::string_view path, int attrs) const override;
 	bool IsFeatureSupported(Feature f) const override;
 	std::string Describe() const override;
 	/** @} */

@@ -72,6 +72,9 @@ class PendingMessage {
 		void SetFromForegroundInterpreter(bool value) { from_fg_interpreter = value; }
 		bool IsFromForegroundInterpreter() const { return from_fg_interpreter; }
 		static std::string ApplyTextInsertingCommands(std::string input, uint32_t escape_char, const CommandInserter& cmd_fn);
+		void SetCallingEventId(int value) { calling_event_id = value; }
+		int GetCallingEventId() const { return calling_event_id; }
+		static int GetActiveCallingEventId();
 
 	private:
 		int PushLineImpl(std::string msg);
@@ -89,6 +92,7 @@ class PendingMessage {
 		bool enable_face = true;
 		bool is_event_message = false;
 		bool from_fg_interpreter = false;
+		int calling_event_id = 0;
 };
 
 

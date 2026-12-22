@@ -22,6 +22,7 @@
 #include "options.h"
 #include "cache.h"
 #include "output.h"
+#include "game_destiny.h"
 #include "game_map.h"
 #include "game_pictures.h"
 #include "game_screen.h"
@@ -186,6 +187,10 @@ void Game_Pictures::OnBattleEnd() {
 
 bool Game_Pictures::Picture::Show(const ShowParams& params) {
 	needs_update = true;
+	if (Main_Data::game_destiny) {
+		Main_Data::game_destiny->InvalidateSheet(data.ID);
+		Main_Data::game_destiny->ErasePictureAction(data.ID);
+	}
 
 	data.name = params.name;
 	data.use_transparent_color = params.use_transparent_color;
@@ -335,6 +340,10 @@ void Game_Pictures::Picture::Erase() {
 	}
 	if (IsWindowAttached()) {
 		Main_Data::game_windows->Erase(data.ID);
+	}
+	if (Main_Data::game_destiny) {
+		Main_Data::game_destiny->InvalidateSheet(data.ID);
+		Main_Data::game_destiny->ErasePictureAction(data.ID);
 	}
 	data.easyrpg_type = lcf::rpg::SavePicture::EasyRpgType_default;
 }
@@ -580,6 +589,10 @@ void Game_Pictures::Picture::LoadCanvas() {
 
 lcf::rpg::SavePicture Game_Pictures::Picture::OnSave() const {
 	auto save_data = data;
+
+	if (save_data.name == "<AuroraSheet>") {
+		save_data.name.clear();
+	}
 
 	if (IsCanvas()) {
 		// Write compressed image data into the savefile
@@ -861,6 +874,17 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 
 	if (dst_pic->IsRequestPending()) {
 		RequestPictureSprite(*dst_pic);
+	}
+
+	if (Main_Data::game_destiny) {
+		if (id1 > 0) {
+			Main_Data::game_destiny->InvalidateSheet(id1);
+			Main_Data::game_destiny->ErasePictureAction(id1);
+		}
+		if (id2 > 0) {
+			Main_Data::game_destiny->InvalidateSheet(id2);
+			Main_Data::game_destiny->ErasePictureAction(id2);
+		}
 	}
 
 	// Must be last (invalidates references)

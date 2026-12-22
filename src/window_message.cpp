@@ -326,12 +326,20 @@ void Window_Message::InsertNewPage() {
 	}
 
 	if (IsFaceEnabled()) {
-		if (!Main_Data::game_system->IsMessageFaceRightPosition()) {
-			contents_x = LeftMargin + FaceSize + RightFaceMargin;
-			DrawFace(Main_Data::game_system->GetMessageFaceName(), Main_Data::game_system->GetMessageFaceIndex(), LeftMargin, TopMargin, Main_Data::game_system->IsMessageFaceFlipped());
+		int face_x = Main_Data::game_system->IsMessageFaceRightPosition() ? 248 : LeftMargin;
+		contents_x = Main_Data::game_system->IsMessageFaceRightPosition() ? 0 : (LeftMargin + FaceSize + RightFaceMargin);
+
+		if (const auto& aurora_face = Main_Data::game_system->GetAuroraFaceBitmap()) {
+			int face_idx = Main_Data::game_system->GetMessageFaceIndex();
+			int sx = (face_idx % 4) * FaceSize;
+			int sy = (face_idx / 4) * FaceSize;
+			if (sx + FaceSize <= aurora_face->GetWidth() && sy + FaceSize <= aurora_face->GetHeight()) {
+				contents->Blit(face_x, TopMargin, *aurora_face, Rect(sx, sy, FaceSize, FaceSize), Opacity::Opaque());
+			} else if (aurora_face->GetWidth() >= FaceSize && aurora_face->GetHeight() >= FaceSize) {
+				contents->Blit(face_x, TopMargin, *aurora_face, Rect(0, 0, FaceSize, FaceSize), Opacity::Opaque());
+			}
 		} else {
-			contents_x = 0;
-			DrawFace(Main_Data::game_system->GetMessageFaceName(), Main_Data::game_system->GetMessageFaceIndex(), 248, TopMargin, Main_Data::game_system->IsMessageFaceFlipped());
+			DrawFace(Main_Data::game_system->GetMessageFaceName(), Main_Data::game_system->GetMessageFaceIndex(), face_x, TopMargin, Main_Data::game_system->IsMessageFaceFlipped());
 		}
 	} else {
 		contents_x = 0;
@@ -937,6 +945,7 @@ void Window_Message::SetWait(int frames) {
 }
 
 bool Window_Message::IsFaceEnabled() const {
-	return pending_message.IsFaceEnabled() && !Main_Data::game_system->GetMessageFaceName().empty();
+	return pending_message.IsFaceEnabled()
+		&& (!Main_Data::game_system->GetMessageFaceName().empty() || Main_Data::game_system->GetAuroraFaceBitmap() != nullptr);
 }
 

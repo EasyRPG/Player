@@ -105,6 +105,17 @@ public:
 	 */
 	virtual bool ShowCursor(bool /* flag */) { return true; };
 
+	 /**
+	 * Warps the mouse cursor to the specified game coordinates.
+	 *
+	 * @param x Target X in virtual game coordinates.
+	 * @param y Target Y in virtual game coordinates.
+	 */
+	virtual void WarpMouse(int x, int y) {
+		mouse_pos.x = x;
+		mouse_pos.y = y;
+	}
+
 	/**
 	 * Outputs the error message in a custom way depending on platform
 	 *

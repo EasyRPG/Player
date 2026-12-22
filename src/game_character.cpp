@@ -18,6 +18,7 @@
 // Headers
 #include "audio.h"
 #include "game_character.h"
+#include "game_destiny.h"
 #include "game_map.h"
 #include "game_player.h"
 #include "game_switches.h"
@@ -59,6 +60,39 @@ void Game_Character::MoveTo(int map_id, int x, int y) {
 	SetX(x);
 	SetY(y);
 	SetRemainingStep(0);
+}
+
+void Game_Character::ClearAuroraGraphic() {
+	if (!aurora_bitmap && !Main_Data::game_destiny) {
+		return;
+	}
+	aurora_bitmap.reset();
+	if (!Player::IsPatchDestiny() || !Main_Data::game_destiny) {
+		return;
+	}
+	int handle = 0;
+	switch (_type) {
+		case Player:
+			handle = 10000 + Destiny::HERO_HANDLE;
+			break;
+		case Vehicle:
+			handle = 10000 + Destiny::HERO_HANDLE + static_cast<Game_Vehicle*>(this)->GetVehicleType();
+			break;
+		case Event:
+			handle = 10000 + static_cast<Game_Event*>(this)->GetId();
+			break;
+	}
+	if (handle != 0) {
+		Main_Data::game_destiny->InvalidateSheet(handle);
+	}
+}
+
+void Game_Character::SetSpriteGraphic(std::string sprite_name, int index) {
+	if (data()->sprite_name != sprite_name || data()->sprite_id != index) {
+		ClearAuroraGraphic();
+	}
+	data()->sprite_name = std::move(sprite_name);
+	data()->sprite_id = index;
 }
 
 int Game_Character::GetJumpHeight() const {

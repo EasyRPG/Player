@@ -82,6 +82,16 @@ public:
 	void ReplaceUpAt(int x, int y, int tile_index);
 
 	/**
+	 * Replaces a single tile in lower layer at the given coordinates using a raw chip ID.
+	 */
+	void ReplaceDownRawAt(int x, int y, int chip_id, bool disable_autotile);
+
+	/**
+	 * Replaces a single tile in upper layer at the given coordinates using a raw chip ID.
+	 */
+	void ReplaceUpRawAt(int x, int y, int chip_id);
+
+	/**
 	 * @return true if we should clear the screen before drawing the map
 	 */
 	bool RequireClear(DrawableList& drawable_list);

@@ -708,6 +708,31 @@ bool Sdl2Ui::ShowCursor(bool flag) {
 	return temp_flag;
 }
 
+
+void Sdl2Ui::WarpMouse(int x, int y) {
+	mouse_pos.x = x;
+	mouse_pos.y = y;
+
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	if (!sdl_window || !main_surface || viewport.w <= 0 || viewport.h <= 0 ||
+		main_surface->width() <= 0 || main_surface->height() <= 0) {
+		return;
+	}
+
+	int win_x = viewport.x + (x * viewport.w) / main_surface->width();
+	int win_y = viewport.y + (y * viewport.h) / main_surface->height();
+
+#ifdef __EMSCRIPTEN__
+	double display_ratio = emscripten_get_device_pixel_ratio();
+	if (display_ratio > 0.0) {
+		win_x = static_cast<int>(win_x / display_ratio);
+		win_y = static_cast<int>(win_y / display_ratio);
+	}
+#endif
+
+	SDL_WarpMouseInWindow(sdl_window, win_x, win_y);
+#endif
+}
 bool Sdl2Ui::HandleErrorOutput(const std::string &message) {
 	std::string title = Player::GetFullVersionString();
 

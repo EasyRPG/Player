@@ -248,3 +248,52 @@ void Platform::Directory::Close() {
 
 	valid_entry = false;
 }
+
+bool Platform::File::Remove() const {
+#if defined(_WIN32)
+	return ::DeleteFileW(filename.c_str()) != 0;
+#elif defined(__vita__)
+	return ::sceIoRemove(filename.c_str()) >= 0;
+#else
+	return ::unlink(filename.c_str()) == 0;
+#endif
+}
+
+bool Platform::File::RemoveDir() const {
+#if defined(_WIN32)
+	return ::RemoveDirectoryW(filename.c_str()) != 0;
+#elif defined(__vita__)
+	return ::sceIoRmdir(filename.c_str()) >= 0;
+#else
+	return ::rmdir(filename.c_str()) == 0;
+#endif
+}
+
+bool Platform::File::Rename(const std::string& new_name) const {
+#if defined(_WIN32)
+	std::wstring wnew_name = Utils::ToWideString(new_name);
+	return ::MoveFileW(filename.c_str(), wnew_name.c_str()) != 0;
+#elif defined(__vita__)
+	return ::sceIoRename(filename.c_str(), new_name.c_str()) >= 0;
+#else
+	return ::rename(filename.c_str(), new_name.c_str()) == 0;
+#endif
+}
+
+bool Platform::File::SetAttributes(int attrs) const {
+#if defined(_WIN32)
+	return ::SetFileAttributesW(filename.c_str(), static_cast<DWORD>(attrs)) != 0;
+#else
+	struct stat st;
+	if (::stat(filename.c_str(), &st) != 0) {
+		return false;
+	}
+	mode_t mode = st.st_mode;
+	if (attrs & 1) { // FILE_ATTRIBUTE_READONLY
+		mode &= ~(S_IWUSR | S_IWGRP | S_IWOTH);
+	} else {
+		mode |= S_IWUSR;
+	}
+	return ::chmod(filename.c_str(), mode) == 0;
+#endif
+}

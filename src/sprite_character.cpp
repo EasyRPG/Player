@@ -62,6 +62,7 @@ void Sprite_Character::Update() {
 		character_name = character->GetSpriteName();
 		character_index = character->GetSpriteIndex();
 		refresh_bitmap = false;
+		uses_aurora_bitmap = true;
 
 		if (GetBitmap() != aurora_bmp) {
 			SetBitmap(aurora_bmp);
@@ -77,7 +78,8 @@ void Sprite_Character::Update() {
 				SetOy(aurora_bmp->GetHeight());
 			}
 		}
-	} else if (tile_id != character->GetTileId() ||
+	} else if (uses_aurora_bitmap ||
+		tile_id != character->GetTileId() ||
 		character_name != character->GetSpriteName() ||
 		character_index != character->GetSpriteIndex() ||
 		refresh_bitmap
@@ -86,6 +88,7 @@ void Sprite_Character::Update() {
 		character_name = character->GetSpriteName();
 		character_index = character->GetSpriteIndex();
 		refresh_bitmap = false;
+		uses_aurora_bitmap = false;
 
 		if (UsesCharset()) {
 			FileRequestAsync* char_request = AsyncHandler::RequestFile("CharSet", character_name);

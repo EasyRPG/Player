@@ -287,6 +287,14 @@ namespace Input {
 	Point GetMousePosition();
 
 	/**
+	 * Warps the mouse cursor and updates cached input mouse coordinates.
+	 *
+	 * @param x Target X coordinate
+	 * @param y Target Y coordinate
+	 */
+	void SetMousePosition(int x, int y);
+
+	/**
 	 * Used to submit additional metadata for input recording
 	 * @param type type of data sent
 	 * @param data Sent data
@@ -311,6 +319,25 @@ namespace Input {
 	* @param button The input button which should be registered as being 'pressed'
 	*/
 	void SimulateButtonPress(Input::InputButton button);
+
+	/**
+	 * Holds a virtual raw key pressed across frames until SimulateKeyUp is called.
+	 *
+	 * @param key Key ID to hold
+	 */
+	void SimulateKeyDown(Input::Keys::InputKey key);
+
+	/**
+	 * Releases a virtual raw key previously held with SimulateKeyDown.
+	 *
+	 * @param key Key ID to release
+	 */
+	void SimulateKeyUp(Input::Keys::InputKey key);
+
+	/**
+	 * Releases all persistent simulated keys.
+	 */
+	void ClearSimulatedKeys();
 
 	/** Buttons press time (in frames). */
 	extern std::array<int, BUTTON_COUNT> press_time;

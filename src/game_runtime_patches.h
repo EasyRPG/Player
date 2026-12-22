@@ -241,7 +241,7 @@ namespace RuntimePatches {
 	/**
 	 * Support for RPG_RT patch 'Power Mode 2003'.
 	 *  (aka. "Mega Patch 2003" in Italian scene)
-	 * 
+	 *
 	 * This patch adds some specialiced commands by hooking into
 	 * the first 8 in-game variables, functionally using them
 	 * as 'Control Registers'.
@@ -298,6 +298,7 @@ constexpr Input::Keys::InputKey RuntimePatches::VirtualKeys::VirtualKeyToInputKe
 		case 0x26: return Input::Keys::UP;
 		case 0x27: return Input::Keys::RIGHT;
 		case 0x28: return Input::Keys::DOWN;
+		case 0x2C: return Input::Keys::SNAPSHOT;
 		case 0x2D: return Input::Keys::INSERT;
 		case 0x2E: return Input::Keys::DEL;
 		case 0x30: return Input::Keys::N0;
@@ -369,6 +370,8 @@ constexpr Input::Keys::InputKey RuntimePatches::VirtualKeys::VirtualKeyToInputKe
 		case 0xA1: return Input::Keys::RSHIFT;
 		case 0xA2: return Input::Keys::LCTRL;
 		case 0xA3: return Input::Keys::RCTRL;
+		case 0xA4: return Input::Keys::LALT;
+		case 0xA5: return Input::Keys::RALT;
 
 		default: return Input::Keys::NONE;
 	}
@@ -401,6 +404,7 @@ constexpr uint32_t RuntimePatches::VirtualKeys::InputKeyToVirtualKey(Input::Keys
 		case Input::Keys::UP: return 0x26;
 		case Input::Keys::RIGHT: return 0x27;
 		case Input::Keys::DOWN: return 0x28;
+		case Input::Keys::SNAPSHOT: return 0x2C;
 		case Input::Keys::INSERT: return 0x2D;
 		case Input::Keys::DEL: return 0x2E;
 		case Input::Keys::N0: return 0x30;
@@ -472,6 +476,8 @@ constexpr uint32_t RuntimePatches::VirtualKeys::InputKeyToVirtualKey(Input::Keys
 		case Input::Keys::RSHIFT: return 0xA1;
 		case Input::Keys::LCTRL: return 0xA2;
 		case Input::Keys::RCTRL: return 0xA3;
+		case Input::Keys::LALT: return 0xA4;
+		case Input::Keys::RALT: return 0xA5;
 
 		default: return 0;
 	}

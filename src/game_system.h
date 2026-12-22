@@ -31,6 +31,7 @@
 #include "string_view.h"
 #include "async_handler.h"
 #include "filesystem_stream.h"
+#include "memory_management.h"
 
 struct FileRequestResult;
 
@@ -449,6 +450,10 @@ public:
 	int GetMessageFaceWidth() const;
 	int GetMessageFaceHeight() const;
 
+	void SetAuroraFaceBitmap(BitmapRef bitmap);
+	const BitmapRef& GetAuroraFaceBitmap() const;
+	void ClearAuroraFaceBitmap();
+
 private:
 	std::string InelukiReadLink(Filesystem_Stream::InputStream& stream);
 
@@ -457,6 +462,8 @@ private:
 	void OnSeReady(FileRequestResult* result, lcf::rpg::Sound se, bool stop_sounds);
 	void OnSeInelukiReady(FileRequestResult* result, lcf::rpg::Sound se);
 	void OnChangeSystemGraphicReady(FileRequestResult* result);
+	BitmapRef aurora_face_bitmap;
+
 private:
 	lcf::rpg::SaveSystem data;
 	const lcf::rpg::System* dbsys;
@@ -493,6 +500,19 @@ inline bool Game_System::IsStopSoundFilename(std::string_view name) {
 inline void Game_System::ClearMessageFace() {
 	SetMessageFaceName("");
 	SetMessageFaceIndex(0);
+	ClearAuroraFaceBitmap();
+}
+
+inline void Game_System::SetAuroraFaceBitmap(BitmapRef bitmap) {
+	aurora_face_bitmap = std::move(bitmap);
+}
+
+inline const BitmapRef& Game_System::GetAuroraFaceBitmap() const {
+	return aurora_face_bitmap;
+}
+
+inline void Game_System::ClearAuroraFaceBitmap() {
+	aurora_face_bitmap.reset();
 }
 
 inline std::string_view Game_System::GetMessageFaceName() {

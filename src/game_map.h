@@ -769,6 +769,8 @@ namespace Game_Map {
 		 * if none).
 		 */
 		std::string GetName();
+		/** Returns the active parallax parameters (runtime override or map default). */
+		Params GetParams();
 
 		/**
 		 * Offset in pixels of the bitmap at the top-left of the screen.

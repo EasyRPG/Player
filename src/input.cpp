@@ -432,3 +432,63 @@ void Input::SimulateButtonPress(Input::InputButton button) {
 	}
 	UpdateButton(button, true);
 }
+
+void Input::SetMousePosition(int x, int y) {
+	if (DisplayUi) {
+		DisplayUi->WarpMouse(x, y);
+	}
+	if (source) {
+		source->SetMousePosition(x, y);
+	}
+}
+
+void Input::SimulateKeyDown(Input::Keys::InputKey key); void Input::SimulateKeyDown(Input::Keys::InputKey key) {
+	if (source) {
+		source->SimulateKeyDown(key);
+	}
+	auto press = [](Input::Keys::InputKey k) {
+		if (!raw_pressed[k]) {
+			raw_triggered[k] = true;
+		}
+		raw_pressed[k] = true;
+	};
+	press(key);
+	if (key == Input::Keys::SHIFT) {
+		press(Input::Keys::LSHIFT);
+	}
+	if (key == Input::Keys::CTRL) {
+		press(Input::Keys::LCTRL);
+	}
+	if (key == Input::Keys::ALT) {
+		press(Input::Keys::LALT);
+	}
+}
+
+void Input::SimulateKeyUp(Input::Keys::InputKey key) {
+	if (source) {
+		source->SimulateKeyUp(key);
+	}
+	auto release = [](Input::Keys::InputKey k) {
+		bool ui_down = DisplayUi ? DisplayUi->GetKeyStates()[k] : false;
+		if (raw_pressed[k] && !ui_down) {
+			raw_released[k] = true;
+		}
+		raw_pressed[k] = ui_down;
+	};
+	release(key);
+	if (key == Input::Keys::SHIFT) {
+		release(Input::Keys::LSHIFT);
+	}
+	if (key == Input::Keys::CTRL) {
+		release(Input::Keys::LCTRL);
+	}
+	if (key == Input::Keys::ALT) {
+		release(Input::Keys::LALT);
+	}
+}
+
+void Input::ClearSimulatedKeys() {
+	if (source) {
+		source->ClearSimulatedKeys();
+	}
+}

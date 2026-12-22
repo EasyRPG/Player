@@ -159,3 +159,19 @@ bool NativeFilesystem::IsFeatureSupported(Feature f) const {
 std::string NativeFilesystem::Describe() const {
 	return fmt::format("[Native] {}", GetPath());
 }
+
+bool NativeFilesystem::vRemoveFile(std::string_view path) const {
+	return Platform::File(ToString(path)).Remove();
+}
+
+bool NativeFilesystem::vRemoveDir(std::string_view path) const {
+	return Platform::File(ToString(path)).RemoveDir();
+}
+
+bool NativeFilesystem::vRename(std::string_view from, std::string_view to) const {
+	return Platform::File(ToString(from)).Rename(ToString(to));
+}
+
+bool NativeFilesystem::vSetAttributes(std::string_view path, int attrs) const {
+	return Platform::File(ToString(path)).SetAttributes(attrs);
+}

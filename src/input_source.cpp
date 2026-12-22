@@ -58,13 +58,26 @@ void Input::UiSource::DoUpdate(bool system_only) {
 	UpdateGamepad();
 	UpdateTouch();
 
+	keystates |= keystates_held;
+	keystates |= keystates_virtual;
+
+	if (keystates_held[Input::Keys::SHIFT]) {
+		keystates[Input::Keys::LSHIFT] = true;
+	}
+	if (keystates_held[Input::Keys::CTRL]) {
+		keystates[Input::Keys::LCTRL] = true;
+	}
+	if (keystates_held[Input::Keys::ALT]) {
+		keystates[Input::Keys::LALT] = true;
+	}
+
 	for (auto& bm: cfg.buttons) {
 		if (keymask[bm.second]) {
 			continue;
 		}
 
 		if (!system_only || Input::IsSystemButton(bm.first)) {
-			pressed_buttons[bm.first] = pressed_buttons[bm.first] || keystates[bm.second] || keystates_virtual[bm.second];
+			pressed_buttons[bm.first] = pressed_buttons[bm.first] || keystates[bm.second];
 		}
 	}
 	keystates_virtual = {};
@@ -333,6 +346,18 @@ void Input::Source::AddRecordingData(Input::RecordingData type, std::string_view
 
 void Input::Source::SimulateKeyPress(Input::Keys::InputKey key) {
 	keystates_virtual[key] = true;
+}
+
+void Input::Source::SimulateKeyDown(Input::Keys::InputKey key) {
+	keystates_held[key] = true;
+}
+
+void Input::Source::SimulateKeyUp(Input::Keys::InputKey key) {
+	keystates_held[key] = false;
+}
+
+void Input::Source::ClearSimulatedKeys() {
+	keystates_held.reset();
 }
 
 void Input::LogSource::UpdateSystem() {

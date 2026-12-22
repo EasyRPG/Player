@@ -927,6 +927,7 @@ public:
 
 	BitmapRef GetAuroraBitmap() const { return aurora_bitmap; }
 	void SetAuroraBitmap(BitmapRef bmp) { aurora_bitmap = std::move(bmp); }
+	void ClearAuroraGraphic();
 
 protected:
 	explicit Game_Character(Type type, lcf::rpg::SaveMapEventBase* d);
@@ -1118,11 +1119,6 @@ inline void Game_Character::SetMoveFailureCount(int count) {
 
 inline const std::string& Game_Character::GetSpriteName() const {
 	return data()->sprite_name;
-}
-
-inline void Game_Character::SetSpriteGraphic(std::string sprite_name, int index) {
-	data()->sprite_name = std::move(sprite_name);
-	data()->sprite_id = index;
 }
 
 inline void Game_Character::MoveRouteSetSpriteGraphic(std::string sprite_name, int index) {

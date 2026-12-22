@@ -219,6 +219,36 @@ public:
 	bool MakeDirectory(std::string_view path, bool follow_symlinks) const;
 
 	/**
+	 * Deletes a file.
+	 * @param path Path to file
+	 * @return true on success
+	 */
+	bool RemoveFile(std::string_view path) const;
+
+	/**
+	 * Removes a directory.
+	 * @param path Path to directory
+	 * @return true on success
+	 */
+	bool RemoveDir(std::string_view path) const;
+
+	/**
+	 * Renames a file or directory.
+	 * @param from Source path
+	 * @param to Destination path
+	 * @return true on success
+	 */
+	bool Rename(std::string_view from, std::string_view to) const;
+
+	/**
+	 * Sets attributes on a file or directory.
+	 * @param path Path to file or directory
+	 * @param attrs Attributes bitmask
+	 * @return true on success
+	 */
+	bool SetAttributes(std::string_view path, int attrs) const;
+
+	/**
 	 * Abstract methods to be implemented by filesystems.
 	 */
 	/** @{ */
@@ -227,6 +257,10 @@ public:
 	virtual bool Exists(std::string_view path) const = 0;
 	virtual int64_t GetFilesize(std::string_view path) const = 0;
 	virtual bool vMakeDirectory(std::string_view path, bool follow_symlinks) const;
+	virtual bool vRemoveFile(std::string_view path) const;
+	virtual bool vRemoveDir(std::string_view path) const;
+	virtual bool vRename(std::string_view from, std::string_view to) const;
+	virtual bool vSetAttributes(std::string_view path, int attrs) const;
 	virtual bool IsFeatureSupported(Feature f) const;
 	virtual std::string Describe() const = 0;
 	/** @} */
@@ -467,6 +501,36 @@ public:
 	 * @return true when the directory was created or already exists.
 	 */
 	bool MakeDirectory(std::string_view dir, bool follow_symlinks) const;
+
+	/**
+	 * Deletes a file.
+	 * @param path Path to file
+	 * @return true on success
+	 */
+	bool RemoveFile(std::string_view path) const;
+
+	/**
+	 * Removes a directory.
+	 * @param path Path to directory
+	 * @return true on success
+	 */
+	bool RemoveDir(std::string_view path) const;
+
+	/**
+	 * Renames a file or directory.
+	 * @param from Source path
+	 * @param to Destination path
+	 * @return true on success
+	 */
+	bool Rename(std::string_view from, std::string_view to) const;
+
+	/**
+	 * Sets attributes on a file or directory.
+	 * @param path Path to file or directory
+	 * @param attrs Attributes bitmask
+	 * @return true on success
+	 */
+	bool SetAttributes(std::string_view path, int attrs) const;
 
 	/**
 	 * @param f Filesystem feature to check

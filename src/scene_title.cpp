@@ -28,6 +28,7 @@
 #include "audio_secache.h"
 #include "cache.h"
 #include "game_battle.h"
+#include "game_destiny.h"
 #include "game_ineluki.h"
 #include "game_screen.h"
 #include "game_system.h"
@@ -93,6 +94,9 @@ void Scene_Title::Continue(SceneType prev_scene) {
 		Player::ResetGameObjects();
 		if (Player::IsPatchKeyPatch()) {
 			Main_Data::game_ineluki->ExecuteScriptList(FileFinder::Game().FindFile("autorun.script"));
+		}
+		if (Player::IsPatchDestiny()) {
+			Main_Data::game_destiny->Load();
 		}
 
 		Start();

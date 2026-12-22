@@ -94,6 +94,7 @@ private:
 	int x_offset = 0;
 	int y_offset = 0;
 	bool refresh_bitmap = false;
+	bool uses_aurora_bitmap = false;
 
 	void OnTileSpriteReady(FileRequestResult*);
 	void OnCharSpriteReady(FileRequestResult*);

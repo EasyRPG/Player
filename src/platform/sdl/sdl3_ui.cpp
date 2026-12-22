@@ -673,6 +673,33 @@ bool Sdl3Ui::ShowCursor(bool flag) {
 	return temp_flag;
 }
 
+void Sdl3Ui::WarpMouse(int x, int y) {
+	mouse_pos.x = x;
+	mouse_pos.y = y;
+
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+	if (!sdl_window || !main_surface || viewport.w <= 0 || viewport.h <= 0 ||
+		main_surface->width() <= 0 || main_surface->height() <= 0) {
+		return;
+	}
+
+	float pix_x = static_cast<float>(viewport.x) +
+		(static_cast<float>(x) * static_cast<float>(viewport.w) / static_cast<float>(main_surface->width()));
+	float pix_y = static_cast<float>(viewport.y) +
+		(static_cast<float>(y) * static_cast<float>(viewport.h) / static_cast<float>(main_surface->height()));
+
+	int win_w = 0, win_h = 0, pix_w = 0, pix_h = 0;
+	SDL_GetWindowSize(sdl_window, &win_w, &win_h);
+	SDL_GetWindowSizeInPixels(sdl_window, &pix_w, &pix_h);
+	if (win_w > 0 && win_h > 0 && pix_w > 0 && pix_h > 0) {
+		pix_x = pix_x * static_cast<float>(win_w) / static_cast<float>(pix_w);
+		pix_y = pix_y * static_cast<float>(win_h) / static_cast<float>(pix_h);
+	}
+
+	SDL_WarpMouseInWindow(sdl_window, pix_x, pix_y);
+#endif
+}
+
 bool Sdl3Ui::HandleErrorOutput(const std::string &message) {
 	std::string title = Player::GetFullVersionString();
 
