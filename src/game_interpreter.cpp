@@ -5975,8 +5975,10 @@ bool Game_Interpreter::CommandManiacWritePicture(lcf::rpg::EventCommand const& c
 		auto img_out = FileFinder::OpenWrite(filename);
 		if (img_out) {
 			bitmap->WritePNG(img_out, src_rect);
-			// Not ideal but figuring out the exact cache entry is complicated
-			Cache::Invalidate("Picture");
+			// Not ideal (uses first folder in the path) but figuring out the
+			// exact cache entry is complicated
+			std::string cache_prefix = FileFinder::SplitPath(FileFinder::MakeCanonical(filename)).front();
+			Cache::Invalidate(cache_prefix);
 		} else {
 			Output::Warning("ManiacSaveImage: Failed to open file for writing: {}", filename);
 		}
@@ -6079,12 +6081,17 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 
 	switch (static_cast<Cmd>(cmd.code)) {
 		case Cmd::JumpToLabel:
-		case Cmd::Label:
 		case Cmd::Loop:
 		case Cmd::BreakLoop:
 		case Cmd::EndLoop:
 		case Cmd::EndEventProcessing:
 		case Cmd::EraseEvent:
+		case Cmd::ConditionalBranch:
+		case Cmd::ConditionalBranch_B:
+		case Cmd::ShowChoice:
+		case Cmd::EnemyEncounter:
+		case Cmd::OpenShop:
+		case Cmd::ShowInn:
 			// Everything that is flow control must (unfortunately) run inside
 			// current frame
 			return ExecuteCommand(cmd);
