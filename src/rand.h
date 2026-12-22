@@ -44,6 +44,23 @@ using RNG = std::mt19937;
 int32_t GetRandomNumber(int32_t from, int32_t to);
 
 /**
+ * Gets a random float uniformly distributed in [0.0f, 1.0f).
+ * Uses the seeded RNG and respects LockRandom.
+ *
+ * @return Random number in half-open interval [0.0f, 1.0f)
+ */
+float GetRandomFloat();
+
+/**
+ * Gets a random float uniformly distributed in [from, to).
+ *
+ * @param from Interval start
+ * @param to Interval end
+ * @return Random number in half-open interval [from, to)
+ */
+float GetRandomFloat(float from, float to);
+
+/**
  * Gets the seeded Random Number Generator (RNG).
  *
  * @return the random number generator

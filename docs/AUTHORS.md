@@ -21,10 +21,15 @@ EasyRPG Player authors
 * Gabriel Kind (Ghabry)
 * gameblabla
 * Glynn Clements (glynnc)
+* gwitr
 * Johann Schopplich (johannschopplich)
 * Jorge "Maker" Feitosa (JorgeMaker8000)
 * Khelifi Mehdi (BlisterB)
+* kluxi1
+* LizardKing777
 * lumiscosity
+* lobomon
+* Lt-knb
 * lychees
 * MackValentine
 * Mariano Javier Suligoy (MarianoGNU)
@@ -32,6 +37,7 @@ EasyRPG Player authors
 * Matthew Fioravante (mateofio)
 * Mauro Junior (jetrotal)
 * MikuChan03
+* Nicolas Oulianov (oulianov)
 * Patrick Müssig (Tondorian)
 * Paulo "Zhek" Vizcaino (paulo_v)
 * Primekick
@@ -45,3 +51,4 @@ EasyRPG Player authors
 * ToolMan2k
 * Tora (aidatorajiro)
 * Tyrone Trevorrow (tyrone-sudeium)
+* white-axe

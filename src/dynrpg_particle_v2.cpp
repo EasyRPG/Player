@@ -43,6 +43,7 @@
 #include "game_switches.h"
 #include "main_data.h"
 #include "output.h"
+#include "rand.h"
 #include "scene.h"
 
 constexpr double kSinLutStep = 0.1963495408;
@@ -435,12 +436,12 @@ void Burst::NewBurst(int x0, int y0) {
 
 void Burst::InitBasic(int x0, int y0, int a, int b) {
 	for (int i = a; i < b; ++i) {
-		x[i] = x0 + 2 * rand_x * static_cast<float>(rand()) / RAND_MAX - rand_x;
-		y[i] = y0 + 2 * rand_y * static_cast<float>(rand()) / RAND_MAX - rand_y;
+		x[i] = x0 + 2 * rand_x * Rand::GetRandomFloat() - rand_x;
+		y[i] = y0 + 2 * rand_y * Rand::GetRandomFloat() - rand_y;
 		s[i] = s0;
 
-		float tmp_angle = static_cast<float>(rand()) / RAND_MAX * beta + alpha;
-		float tmp_spd = spd + rand_spd * static_cast<float>(rand()) / RAND_MAX;
+		float tmp_angle = Rand::GetRandomFloat() * beta + alpha;
+		float tmp_spd = spd + rand_spd * Rand::GetRandomFloat();
 		const int v = static_cast<int>(tmp_angle / kSinLutStep);
 		tmp_angle = (tmp_angle - v * kSinLutStep) / kSinLutStep;
 		dx[i] = tmp_spd * (sin_lut[(v + 9) & 31] * tmp_angle + sin_lut[(v + 8) & 31] * (1 - tmp_angle));
@@ -450,9 +451,9 @@ void Burst::InitBasic(int x0, int y0, int a, int b) {
 
 void Burst::InitRadial(int x0, int y0, int a, int b) {
 	for (int i = a; i < b; ++i) {
-		const float tmp_rnd = rand_r * static_cast<float>(rand()) / RAND_MAX;
-		const float tmp_angle = static_cast<float>(rand()) / RAND_MAX * beta + alpha;
-		const float tmp_spd = spd + rand_spd * static_cast<float>(rand()) / RAND_MAX;
+		const float tmp_rnd = rand_r * Rand::GetRandomFloat();
+		const float tmp_angle = Rand::GetRandomFloat() * beta + alpha;
+		const float tmp_spd = spd + rand_spd * Rand::GetRandomFloat();
 		int v = static_cast<int>(tmp_angle / kSinLutStep);
 		float p = (tmp_angle - v * kSinLutStep) / kSinLutStep;
 
@@ -699,12 +700,12 @@ void Stream::InitBasic(int a, int b, int idx) {
 	const float x0 = str_x[idx];
 	const float y0 = str_y[idx];
 	for (int i = a; i < b; ++i) {
-		x[i] = x0 + 2 * rand_x * static_cast<float>(rand()) / RAND_MAX - rand_x;
-		y[i] = y0 + 2 * rand_y * static_cast<float>(rand()) / RAND_MAX - rand_y;
+		x[i] = x0 + 2 * rand_x * Rand::GetRandomFloat() - rand_x;
+		y[i] = y0 + 2 * rand_y * Rand::GetRandomFloat() - rand_y;
 		s[i] = s0;
 
-		float tmp_angle = static_cast<float>(rand()) / RAND_MAX * beta + alpha;
-		const float tmp_spd = spd + rand_spd * static_cast<float>(rand()) / RAND_MAX;
+		float tmp_angle = Rand::GetRandomFloat() * beta + alpha;
+		const float tmp_spd = spd + rand_spd * Rand::GetRandomFloat();
 		const int v = static_cast<int>(tmp_angle / kSinLutStep);
 		tmp_angle = (tmp_angle - v * kSinLutStep) / kSinLutStep;
 		dx[i] = tmp_spd * (sin_lut[(v + 9) & 31] * tmp_angle + sin_lut[(v + 8) & 31] * (1 - tmp_angle));
@@ -716,9 +717,9 @@ void Stream::InitRadial(int a, int b, int idx) {
 	const float x0 = str_x[idx];
 	const float y0 = str_y[idx];
 	for (int i = a; i < b; ++i) {
-		const float tmp_rnd = rand_r * static_cast<float>(rand()) / RAND_MAX;
-		const float tmp_angle = static_cast<float>(rand()) / RAND_MAX * beta + alpha;
-		const float tmp_spd = spd + rand_spd * static_cast<float>(rand()) / RAND_MAX;
+		const float tmp_rnd = rand_r * Rand::GetRandomFloat();
+		const float tmp_angle = Rand::GetRandomFloat() * beta + alpha;
+		const float tmp_spd = spd + rand_spd * Rand::GetRandomFloat();
 		int v = static_cast<int>(tmp_angle / kSinLutStep);
 		float p = (tmp_angle - v * kSinLutStep) / kSinLutStep;
 

@@ -25,42 +25,46 @@ for some additional binary patches.
 *--autobattle-algo* _ALGO_::
   Which AutoBattle algorithm to use. Possible options:
 
-  - 'RPG_RT'     - The default RPG_RT compatible algo, including RPG_RT bugs
-  - 'RPG_RT+'    - The default RPG_RT compatible algo, with bug fixes
-  - 'ATTACK'     - Like RPG_RT+, but only physical attacks, no skills
+  - _RPG_RT_     - The default RPG_RT compatible algo, including RPG_RT bugs
+  - _RPG_RT+_    - The default RPG_RT compatible algo, with bug fixes
+  - _ATTACK_     - Like RPG_RT+, but only physical attacks, no skills
 
 *-c*, *--config-path* _PATH_::
   Set a custom configuration path. When not specified, the configuration folder
   in the users home directory is used. The default configuration path is
-  '$XDG_CONFIG_HOME/EasyRPG/Player'.
+  _$XDG_CONFIG_HOME/EasyRPG/Player_.
 
 *--encoding* _ENCODING_::
-  Instead of autodetecting the encoding or using the one in 'RPG_RT.ini', the
-  specified encoding is used. 'ENCODING' is the number of the codepage used in
+  Instead of autodetecting the encoding or using the one in _RPG_RT.ini_, the
+  specified encoding is used. _ENCODING_ is the number of the codepage used in
   Windows. Common encodings:
-  - '932'  - Japanese (Shift-JIS)
-  - '936'  - Simplified Chinese (GB2312)
-  - '949'  - Korean (Unified Hangul)
-  - '950'  - Traditional Chinese (Big5)
-  - '1250' - Central European
-  - '1251' - Cyrillic
-  - '1252' - Western European (Latin 1)
+  - _932_  - Japanese (Shift-JIS)
+  - _936_  - Simplified Chinese (GB2312)
+  - _949_  - Korean (Unified Hangul)
+  - _950_  - Traditional Chinese (Big5)
+  - _1250_ - Central European
+  - _1251_ - Cyrillic
+  - _1252_ - Western European (Latin 1)
 
-NOTE: For games that only use ASCII (English games) use '1252'.
+NOTE: For games that only use ASCII (English games) use _1252_.
 
 *--enemyai-algo* _ALGO_::
   Which EnemyAI algorithm to use. Possible options:
-  - 'RPG_RT'      - The default RPG_RT compatible algo, including RPG_RT bugs
-  - 'RPG_RT+'     - The default RPG_RT compatible algo, with bug fixes
+  - _RPG_RT_      - The default RPG_RT compatible algo, including RPG_RT bugs
+  - _RPG_RT+_     - The default RPG_RT compatible algo, with bug fixes
 
 *--engine* _ENGINE_::
   Disable autodetection of the simulated engine. Possible options:
-   - 'rpg2k'       - RPG Maker 2000 (v1.00 - v1.10)
-   - 'rpg2kv150'   - RPG Maker 2000 (v1.50 - v1.51)
-   - 'rpg2ke'      - RPG Maker 2000 RPG Maker 2000 (English release, v1.61)
-   - 'rpg2k3'      - RPG Maker 2003 (v1.00 - v1.04)
-   - 'rpg2k3v105'  - RPG Maker 2003 (v1.05 - v1.09a)
-   - 'rpg2k3e'     - RPG Maker 2003 RPG Maker 2003 (English release, v1.12)
+   - _rpg2k_       - RPG Maker 2000 (v1.00 - v1.10)
+   - _rpg2kv150_   - RPG Maker 2000 (v1.50 - v1.51)
+   - _rpg2ke_      - RPG Maker 2000 (English release, v1.61)
+   - _rpg2k3_      - RPG Maker 2003 (v1.00 - v1.04)
+   - _rpg2k3v105_  - RPG Maker 2003 (v1.05 - v1.09a)
+   - _rpg2k3e_     - RPG Maker 2003 (English release, v1.12)
+
+*--engine-path* _FILE_::
+  Path to the executable (e.g. _RPG_RT.exe_) used by the automatic engine
+  detection.
 
 *--font1* _FILE_::
   Path to a font to use for the first font. The system graphic of the game
@@ -79,21 +83,21 @@ NOTE: For games that only use ASCII (English games) use '1252'.
 *--font-path* _PATH_::
   Configures the path where the settings scene looks for fonts. The user can
   choose from any font in the directory. This is more flexible than using
-  *--font1* or *--font2* directly. The default path is 'config-path/Font'.
+  *--font1* or *--font2* directly. The default path is _config-path/Font_.
 
 *--language* _LANG_::
-  Loads the game translation in language/'LANG' folder.
+  Loads the game translation in language/_LANG_ folder.
 
 *--language-path* _PATH_::
-  Use the translations at 'PATH' instead of the translations
+  Use the translations at _PATH_ instead of the translations
   in the game's language folder.
 
 *--load-game-id* _ID_::
-  Skip the title scene and load Save__ID__.lsd ('ID' is padded to two digits).
+  Skip the title scene and load Save__ID__.lsd (_ID_ is padded to two digits).
 
 *--log-file* _FILE_::
   Path to the logfile. The Player will write diagnostic messages to this file.
-  The default logfile is '$XDG_STATE_HOME/EasyRPG-Player.log'.
+  The default logfile is _$XDG_STATE_HOME/EasyRPG-Player.log_.
 
 *--new-game*::
   Skip the title scene and start a new game directly.
@@ -106,14 +110,20 @@ NOTE: For games that only use ASCII (English games) use '1252'.
   graphics and silent music/sound effects in games depending on the RTP.
 
 *--patch-antilag-switch* _SWITCH_::
-  Disables event page refreshing when the switch 'SWITCH' is set to 'ON'.
+  Disables event page refreshing when the switch _SWITCH_ is set to _ON_.
+
+*--patch-better-aep* _VAR_::
+  Enable support for the BetterAEP Patch by Cherry, commonly used for custom
+  title screens. The built-in title screen is skipped and a new game is started.
+  When End Event Processing is executed and variable _VAR_ has the value 1 the
+  load menu is opened, when the value is 2 the game is closed.
 
 *--patch-common-this*::
   Enable usage of __This Event__ in common events in any version of the engine.
   By default, this behaviour is only enabled for RPG Maker 2003 v1.12.
 
 *--patch-direct-menu* _VAR_::
-  Directly access subscreens of the default menu by setting VAR.
+  Directly access subscreens of the default menu by setting _VAR_.
   See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=direct_menu
 
 *--patch-dynrpg*::
@@ -124,21 +134,95 @@ NOTE: For games that only use ASCII (English games) use '1252'.
 *--patch-easyrpg*::
   Enable EasyRPG extensions such as support for 32 bit images and large charsets.
 
+*--patch-encounter-alert* _ARG_ _VAR_::
+  Variable or Switch to set when a random encounter occurs. If the EncounterAlert
+  variable is set, random encounters will no longer start battles.
+  Feature from the Encounter Randomness Alert Patch by KotatsuAkira.
+  When no _ARG_ is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=encounter_alert
+  https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=encounter_alert_mepr
++
+Values for _ARG_:
++
+   - -sw: Switch to set ON when a random encounter is triggered (default: 1018)
+   - -var: Variable that receives the ID of the troop when a random encounter
+     is triggered (default: 3355)
+
+*--patch-explus* [*-var* _VAR_ [*-var* _VAR2_]]::
+  Feature from the EXPlus [+] Patch by bugmenot.
+  The selected variable and the 3 variables after set the EXP boost in percent to
+  gain during battles for the party members (default: 3333).
+  The second *-var* sets the variable to retrieve the actor position in the party
+  when using Conditional Branch "Actor is in the party" (default: 3332, 0 disables
+  this feature).
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=explus_plus
+
+*--patch-guardrevamp* _ARG_ _VAL_::
+  Feature from the GuardRevamp Patch by bugmenot.
+  When no _ARG_ is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=guard_revamp
++
+Values for _ARG_:
++
+   - -normal: When a target with a normal defense is attacked, alter the damage by the
+     percentage value set instead of halving damage (default: 50).
+   - -strong: When a target with a strong defense is attacked, alter the damage by the
+     percentage value set instead of dividing damage by 4 (default: 25).
+
 *--patch-key-patch*::
   Enable support for the Key Patch by Ineluki.
 
 *--patch-maniac* _[N]_::
   Enable support for the Maniac Patch by BingShan.
-  Values for N:
+  Values for _N_:
    - 1: Enable the patch (default)
    - 2: Enable the patch but do not adjust variable ranges to 32-bit.
++
+Not adjusting the variable ranges is useful if you are adding the patch to an
+existing game, as this reduces the likelihood that the game will stop working.
 
-  Not adjusting the variable ranges is useful if you are adding the patch to an
-  existing game, as this reduces the likelihood that the game will stop working.
+*--patch-monsca* _ARG_ _VAR_::
+  Feature from the MonSca and MonScaPlus Patch by bugmenot.
+  The stats are scaled by the formula: `stat * value of the variable / 1000`.
+  When no _ARG_ is provided the default values are used.
+  See also: https://dev.makerpendium.de/docs/patch_db/main-en.htm?page=mon_sca
++
+Values for _ARG_:
++
+   - -maxhp: Use the value of the variable to scale the Max HP stat of the enemy
+     (default: 1001).
+   - -maxsp: Use the value of the variable to scale the Max MP stat of the enemy
+     (default: 1002).
+   - -atk: Use the value of the variable to scale the Attack stat of the enemy
+     (default: 1003).
+   - -def: Use the value of the variable to scale the Defense stat of the enemy
+     (default: 1004).
+   - -spi: Use the value of the variable to scale the Mind stat of the enemy
+     (default: 1005).
+   - -agi: Use the value of the variable to scale the Agility stat of the enemy
+     (default: 1006).
+   - -exp: Use the value of the variable to scale the experience received after
+     beating an enemy (default: 1007).
+   - -gold: Use the value of the variable to scale the money received after beating
+     an enemy (default: 1008).
+   - -item: Add the value of the variable to the item ID dropped by an enemy
+     (default: 1009).
+   - -droprate: Use the value of the variable to scale the item drop rate of an enemy
+     (default: 1010).
+   - -lvlscale: If the Switch ID is set to ON, use the alternative scaling formula
+     for enemy battle stats: the value is also multiplied by the average party level
+     (default: 1001).
+   - -plus: If set to 1, Variables used for enemy scaling will be offset by the
+     position of the enemy in the troop (default: 0).
 
 *--patch-pic-unlock*::
   Picture movement is not interrupted by messages in any version of the engine.
-  By default, this behaviour is only enabled for RPG Maker 2003 v1.12.
+  By default, this behaviour is only enabled for RPG Maker 2000 v1.61 and
+  RPG Maker 2003 v1.12.
+
+*--patch-powermode*::
+  Enable support for the PowerMode 2003 Patch by firesta.
+  See also: https://www.makerpendium.de/index.php?title=PowerMode_2003
 
 *--patch-rpg2k3-cmds*::
   Support all RPG Maker 2003 event commands in any version of the engine.
@@ -150,24 +234,24 @@ NOTE: Providing any patch option disables the patch autodetection of the engine.
 To disable a single patch, prefix any of the patch options with *--no-*.
 
 *--project-path* _PATH_::
-  Instead of using the working directory, the game in 'PATH' is used.
+  Instead of using the working directory, the game in _PATH_ is used.
 
 *--record-input* _FILE_::
-  Record all button inputs to 'FILE'.
+  Record all button inputs to _FILE_.
 
 *--replay-input* _FILE_::
-  Replays button input from 'FILE', as generated by *--record-input*. If the
+  Replays button input from _FILE_, as generated by *--record-input*. If the
   RNG seed (*--seed*) and the state of the save file directory are the same as
   it was when the log was recorded, this should reproduce an identical run to
   the one recorded.
 
 *--rtp-path* _PATH_::
-  Adds 'PATH' to the RTP directory list and use this one with highest
+  Adds _PATH_ to the RTP directory list and use this one with highest
   precedence.
 
 *--save-path* _PATH_::
   Instead of storing save files in the game directory they are stored in
-  'PATH'. The directory must exist.
+  _PATH_. The directory must exist.
 
 NOTE: When using the game browser all games will share the same save directory!
 
@@ -184,7 +268,8 @@ NOTE: When using the game browser all games will share the same save directory!
 
 *--fps-render-window*::
   Render the frames per second counter in both fullscreen and windowed mode.
-  Can be disabled with *--no-fps-render-window*.
+  Use *--show-fps* to restore the default behaviour or *--no-show-fps* to
+  disable the counter.
 
 *--fullscreen*::
   Start in fullscreen mode.
@@ -194,9 +279,9 @@ NOTE: When using the game browser all games will share the same save directory!
   This option fakes certain metrics to make games run at higher resolutions.
   Rendering in a different resolution can cause graphical glitches or break
   games entirely. Possible options:
-   - 'original'    - 320x240 (4:3), the default resolution
-   - 'widescreen'  - 416x240 (16:9)
-   - 'ultrawide'   - 560x240 (21:9)
+   - _original_    - 320x240 (4:3), the default resolution
+   - _widescreen_  - 416x240 (16:9)
+   - _ultrawide_   - 560x240 (21:9)
 
 *--pause-focus-lost*::
   Pause the game when the window has no focus. Can be disabled with
@@ -204,12 +289,13 @@ NOTE: When using the game browser all games will share the same save directory!
 
 *--scaling* _MODE_::
   How the video output is scaled. Possible options:
-   - 'nearest'    - Scale to screen size using nearest neighbour algorithm.
+   - _nearest_    - Scale to screen size using nearest neighbour algorithm.
                     This is fast, but causes scaling artifacts.
-   - 'integer'    - Like 'nearest' but scales to a multiple of the game
+   - _integer_    - Like _nearest_ but scales to a multiple of the game
                     resolution to avoid artifacts.
-   - 'bilinear'   - Like 'nearest' but apply a bilinear filter to avoid the
+   - _bilinear_   - Like _nearest_ but apply a bilinear filter to avoid the
                     artifacts.
+
 *--show-fps*::
   Enable display of the frames per second counter. When in windowed mode it is
   shown inside the window. When in fullscreen mode it is shown in the titlebar.
@@ -228,6 +314,10 @@ NOTE: When using the game browser all games will share the same save directory!
 *--window*::
   Start in windowed mode.
 
+*--window-zoom* _N_::
+  In windowed mode the window size is _N_ times the game resolution.
+  The default is 2.
+
 
 === Audio options
 
@@ -241,13 +331,13 @@ NOTE: When using the game browser all games will share the same save directory!
   Set the volume of sound effects to a value from 0 to 100.
 
 *--soundfont* _FILE_::
-  Adds 'FILE' to the list of soundfonts used for playing MIDI files and use
+  Adds _FILE_ to the list of soundfonts used for playing MIDI files and use
   this one with highest precedence. The soundfont must be in SF2 format.
 
-*--soundfont-path* _P_::
+*--soundfont-path* _PATH_::
   Configures the path where the settings scene looks for soundfonts. The user
   can choose from any soundfont in the directory. This is more flexible than
-  using *--soundfont* directly. The default path is 'config-path/Soundfont'.
+  using *--soundfont* directly. The default path is _config-path/Soundfont_.
 
 === Debug options
 
@@ -263,18 +353,18 @@ NOTE: When using the game browser all games will share the same save directory!
   Hide the title background image and center the command menu.
 
 *--start-map-id* _ID_::
-  Overwrite the map used for new games and use Map__ID__.lmu instead ('ID' is
+  Overwrite the map used for new games and use Map__ID__.lmu instead (_ID_ is
   padded to four digits).
 
 NOTE: Incompatible with *--load-game-id*.
 
 *--start-position* _X_ _Y_::
-  Overwrite the party start position and move the party to position ('X', 'Y').
+  Overwrite the party start position and move the party to position (_X_, _Y_).
 
 NOTE: Incompatible with *--load-game-id*.
 
 *--start-party* _A_ [_B_ _..._]::
-  Overwrite the starting party members with the actors with IDs 'A', 'B', '...'
+  Overwrite the starting party members with the actors with IDs _A_, _B_, _..._
 
 NOTE: Incompatible with *--load-game-id*.
 
@@ -308,27 +398,43 @@ arguments are supported:
 
 == Environment
 
-'RPG2K_RTP_PATH'::
+_RPG_GAME_PATH_, _RPG_TEST_GAME_PATH_::
+  Path to the game that is used when *--project-path* is not specified.
+  _RPG_TEST_GAME_PATH_ takes precedence.
+
+_RPG2K_RTP_PATH_::
   Full path to a directory containing an extracted RPG Maker 2000
   Runtime Package (RTP).
 
-'RPG2K3_RTP_PATH'::
+_RPG2K3_RTP_PATH_::
   Full path to a directory containing an extracted RPG Maker 2003 RTP.
 
-'RPG_RTP_PATH'::
+_RPG_RTP_PATH_::
   Full path to a directory containing a combined RTP.
 
-NOTE: All '*_RTP_PATH' variables support directory lists, using colon (':') or
+NOTE: All RTP path variables support directory lists, using colon (':') or
 semicolon (';') as separator. Useful when you have multiple translated RTP
-versions or directories with extra files. The '--rtp-path' command line
+versions or directories with extra files. The *--rtp-path* command line
 option supports directory lists as well.
 
-'SDL_SOUNDFONTS'::
+_SDL_SOUNDFONTS_::
   List of soundfonts in sf2 format to use when playing MIDI files. The first
   existing soundfont is used.
 
-NOTE: Use colon (':') or semicolon (';') as separator. Use '--soundfont'
+NOTE: Use colon (':') or semicolon (';') as separator. Use *--soundfont*
 to specify a soundfont on the command line.
+
+_TIMIDITY_CFG_::
+  Path to the Timidity configuration used by the WildMidi MIDI synthesizer.
+
+_WINEPREFIX_::
+  Wine prefix whose registry is searched for the RTP installation path.
+  The default is _$HOME/.wine_.
+
+_XDG_DATA_HOME_, _XDG_DATA_DIRS_::
+  The RTP is also searched in the folders _rtp/2000_ and _rtp/2003_ of these
+  directories. The defaults are _$HOME/.local/share_ and
+  _/usr/local/share:/usr/share_.
 
 
 == Files
@@ -337,28 +443,37 @@ to specify a soundfont on the command line.
 Sets game-specific settings to alter the engine behaviour. It follows a simple
 *Key*=_Value_ syntax in multiple sections.
 
-Options in section 'Game':
+Options in section _Game_:
 
 *NewGame*=_1_::
   Same as *--new-game*.
 
 *FakeResolution*=_1_::
-  When 'WinW'/'WinH' in 'RPG_RT.ini' are used, enable the metric faking
+  When _WinW_/_WinH_ in _RPG_RT.ini_ are used, enable the metric faking
   algorithm used by *--game-resolution*.
 
 *Engine*=_ENGINE_::
   Same as *--engine*.
 
-Options in section 'Patch' (see also options starting with *--patch*):
+*EnginePath*=_FILE_::
+  Same as *--engine-path*.
+
+Options in section _Patch_ (see also options starting with *--patch*):
 
 *AntiLagSwitch*=_SWITCH_::
-  Same as *--patch-anti-lag-switch* 'SWITCH'.
+  Same as *--patch-antilag-switch* _SWITCH_.
+
+*BetterAEP*=_VAR_::
+  Same as *--patch-better-aep* _VAR_.
 
 *CommonThisEvent*=_1_::
   Same as *--patch-common-this*.
 
+*Destiny*=_1_::
+  Enables support for the Destiny Patch (stub, not currently supported).
+
 *DirectMenu*=_VAR_::
-  Same as *--patch-direct-menu* 'VAR'.
+  Same as *--patch-direct-menu* _VAR_.
 
 *DynRPG*=_1_::
   Same as *--patch-dynrpg*.
@@ -366,17 +481,74 @@ Options in section 'Patch' (see also options starting with *--patch*):
 *EasyRPG*=_1_::
   Same as *--patch-easyrpg*.
 
+*EncounterAlert.Switch*=_SW_::
+  Same as *--patch-encounter-alert -sw* _SW_.
+
+*EncounterAlert.Var*=_VAR_::
+  Same as *--patch-encounter-alert -var* _VAR_.
+
+*EXPlus.VarActorInParty*=_VAR_::
+  Same as the second *-var* of *--patch-explus*.
+
+*EXPlus.VarExpBoost*=_VAR_::
+  Same as the first *-var* of *--patch-explus*.
+
+*GuardRevamp.NormalDefense*=_VAL_::
+  Same as *--patch-guardrevamp -normal* _VAL_.
+
+*GuardRevamp.StrongDefense*=_VAL_::
+  Same as *--patch-guardrevamp -strong* _VAL_.
+
 *KeyPatch*=_1_::
   Same as *--patch-key-patch*.
 
 *Maniac*=_[N]_::
-  Same as *--patch-maniac* 'N'.
+  Same as *--patch-maniac* _N_.
+
+*MonSca.MaxHP*=_VAR_::
+  Same as *--patch-monsca -maxhp* _VAR_.
+
+*MonSca.MaxSP*=_VAR_::
+  Same as *--patch-monsca -maxsp* _VAR_.
+
+*MonSca.Attack*=_VAR_::
+  Same as *--patch-monsca -atk* _VAR_.
+
+*MonSca.Defense*=_VAR_::
+  Same as *--patch-monsca -def* _VAR_.
+
+*MonSca.Spirit*=_VAR_::
+  Same as *--patch-monsca -spi* _VAR_.
+
+*MonSca.Agility*=_VAR_::
+  Same as *--patch-monsca -agi* _VAR_.
+
+*MonSca.Experience*=_VAR_::
+  Same as *--patch-monsca -exp* _VAR_.
+
+*MonSca.Money*=_VAR_::
+  Same as *--patch-monsca -gold* _VAR_.
+
+*MonSca.ItemId*=_VAR_::
+  Same as *--patch-monsca -item* _VAR_.
+
+*MonSca.ItemDropRate*=_VAR_::
+  Same as *--patch-monsca -droprate* _VAR_.
+
+*MonSca.LevelScaling*=_SW_::
+  Same as *--patch-monsca -lvlscale* _SW_.
+
+*MonSca.Plus*=_1_::
+  Same as *--patch-monsca -plus 1*.
 
 *PicUnlock*=_1_::
   Same as *--patch-pic-unlock*.
 
+*PowerMode2003*=_1_::
+  Same as *--patch-powermode*.
+
 *RPG2k3Commands*=_1_::
-  Same as *--patch-rpg2k3-commands*.
+  Same as *--patch-rpg2k3-cmds*.
 
 NOTE: Providing any patch option disables the patch autodetection of the engine.
 
@@ -399,32 +571,28 @@ however, command line parameters will take precedence.
 The game configuration file. It follows a simple *Key*=_Value_ syntax in
 multiple sections.
 
-Options in section 'RPG_RT':
+Options in section _RPG_RT_:
 
 *GameTitle*=_TITLE_::
-
   Title shown in the titlebar. The string must have the same encoding as the
   game (see also *--encoding*).
 
 *FullPackageFlag*=_1_::
-
   Indicates that the game does not use assets from the Runtime Package (RTP).
 
 *WinW*=_WIDTH_::
-
   Set a custom screen width in pixels. Use this in combination with *WinH*. The
   x and y coordinates are at the top-left corner. This behaviour can be
   altered with *FakeResolution*.
 
 *WinH*=_HEIGHT_::
-
   Set a custom screen height.
 
 NOTE: These resolution options were invented by the Maniac Patch but they are
 processed even when the patch is disabled. Using a custom resolution disables
 *--game-resolution*.
 
-Options in section 'EasyRPG':
+Options in section _EasyRPG_:
 
 *Encoding*=_ENCODING_::
   Same as *--encoding*.
@@ -442,7 +610,7 @@ WinH=480
 Encoding=1252
 ----
 
-'Encoding=1252' sets the correct encoding for most English games.
+_Encoding=1252_ sets the correct encoding for most English games.
 
 NOTE: Values in the configuration file will overwrite auto-detected ones,
 however, command line parameters will take precedence.
@@ -455,19 +623,19 @@ https://github.com/EasyRPG/Player/issues
 
 == Copyright / Authors
 
-EasyRPG Player is Copyright (C) 2007-2025 the EasyRPG authors, see file
+EasyRPG Player is Copyright (C) 2007-2026 the EasyRPG authors, see file
 AUTHORS.md for details.
 
 This program is free software; you can redistribute it and/or modify it under
 the terms of the GNU GPL version 3.
-See the file COPYING or http://gnu.org/licenses/gpl.html for details.
+See the file COPYING or https://www.gnu.org/licenses/gpl-3.0.html for details.
 
 
 == See Also
 
 mkxp - An open source RGSS (Ruby Game Scripting System) interface
 implementation that aims to support games created by "RPG Maker XP",
-"RPG Maker VX" and "RPG Maker VX Ace".
+"RPG Maker VX" and "RPG Maker VX Ace": https://github.com/Ancurio/mkxp
 
 For additional information about EasyRPG software and related projects there
 is a wiki: https://wiki.easyrpg.org
