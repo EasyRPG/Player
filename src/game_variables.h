@@ -54,6 +54,7 @@ public:
 	lcf::Span<Var_t> GetWritableRange(int variable_id, int length);
 
 	Var_t Set(int variable_id, Var_t value);
+	Var_t SetUnclamped(int variable_id, Var_t value);
 	Var_t Add(int variable_id, Var_t value);
 	Var_t Sub(int variable_id, Var_t value);
 	Var_t Mult(int variable_id, Var_t value);

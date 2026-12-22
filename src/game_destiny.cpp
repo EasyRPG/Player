@@ -546,7 +546,8 @@ namespace {
 			if (uncompress(dst_buf.data(), &dst_size, data.data() + 8, static_cast<uLongf>(data.size() - 8)) != Z_OK) {
 				return false;
 			}
-			sheet.Create(w, h, true, transparent);
+			sheet.Create(w, h, true, transparent, false);
+			sheet.has_palette = true;
 			for (int i = 0; i < 256; ++i) {
 				sheet.palette[i] = static_cast<uint32_t>(dst_buf[i * 3 + 0])
 					| (static_cast<uint32_t>(dst_buf[i * 3 + 1]) << 8)
@@ -567,7 +568,8 @@ namespace {
 				int h = vflip ? hdr.h : -hdr.h;
 				int w = hdr.w;
 				const uint8_t* pal = ptr;
-				sheet.Create(w, h, true, transparent);
+				sheet.Create(w, h, true, transparent, false);
+				sheet.has_palette = true;
 				for (int i = 0; i < hdr.num_colors && i < 256; ++i) {
 					const uint8_t* p = pal + i * hdr.palette_size;
 					sheet.palette[i] = static_cast<uint32_t>(p[2])
@@ -617,7 +619,8 @@ namespace {
 				png_destroy_read_struct(&png_ptr, &info_ptr, nullptr);
 				return false;
 			}
-			sheet.Create(static_cast<int>(w), static_cast<int>(h), true, transparent);
+			sheet.Create(static_cast<int>(w), static_cast<int>(h), true, transparent, false);
+			sheet.has_palette = true;
 			for (int i = 0; i < num_pal && i < 256; ++i) {
 				sheet.palette[i] = static_cast<uint32_t>(pal[i].red)
 					| (static_cast<uint32_t>(pal[i].green) << 8)
@@ -631,6 +634,104 @@ namespace {
 			return true;
 		}
 		return false;
+	}
+
+	bool LoadAuroraBinary(Filesystem_Stream::InputStream& stream, Destiny::AuroraSheet& sheet) {
+		if (!stream) return false;
+		char magic[4] = {};
+		stream.read(magic, 4);
+		if (!stream.good() || std::memcmp(magic, "AURO", 4) != 0) {
+			return false;
+		}
+		uint32_t w = 0, h = 0;
+		uint8_t transp = 1, idx = 1, has_pal = 1;
+		if (!StreamReadLE<uint32_t>(stream, w) || !StreamReadLE<uint32_t>(stream, h)) {
+			return false;
+		}
+		stream.read(reinterpret_cast<char*>(&transp), 1);
+		stream.read(reinterpret_cast<char*>(&idx), 1);
+		stream.read(reinterpret_cast<char*>(&has_pal), 1);
+		if (!stream.good() || w == 0 || h == 0 || w > 4096 || h > 4096) {
+			return false;
+		}
+		sheet.Create(static_cast<int>(w), static_cast<int>(h), idx != 0, transp != 0, false);
+		sheet.has_palette = (has_pal != 0);
+		for (int i = 0; i < 256; ++i) {
+			if (!StreamReadLE<uint32_t>(stream, sheet.palette[i])) {
+				return false;
+			}
+		}
+		if (sheet.indexed) {
+			stream.read(reinterpret_cast<char*>(sheet.indices.data()), static_cast<std::streamsize>(w) * h);
+			if (!stream.good()) {
+				return false;
+			}
+		}
+		sheet.dirty = true;
+		return true;
+	}
+
+	bool SaveAuroraBinary(const std::string& norm_path, const Destiny::AuroraSheet& sheet) {
+		if (sheet.width <= 0 || sheet.height <= 0 || !sheet.indexed || sheet.indices.empty()) {
+			return false;
+		}
+		auto [dir, filename] = FileFinder::GetPathAndFilename(norm_path);
+		if (!dir.empty()) {
+			FileFinder::Save().MakeDirectory(dir, true);
+		}
+		auto out = FileFinder::OpenWrite(norm_path);
+		if (!out) {
+			return false;
+		}
+
+		const uint32_t w = static_cast<uint32_t>(sheet.width);
+		const uint32_t h = static_cast<uint32_t>(sheet.height);
+		const uint32_t padding = static_cast<uint32_t>((-sheet.width) & 3);
+		const uint32_t row_stride = w + padding;
+		const uint32_t image_size = row_stride * h;
+		const uint32_t bits_offset = 14 + 40 + 256 * 4;
+		const uint32_t file_size = bits_offset + image_size;
+
+		// BITMAPFILEHEADER (14 bytes)
+		out.write("BM", 2);
+		StreamWriteLE<uint32_t>(out, file_size);
+		StreamWriteLE<uint32_t>(out, 0);
+		StreamWriteLE<uint32_t>(out, bits_offset);
+
+		// BITMAPINFOHEADER (40 bytes)
+		StreamWriteLE<uint32_t>(out, 40);
+		StreamWriteLE<int32_t>(out, static_cast<int32_t>(w));
+		StreamWriteLE<int32_t>(out, static_cast<int32_t>(h)); // Positive = bottom-up
+		StreamWriteLE<uint16_t>(out, 1);                      // Planes
+		StreamWriteLE<uint16_t>(out, 8);                      // 8-bit indexed
+		StreamWriteLE<uint32_t>(out, 0);                      // BI_RGB (uncompressed)
+		StreamWriteLE<uint32_t>(out, image_size);
+		StreamWriteLE<int32_t>(out, 0);
+		StreamWriteLE<int32_t>(out, 0);
+		StreamWriteLE<uint32_t>(out, 256);                    // biClrUsed
+		StreamWriteLE<uint32_t>(out, 0);                      // biClrImportant
+
+		// Color table (256 x RGBQUAD: B, G, R, 0)
+		uint8_t quad[4];
+		for (int i = 0; i < 256; ++i) {
+			uint32_t cref = sheet.palette[i];
+			quad[0] = static_cast<uint8_t>((cref >> 16) & 0xFF); // B
+			quad[1] = static_cast<uint8_t>((cref >> 8) & 0xFF);  // G
+			quad[2] = static_cast<uint8_t>(cref & 0xFF);         // R
+			quad[3] = 0;
+			out.write(reinterpret_cast<const char*>(quad), 4);
+		}
+
+		// Pixel data (bottom-up rows, 4-byte padded)
+		const uint8_t pad_bytes[3] = { 0, 0, 0 };
+		for (int y = sheet.height - 1; y >= 0; --y) {
+			out.write(reinterpret_cast<const char*>(sheet.indices.data() + static_cast<size_t>(y) * w), w);
+			if (padding > 0) {
+				out.write(reinterpret_cast<const char*>(pad_bytes), padding);
+			}
+		}
+
+		return out.good();
 	}
 
 	std::string FormatDestinyNumber(std::string_view spec, const Destiny::Value& val, bool decimal_comma) {
@@ -672,6 +773,168 @@ namespace {
 			return formatted;
 		}
 		return val.ToString();
+	}
+
+	int UnicodeToCp1252Byte(char32_t cp) {
+		if (cp < 0x80 || (cp >= 0xA0 && cp <= 0xFF)) {
+			return static_cast<int>(cp);
+		}
+		switch (cp) {
+			case 0x20AC: return 0x80;
+			case 0x201A: return 0x82;
+			case 0x0192: return 0x83;
+			case 0x201E: return 0x84;
+			case 0x2026: return 0x85;
+			case 0x2020: return 0x86;
+			case 0x2021: return 0x87;
+			case 0x02C6: return 0x88;
+			case 0x2030: return 0x89;
+			case 0x0160: return 0x8A;
+			case 0x2039: return 0x8B;
+			case 0x0152: return 0x8C;
+			case 0x017D: return 0x8E;
+			case 0x2018: return 0x91;
+			case 0x2019: return 0x92;
+			case 0x201C: return 0x93;
+			case 0x201D: return 0x94;
+			case 0x2022: return 0x95;
+			case 0x2013: return 0x96;
+			case 0x2014: return 0x97;
+			case 0x02DC: return 0x98;
+			case 0x2122: return 0x99;
+			case 0x0161: return 0x9A;
+			case 0x203A: return 0x9B;
+			case 0x0153: return 0x9C;
+			case 0x017E: return 0x9E;
+			case 0x0178: return 0x9F;
+			default: return '?';
+		}
+	}
+
+	size_t StringLengthCp1252(std::string_view utf8) {
+		size_t count = 0;
+		for (unsigned char c : utf8) {
+			if ((c & 0xC0) != 0x80) {
+				++count;
+			}
+		}
+		return count;
+	}
+
+	int Cp1252ByteAt(std::string_view utf8, size_t target_idx) {
+		const char* p = utf8.data();
+		const char* end = p + utf8.size();
+		size_t i = 0;
+		while (p < end) {
+			auto ret = Utils::UTF8Next(p, end);
+			if (ret.ch == 0) {
+				break;
+			}
+			if (i == target_idx) {
+				return UnicodeToCp1252Byte(ret.ch);
+			}
+			p = ret.next;
+			++i;
+		}
+		return -1;
+	}
+
+	std::string Utf8ToCp1252(std::string_view utf8) {
+		bool all_ascii = true;
+		for (unsigned char c : utf8) {
+			if (c >= 0x80) {
+				all_ascii = false;
+				break;
+			}
+		}
+		if (all_ascii) {
+			return std::string(utf8);
+		}
+		std::string out;
+		out.reserve(utf8.size());
+		const char* p = utf8.data();
+		const char* end = p + utf8.size();
+		while (p < end) {
+			auto ret = Utils::UTF8Next(p, end);
+			if (ret.ch == 0) {
+				break;
+			}
+			out.push_back(static_cast<char>(UnicodeToCp1252Byte(ret.ch)));
+			p = ret.next;
+		}
+		return out;
+	}
+
+	std::string Cp1252ToUtf8(std::string_view bytes) {
+		bool all_ascii = true;
+		for (unsigned char b : bytes) {
+			if (b >= 0x80) {
+				all_ascii = false;
+				break;
+			}
+		}
+		if (all_ascii) {
+			return std::string(bytes);
+		}
+		static constexpr char32_t kCp1252Ext[32] = {
+			0x20AC, 0x0081, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021,
+			0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0x008D, 0x017D, 0x008F,
+			0x0090, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014,
+			0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x009D, 0x017E, 0x0178
+		};
+		std::u32string u32;
+		u32.reserve(bytes.size());
+		for (unsigned char b : bytes) {
+			if (b >= 0x80 && b <= 0x9F) {
+				u32.push_back(kCp1252Ext[b - 0x80]);
+			} else {
+				u32.push_back(static_cast<char32_t>(b));
+			}
+		}
+		return Utils::EncodeUTF(u32);
+	}
+
+	bool IsValidUtf8(std::string_view s) {
+		const size_t n = s.size();
+		size_t i = 0;
+		while (i < n) {
+			unsigned char c = static_cast<unsigned char>(s[i]);
+			if (c < 0x80) {
+				++i;
+			} else if ((c & 0xE0) == 0xC0) {
+				if (c < 0xC2 || i + 1 >= n) return false;
+				unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+				if ((c1 & 0xC0) != 0x80) return false;
+				i += 2;
+			} else if ((c & 0xF0) == 0xE0) {
+				if (i + 2 >= n) return false;
+				unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+				unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+				if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80) return false;
+				if (c == 0xE0 && c1 < 0xA0) return false;
+				if (c == 0xED && c1 >= 0xA0) return false;
+				i += 3;
+			} else if ((c & 0xF8) == 0xF0) {
+				if (c > 0xF4 || i + 3 >= n) return false;
+				unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
+				unsigned char c2 = static_cast<unsigned char>(s[i + 2]);
+				unsigned char c3 = static_cast<unsigned char>(s[i + 3]);
+				if ((c1 & 0xC0) != 0x80 || (c2 & 0xC0) != 0x80 || (c3 & 0xC0) != 0x80) return false;
+				if (c == 0xF0 && c1 < 0x90) return false;
+				if (c == 0xF4 && c1 >= 0x90) return false;
+				i += 4;
+			} else {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	std::string SanitizeToUtf8(std::string_view s) {
+		if (IsValidUtf8(s)) {
+			return std::string(s);
+		}
+		return Cp1252ToUtf8(s);
 	}
 
 	bool CheckArithmeticOperand(Game_Destiny& host, const Destiny::Value& v) {
@@ -992,12 +1255,12 @@ std::string Value::ToString() const {
 	}
 }
 
-void AuroraSheet::Create(int w, int h, bool is_indexed, bool use_transparency) {
+void AuroraSheet::Create(int w, int h, bool is_indexed, bool use_transparency, bool alloc_bitmap) {
 	width = std::max(1, w);
 	height = std::max(1, h);
 	indexed = is_indexed;
 	has_palette = false;
-	dirty = false;
+	dirty = !alloc_bitmap;
 	transparent = use_transparency;
 	palette.fill(0);
 	if (indexed) {
@@ -1005,9 +1268,13 @@ void AuroraSheet::Create(int w, int h, bool is_indexed, bool use_transparency) {
 	} else {
 		indices.clear();
 	}
-	bitmap = Bitmap::Create(width, height, transparent);
-	bitmap->Clear();
-	bitmap->SetId(fmt::format("AuroraSheet:create:{}", ++version));
+	if (alloc_bitmap) {
+		bitmap = Bitmap::Create(width, height, transparent);
+		bitmap->Clear();
+		bitmap->SetId(fmt::format("AuroraSheet:create:{}", ++version));
+	} else {
+		bitmap.reset();
+	}
 }
 
 void AuroraSheet::InitFromBitmap(const Bitmap& src, bool is_indexed, bool use_transparency) {
@@ -1015,6 +1282,8 @@ void AuroraSheet::InitFromBitmap(const Bitmap& src, bool is_indexed, bool use_tr
 	height = src.GetHeight();
 	indexed = is_indexed;
 	transparent = use_transparency;
+	has_palette = indexed;
+	dirty = false;
 	palette.fill(0);
 
 	bitmap = Bitmap::Create(width, height, transparent);
@@ -1029,14 +1298,25 @@ void AuroraSheet::InitFromBitmap(const Bitmap& src, bool is_indexed, bool use_tr
 
 	indices.assign(static_cast<size_t>(width) * height, 0);
 	int used_colors = 1;
+	std::unordered_map<uint32_t, uint8_t> color_cache;
+	color_cache.reserve(256);
+
 	for (int y = 0; y < height; ++y) {
+		uint8_t* dst_row = indices.data() + static_cast<size_t>(y) * width;
 		for (int x = 0; x < width; ++x) {
 			Color c = src.GetColorAt(x, y);
 			if (transparent && c.alpha == 0) {
-				indices[static_cast<size_t>(y) * width + x] = 0;
+				dst_row[x] = 0;
 			} else {
 				uint32_t cref = ColorToColorRef(c);
-				indices[static_cast<size_t>(y) * width + x] = FindOrAddPaletteColor(*this, cref, used_colors);
+				auto it = color_cache.find(cref);
+				if (it != color_cache.end()) {
+					dst_row[x] = it->second;
+				} else {
+					uint8_t idx = FindOrAddPaletteColor(*this, cref, used_colors);
+					color_cache.emplace(cref, idx);
+					dst_row[x] = idx;
+				}
 			}
 		}
 	}
@@ -1066,21 +1346,27 @@ void AuroraSheet::FlushPalette(int handle) {
 	int pitch = bitmap->pitch();
 	const auto& fmt = Bitmap::pixel_format;
 
+	uint32_t lut[256];
+	for (int i = 0; i < 256; ++i) {
+		if (transparent && i == 0) {
+			lut[i] = 0;
+		} else {
+			uint32_t cref = palette[i];
+			lut[i] = fmt.rgba_to_uint32_t(
+				static_cast<uint8_t>(cref & 0xFF),
+				static_cast<uint8_t>((cref >> 8) & 0xFF),
+				static_cast<uint8_t>((cref >> 16) & 0xFF),
+				255
+			);
+		}
+	}
+
+	const uint8_t* idx_ptr = indices.data();
 	for (int y = 0; y < height; ++y) {
 		uint32_t* row = reinterpret_cast<uint32_t*>(dst + y * pitch);
+		const uint8_t* src_row = idx_ptr + static_cast<size_t>(y) * width;
 		for (int x = 0; x < width; ++x) {
-			uint8_t idx = indices[static_cast<size_t>(y) * width + x];
-			if (transparent && idx == 0) {
-				row[x] = 0;
-			} else {
-				uint32_t cref = palette[idx];
-				row[x] = fmt.rgba_to_uint32_t(
-					static_cast<uint8_t>(cref & 0xFF),
-					static_cast<uint8_t>((cref >> 8) & 0xFF),
-					static_cast<uint8_t>((cref >> 16) & 0xFF),
-					255
-				);
-			}
+			row[x] = lut[src_row[x]];
 		}
 	}
 	dirty = false;
@@ -1326,7 +1612,6 @@ void Game_Destiny::Terminate() {
 	CloseAllFiles();
 	CloseAllSockets();
 	CloseAllSearches();
-
 
 	_dwords.clear();
 	_floats.clear();
@@ -1693,19 +1978,39 @@ Destiny::AuroraSheet* Game_Destiny::GetOrCreateSheet(int handle) {
 
 	if (handle == Destiny::FACESET_HANDLE) {
 		std::string face_name = ToString(Main_Data::game_system->GetMessageFaceName());
+		int face_idx = std::clamp(Main_Data::game_system->GetMessageFaceIndex(), 0, 15);
+		bool flip = Main_Data::game_system->IsMessageFaceFlipped();
+
+		Destiny::AuroraSheet full_sheet;
 		bool loaded = false;
 		if (!face_name.empty()) {
 			auto is = FileFinder::OpenImage("FaceSet", face_name);
-			loaded = LoadIndexedImage(is, true, sheet);
-			if (loaded) sheet.FlushPalette(handle);
+			loaded = LoadIndexedImage(is, true, full_sheet);
 			if (!loaded) {
 				if (BitmapRef src = Cache::Faceset(face_name)) {
-					sheet.InitFromBitmap(*src, is_indexed, true);
+					full_sheet.InitFromBitmap(*src, is_indexed, true);
 					loaded = true;
 				}
 			}
 		}
-		if (!loaded) sheet.Create(192, 192, is_indexed, true);
+		sheet.Create(48, 48, is_indexed, true, false);
+		if (loaded && full_sheet.width >= 48 && full_sheet.height >= 48) {
+			sheet.palette = full_sheet.palette;
+			sheet.has_palette = full_sheet.has_palette;
+			int sx0 = (face_idx % 4) * 48;
+			int sy0 = (face_idx / 4) * 48;
+			for (int y = 0; y < 48; ++y) {
+				int sy = sy0 + y;
+				if (sy < 0 || sy >= full_sheet.height) continue;
+				for (int x = 0; x < 48; ++x) {
+					int sx = sx0 + (flip ? (47 - x) : x);
+					if (sx < 0 || sx >= full_sheet.width) continue;
+					sheet.indices[static_cast<size_t>(y) * 48 + x] =
+						full_sheet.indices[static_cast<size_t>(sy) * full_sheet.width + sx];
+				}
+			}
+		}
+		sheet.FlushPalette(handle);
 	} else if (handle >= 10000) {
 		Game_Character* ch = ResolveCharacterFromHandle(handle);
 		if (!ch) return nullptr;
@@ -1903,6 +2208,11 @@ namespace {
 		std::string text;
 	};
 
+	std::unordered_map<std::string, std::vector<Token>>& GetTokenCache() {
+		static std::unordered_map<std::string, std::vector<Token>> cache;
+		return cache;
+	}
+
 	class Lexer {
 	public:
 		explicit Lexer(std::string_view src) : _src(src) {}
@@ -2009,7 +2319,6 @@ namespace {
 						}
 						++_pos;
 					}
-					// Reject invalid float suffixes (e.g. 0x11.5) and invalid trailing digits
 					if (_pos == digits_start || (_pos < _src.size() && (_src[_pos] == '.' || std::isalnum(static_cast<unsigned char>(_src[_pos]))))) {
 						_error_code = Destiny::ERROR_SYNTAX;
 						return { TokenType::Number, Destiny::Value(0), std::string(_src.substr(start, _pos - start)) };
@@ -2058,7 +2367,7 @@ namespace {
 			std::string str;
 			bool closed = false;
 			while (_pos < _src.size() && _src[_pos] == '"') {
-				++_pos; // Skip opening quote
+				++_pos;
 				closed = false;
 				while (_pos < _src.size()) {
 					if (_src[_pos] == '"') {
@@ -2288,14 +2597,16 @@ namespace {
 			int script_key = 0
 		) : _tokens(tokens), _host(host), _vars(vars), _calling_event_id(calling_event_id), _script_key(script_key) {}
 
-		bool Run(std::string_view source_script = {}) {
+		bool Run() {
 			if (auto* paused = _host.GetPausedScript(_script_key)) {
 				_pc = paused->pc;
 				_open_breaks = paused->open_breaks;
 				_open_continues = paused->open_continues;
 				auto frames = std::move(paused->frames);
-				for (auto& kv : paused->local_vars) {
-					_vars[kv.first] = std::move(kv.second);
+				if (!paused->local_vars.empty()) {
+					for (auto& kv : paused->local_vars) {
+						_vars[kv.first] = std::move(kv.second);
+					}
 				}
 				_host.ClearPausedScript(_script_key);
 
@@ -2326,17 +2637,17 @@ namespace {
 				_host.FlushDirtySheets();
 			}
 
-			_host.FlushDirtySheets();
-
 			if (_flow == ExecFlow::Pause) {
 				std::reverse(_unwind_frames.begin(), _unwind_frames.end());
 				Destiny::PausedScriptState state;
-				state.script = std::string(source_script);
 				state.pc = _pc;
 				state.open_breaks = _open_breaks;
 				state.open_continues = _open_continues;
+				state.wait_frames = _pending_wait_frames;
 				state.frames = std::move(_unwind_frames);
-				state.local_vars = _vars;
+				if (!_vars.empty()) {
+					state.local_vars = _vars;
+				}
 				_host.SetPausedScript(_script_key, std::move(state));
 				return false;
 			}
@@ -2364,10 +2675,19 @@ namespace {
 		int _last_int_bytes = 4;
 		bool _last_primary_was_this = false;
 		int _script_key = 0;
+		int _pending_wait_frames = 0;
 		std::vector<Destiny::PausedControlFrame> _unwind_frames;
-		static constexpr int MAX_STEPS = 500000;
+		static constexpr int MAX_STEPS = 5000000;
 
 		struct LValue {
+			enum class ObjKind : uint8_t {
+				None,
+				Picture,
+				AuroraSheet,
+				AuroraPixel,
+				AuroraPalette
+			};
+
 			enum class Kind {
 				None,
 				ReadOnly,
@@ -2379,6 +2699,7 @@ namespace {
 				String,
 				AuroraPalette,
 				AuroraPixel,
+				AuroraTransparent,
 				PictureProp,
 				EventProp,
 				ActorProp,
@@ -2393,6 +2714,7 @@ namespace {
 				ConvertDecimalComma
 			};
 			Kind kind = Kind::None;
+			ObjKind obj_kind = ObjKind::None;
 			std::string name;
 			std::string prop_name;
 			int index = 0;
@@ -2580,6 +2902,13 @@ namespace {
 							return;
 						}
 						_flow = ExecFlow::Normal;
+						if (!f.is_braced) {
+							while (_pc < _tokens.size() && Peek().type != TokenType::KwWhile &&
+								   Peek().type != TokenType::KwUntil && Peek().type != TokenType::KwLoop &&
+								   Peek().type != TokenType::Eof) {
+								Advance();
+							}
+						}
 					} else if (_flow == ExecFlow::Return || _flow == ExecFlow::Exit || _host.IsHalted()) {
 						--_open_breaks;
 						--_open_continues;
@@ -2691,30 +3020,38 @@ namespace {
 			return id;
 		}
 
-		int ResolveAuroraHandle(const std::string& obj) const {
-			std::string base = obj;
-			if (EndsWith(base, ".pixel")) {
-				base.resize(base.size() - 6);
+		static int ParseSmallInt(std::string_view sv) {
+			int val = 0;
+			for (char c : sv) {
+				if (c < '0' || c > '9') break;
+				val = val * 10 + (c - '0');
 			}
-			if (EndsWith(base, ".palette")) {
-				base.resize(base.size() - 8);
+			return val;
+		}
+
+		int ResolveAuroraHandle(std::string_view obj) const {
+			if (obj.size() >= 6 && obj.compare(obj.size() - 6, 6, ".pixel") == 0) {
+				obj.remove_suffix(6);
 			}
-			if (EndsWith(base, ".aurorasheet")) {
-				base.resize(base.size() - 12);
+			if (obj.size() >= 8 && obj.compare(obj.size() - 8, 8, ".palette") == 0) {
+				obj.remove_suffix(8);
+			}
+			if (obj.size() >= 12 && obj.compare(obj.size() - 12, 12, ".aurorasheet") == 0) {
+				obj.remove_suffix(12);
 			}
 
-			if (base == "faceset") {
+			if (obj == "faceset") {
 				return Destiny::FACESET_HANDLE;
 			}
-			if (base.rfind("event_", 0) == 0) {
-				int id = std::atoi(base.c_str() + 6);
+			if (obj.size() > 6 && obj.compare(0, 6, "event_") == 0) {
+				int id = ParseSmallInt(obj.substr(6));
 				if (id == 0) {
 					id = ResolveThisEventId();
 				}
 				return 10000 + id;
 			}
-			if (base.rfind("picture_", 0) == 0) {
-				return std::atoi(base.c_str() + 8);
+			if (obj.size() > 8 && obj.compare(0, 8, "picture_") == 0) {
+				return ParseSmallInt(obj.substr(8));
 			}
 			return 0;
 		}
@@ -2995,7 +3332,7 @@ namespace {
 				return;
 			}
 			if (Match(TokenType::KwVar)) {
-				std::string name = Advance().text;
+				const std::string& name = Advance().text;
 				Destiny::Value val;
 				if (Match(TokenType::Assign)) {
 					val = EvaluateExpression();
@@ -3278,7 +3615,7 @@ namespace {
 			}
 			if (Peek().type != TokenType::Semicolon) {
 				if (Match(TokenType::KwVar)) {
-					std::string name = Advance().text;
+					const std::string& name = Advance().text;
 					Destiny::Value val;
 					if (Match(TokenType::Assign)) {
 						val = EvaluateExpression();
@@ -4214,6 +4551,7 @@ namespace {
 
 			return ParsePostfix(out_lval);
 		}
+
 		void AssignLValue(const LValue& lval, const Destiny::Value& val) {
 			switch (lval.kind) {
 				case LValue::Kind::ReadOnly:
@@ -4225,10 +4563,14 @@ namespace {
 					break;
 				case LValue::Kind::RmVariable:
 					if (lval.index > 0) {
-						int ival = val.IsFloat() ? static_cast<int>(std::llround(val.ToFloat())) : static_cast<int>(val.ToInt());
-						Main_Data::game_variables->Set(lval.index, ival);
-						Game_Map::SetNeedRefreshForVarChange(lval.index);
-						RuntimePatches::OnVariableChanged(lval.index);
+						Game_Variables::Var_t ival = val.IsFloat()
+							? static_cast<Game_Variables::Var_t>(std::llround(val.ToFloat()))
+							: static_cast<Game_Variables::Var_t>(val.ToInt());
+						if (Main_Data::game_variables->Get(lval.index) != ival) {
+							Main_Data::game_variables->SetUnclamped(lval.index, ival);
+							Game_Map::SetNeedRefreshForVarChange(lval.index);
+							RuntimePatches::OnVariableChanged(lval.index);
+						}
 					} else {
 						_host.RecordError(Destiny::ERROR_ARRAYBOUND);
 					}
@@ -4265,6 +4607,8 @@ namespace {
 				case LValue::Kind::AuroraPixel:
 					if (auto* sheet = _host.GetOrCreateSheet(lval.handle)) {
 						if (lval.index < 0 || lval.index >= sheet->width || lval.index2 < 0 || lval.index2 >= sheet->height) {
+							Output::Debug("[Destiny] Pixel write OOB: handle={}, ({}, {}), sheet={}x{}",
+								lval.handle, lval.index, lval.index2, sheet->width, sheet->height);
 							_host.RecordError(Destiny::ERROR_PIXELRANGE);
 						} else {
 							sheet->SetPixel(lval.index, lval.index2, static_cast<uint32_t>(val.ToInt()), lval.handle);
@@ -4272,6 +4616,16 @@ namespace {
 						}
 					} else {
 						_host.RecordError(Destiny::ERROR_PICTURE);
+					}
+					break;
+				case LValue::Kind::AuroraTransparent:
+					if (auto* sheet = _host.GetSheet(lval.handle)) {
+						sheet->transparent = val.ToBool();
+						sheet->dirty = true;
+						_host.MarkSheetDirty(lval.handle);
+					}
+					if (lval.handle > 0 && lval.handle < 10000) {
+						Main_Data::game_pictures->GetPicture(lval.handle).data.use_transparent_color = val.ToBool();
 					}
 					break;
 				case LValue::Kind::PictureProp:
@@ -4321,8 +4675,8 @@ namespace {
 							pic.data.use_transparent_color = val.ToBool();
 							if (auto* sheet = _host.GetSheet(lval.handle)) {
 								sheet->transparent = pic.data.use_transparent_color;
-								sheet->FlushPalette(lval.handle);
-								_host.ApplySheetToTarget(lval.handle);
+								sheet->dirty = true;
+								_host.MarkSheetDirty(lval.handle);
 							}
 						} else if (lval.prop_name == "action") {
 							int act_mode = static_cast<int>(val.ToInt());
@@ -4335,7 +4689,6 @@ namespace {
 							pic.data.current_effect_power = strength;
 							pic.data.finish_effect_power = strength;
 						} else if (lval.prop_name == "actionvalue") {
-							// Round to 3 decimal places to match Object_Picture_ActionValue_SET
 							double rounded = std::round(val.ToFloat() * 1000.0) / 1000.0;
 							auto& act = _host.GetPictureAction(lval.handle);
 							act.value = static_cast<int>(std::llround(rounded));
@@ -4474,6 +4827,7 @@ namespace {
 						Main_Data::game_system->SetMessageFaceRightPosition(val.ToBool());
 					} else if (lval.prop_name == "flipped" || lval.prop_name == "mirrored") {
 						Main_Data::game_system->SetMessageFaceFlipped(val.ToBool());
+						_host.InvalidateSheet(Destiny::FACESET_HANDLE);
 					} else {
 						_host.RecordError(Destiny::ERROR_READONLY);
 					}
@@ -4627,13 +4981,32 @@ namespace {
 					int idx = static_cast<int>(idx_val.ToInt());
 					int idx2 = has_second ? static_cast<int>(idx2_val.ToInt()) : 0;
 
-					std::string arr_name = current_lval.name;
+					std::string arr_name = std::move(current_lval.name);
 					int parent_handle = current_lval.handle;
 					int parent_index = current_lval.index;
+					LValue::ObjKind parent_obj_kind = current_lval.obj_kind;
 					bool skip_read = (Peek().type == TokenType::Assign);
 					current_lval = LValue();
 
-					if (arr_name == "v") {
+					if (parent_obj_kind == LValue::ObjKind::AuroraPixel) {
+						current_lval.kind = LValue::Kind::AuroraPixel;
+						current_lval.handle = parent_handle;
+						current_lval.index = idx;
+						current_lval.index2 = idx2;
+						if (skip_read) {
+							expr = Destiny::Value(0);
+						} else if (auto* sheet = _host.GetOrCreateSheet(parent_handle)) {
+							if (idx < 0 || idx >= sheet->width || idx2 < 0 || idx2 >= sheet->height) {
+								_host.RecordError(Destiny::ERROR_PIXELRANGE);
+								expr = Destiny::Value(0);
+							} else {
+								expr = Destiny::Value(static_cast<int64_t>(sheet->GetPixel(idx, idx2)));
+							}
+						} else {
+							_host.RecordError(Destiny::ERROR_PICTURE);
+							expr = Destiny::Value(0);
+						}
+					} else if (arr_name == "v") {
 						current_lval.kind = LValue::Kind::RmVariable;
 						current_lval.index = idx;
 						if (idx <= 0) {
@@ -4689,6 +5062,7 @@ namespace {
 					} else if (arr_name == "picture") {
 						current_lval.name = "picture_" + std::to_string(idx);
 						current_lval.handle = idx;
+						current_lval.obj_kind = LValue::ObjKind::Picture;
 						expr = Destiny::Value(idx);
 					} else if (arr_name == "actor") {
 						current_lval.name = "actor_" + std::to_string(idx);
@@ -4750,6 +5124,8 @@ namespace {
 							expr = Destiny::Value(0);
 						} else if (auto* sheet = _host.GetOrCreateSheet(handle)) {
 							if (idx < 0 || idx >= sheet->width || idx2 < 0 || idx2 >= sheet->height) {
+								Output::Debug("[Destiny] Pixel read OOB: handle={}, ({}, {}), sheet={}x{}",
+									handle, idx, idx2, sheet->width, sheet->height);
 								_host.RecordError(Destiny::ERROR_PIXELRANGE);
 								expr = Destiny::Value(0);
 							} else {
@@ -4877,12 +5253,14 @@ namespace {
 					}
 					_last_primary_was_this = false;
 				} else if (Match(TokenType::Dot)) {
-					std::string member = Advance().text;
+					const std::string& member = Advance().text;
 
 					if (Match(TokenType::OpenParen)) {
 						std::vector<Destiny::Value> args;
 						std::vector<int> arg_bytes;
 						if (Peek().type != TokenType::CloseParen) {
+							args.reserve(4);
+							arg_bytes.reserve(4);
 							do {
 								_last_int_bytes = 4;
 								args.push_back(EvaluateExpression());
@@ -4894,16 +5272,38 @@ namespace {
 						}
 						expr = CallMethod(current_lval.name, member, args, arg_bytes, current_lval.handle, current_lval.index);
 						current_lval.kind = LValue::Kind::None;
-						current_lval.name = current_lval.name + "." + member;
+						current_lval.obj_kind = LValue::ObjKind::None;
+						current_lval.name.push_back('.');
+						current_lval.name.append(member);
+						_last_primary_was_this = false;
+					} else if (current_lval.obj_kind == LValue::ObjKind::Picture && member == "aurorasheet") {
+						current_lval.kind = LValue::Kind::ReadOnly;
+						current_lval.obj_kind = LValue::ObjKind::AuroraSheet;
+						current_lval.name.append(".aurorasheet");
+						expr = Destiny::Value(current_lval.handle);
+						_last_primary_was_this = false;
+					} else if (current_lval.obj_kind == LValue::ObjKind::AuroraSheet && member == "pixel") {
+						current_lval.kind = LValue::Kind::None;
+						current_lval.obj_kind = LValue::ObjKind::AuroraPixel;
+						expr = Destiny::Value();
+						_last_primary_was_this = false;
+					} else if (current_lval.obj_kind == LValue::ObjKind::AuroraSheet && member == "palette") {
+						current_lval.kind = LValue::Kind::None;
+						current_lval.obj_kind = LValue::ObjKind::AuroraPalette;
+						expr = Destiny::Value();
 						_last_primary_was_this = false;
 					} else {
 						LValue prop_lval;
 						prop_lval.handle = current_lval.handle;
 						prop_lval.index = current_lval.index;
 						expr = GetProperty(current_lval.name, member, &prop_lval);
-						std::string next_name = current_lval.name + "." + member;
-						current_lval = prop_lval;
-						current_lval.name = next_name;
+						std::string next_name;
+						next_name.reserve(current_lval.name.size() + 1 + member.size());
+						next_name.assign(current_lval.name);
+						next_name.push_back('.');
+						next_name.append(member);
+						current_lval = std::move(prop_lval);
+						current_lval.name = std::move(next_name);
 						_last_primary_was_this = false;
 					}
 				} else {
@@ -4936,11 +5336,19 @@ namespace {
 			}
 
 			if (Peek().type == TokenType::Identifier) {
-				std::string name = Advance().text;
+				const std::string& name = Advance().text;
 
 				if (out_lval) {
 					out_lval->kind = LValue::Kind::Variable;
 					out_lval->name = name;
+				}
+
+				// Fast-path built-in 1-char array objects (v, s, d, f, a)
+				if (name.size() == 1) {
+					char ch = name[0];
+					if (ch == 'v' || ch == 's' || ch == 'd' || ch == 'f' || ch == 'a') {
+						return Destiny::Value();
+					}
 				}
 
 				if (name == "true") return Destiny::Value(true);
@@ -4968,6 +5376,99 @@ namespace {
 					int id = ResolveThisEventId();
 					if (out_lval) { out_lval->name = "event_" + std::to_string(id); out_lval->handle = id; }
 					return Destiny::Value(id);
+				}
+
+				// Virtual Keys (prefix-guarded)
+				if (name.size() > 3 && name.compare(0, 3, "vk_") == 0) {
+					if (name.size() == 4 && std::isdigit(static_cast<unsigned char>(name[3]))) {
+						return Destiny::Value(static_cast<int64_t>(name[3]));
+					}
+					if (name.size() == 4 && std::isalpha(static_cast<unsigned char>(name[3]))) {
+						return Destiny::Value(static_cast<int64_t>(std::toupper(static_cast<unsigned char>(name[3]))));
+					}
+					if (name.compare(0, 4, "vk_f") == 0 && name.size() >= 5 && name.size() <= 6) {
+						int fn = std::atoi(name.c_str() + 4);
+						if (fn >= 1 && fn <= 12) return Destiny::Value(111 + fn);
+					}
+					if (name.size() == 10 && name.compare(0, 9, "vk_numpad") == 0 && std::isdigit(static_cast<unsigned char>(name[9]))) {
+						return Destiny::Value(96 + (name[9] - '0'));
+					}
+					if (name == "vk_lbutton") return Destiny::Value(1);
+					if (name == "vk_rbutton") return Destiny::Value(2);
+					if (name == "vk_mbutton") return Destiny::Value(4);
+					if (name == "vk_back") return Destiny::Value(8);
+					if (name == "vk_tab") return Destiny::Value(9);
+					if (name == "vk_return") return Destiny::Value(13);
+					if (name == "vk_shift") return Destiny::Value(16);
+					if (name == "vk_control") return Destiny::Value(17);
+					if (name == "vk_menu") return Destiny::Value(18);
+					if (name == "vk_pause") return Destiny::Value(19);
+					if (name == "vk_capital") return Destiny::Value(20);
+					if (name == "vk_escape") return Destiny::Value(27);
+					if (name == "vk_space") return Destiny::Value(32);
+					if (name == "vk_pgup") return Destiny::Value(33);
+					if (name == "vk_pgdn") return Destiny::Value(34);
+					if (name == "vk_end") return Destiny::Value(35);
+					if (name == "vk_home") return Destiny::Value(36);
+					if (name == "vk_left") return Destiny::Value(37);
+					if (name == "vk_up") return Destiny::Value(38);
+					if (name == "vk_right") return Destiny::Value(39);
+					if (name == "vk_down") return Destiny::Value(40);
+					if (name == "vk_print") return Destiny::Value(44);
+					if (name == "vk_insert") return Destiny::Value(45);
+					if (name == "vk_delete") return Destiny::Value(46);
+					if (name == "vk_multiply") return Destiny::Value(106);
+					if (name == "vk_add") return Destiny::Value(107);
+					if (name == "vk_subtract") return Destiny::Value(109);
+					if (name == "vk_decimal") return Destiny::Value(110);
+					if (name == "vk_divide") return Destiny::Value(111);
+					if (name == "vk_numlock") return Destiny::Value(144);
+					if (name == "vk_scroll") return Destiny::Value(145);
+				}
+				// Move Command constants (prefix-guarded)
+				if (name.size() > 3 && name.compare(0, 3, "mc_") == 0) {
+					if (name == "mc_stepup" || name == "mc_moveup") return Destiny::Value(0);
+					if (name == "mc_stepright" || name == "mc_moveright") return Destiny::Value(1);
+					if (name == "mc_stepdown" || name == "mc_movedown") return Destiny::Value(2);
+					if (name == "mc_stepleft" || name == "mc_moveleft") return Destiny::Value(3);
+					if (name == "mc_steprightup" || name == "mc_stepupright" || name == "mc_moverightup" || name == "mc_moveupright") return Destiny::Value(4);
+					if (name == "mc_steprightdown" || name == "mc_stepdownright" || name == "mc_moverightdown" || name == "mc_movedownright") return Destiny::Value(5);
+					if (name == "mc_stepleftdown" || name == "mc_stepdownleft" || name == "mc_moveleftdown" || name == "mc_movedownleft") return Destiny::Value(6);
+					if (name == "mc_stepleftup" || name == "mc_stepupleft" || name == "mc_moveleftup" || name == "mc_moveupleft") return Destiny::Value(7);
+					if (name == "mc_steprandom" || name == "mc_moverandom") return Destiny::Value(8);
+					if (name == "mc_steptowardhero" || name == "mc_movetowardhero") return Destiny::Value(9);
+					if (name == "mc_stepawayfromhero" || name == "mc_moveawayfromhero") return Destiny::Value(10);
+					if (name == "mc_stepforward" || name == "mc_moveforward") return Destiny::Value(11);
+					if (name == "mc_faceup" || name == "mc_lookup") return Destiny::Value(12);
+					if (name == "mc_faceright" || name == "mc_lookright") return Destiny::Value(13);
+					if (name == "mc_facedown" || name == "mc_lookdown") return Destiny::Value(14);
+					if (name == "mc_faceleft" || name == "mc_lookleft") return Destiny::Value(15);
+					if (name == "mc_turn90right" || name == "mc_turnright") return Destiny::Value(16);
+					if (name == "mc_turn90left" || name == "mc_turnleft") return Destiny::Value(17);
+					if (name == "mc_turn180") return Destiny::Value(18);
+					if (name == "mc_turn90random" || name == "mc_turnrandom") return Destiny::Value(19);
+					if (name == "mc_facerandom" || name == "mc_lookrandom") return Destiny::Value(20);
+					if (name == "mc_facetowardhero" || name == "mc_looktowardhero") return Destiny::Value(21);
+					if (name == "mc_faceawayfromhero" || name == "mc_lookawayfromhero") return Destiny::Value(22);
+					if (name == "mc_wait") return Destiny::Value(23);
+					if (name == "mc_beginjump") return Destiny::Value(24);
+					if (name == "mc_endjump") return Destiny::Value(25);
+					if (name == "mc_lockfacing" || name == "mc_fixdir") return Destiny::Value(26);
+					if (name == "mc_unlockfacing" || name == "mc_unfixdir") return Destiny::Value(27);
+					if (name == "mc_increasespeed" || name == "mc_speedup") return Destiny::Value(28);
+					if (name == "mc_decreasespeed" || name == "mc_speeddown") return Destiny::Value(29);
+					if (name == "mc_increasefrequency" || name == "mc_frequp") return Destiny::Value(30);
+					if (name == "mc_decreasefrequency" || name == "mc_freqdown") return Destiny::Value(31);
+					if (name == "mc_switchon") return Destiny::Value(32);
+					if (name == "mc_switchoff") return Destiny::Value(33);
+					if (name == "mc_changegraphic") return Destiny::Value(34);
+					if (name == "mc_playsound") return Destiny::Value(35);
+					if (name == "mc_phasingon" || name == "mc_throughon") return Destiny::Value(36);
+					if (name == "mc_phasingoff" || name == "mc_throughoff") return Destiny::Value(37);
+					if (name == "mc_stopanimation") return Destiny::Value(38);
+					if (name == "mc_startanimation") return Destiny::Value(39);
+					if (name == "mc_increasetransparency") return Destiny::Value(40);
+					if (name == "mc_decreasetransparency") return Destiny::Value(41);
 				}
 
 				// Angle format constants
@@ -5041,52 +5542,6 @@ namespace {
 				// Key event constants
 				if (name == "keyeventf_keydown") return Destiny::Value(Destiny::KEYSTATE_DOWN);
 				if (name == "keyeventf_keyup") return Destiny::Value(Destiny::KEYSTATE_UP);
-
-				// Virtual Keys
-				if (name.size() == 4 && name.rfind("vk_", 0) == 0 && std::isdigit(static_cast<unsigned char>(name[3]))) {
-					return Destiny::Value(static_cast<int64_t>(name[3]));
-				}
-				if (name.size() == 4 && name.rfind("vk_", 0) == 0 && std::isalpha(static_cast<unsigned char>(name[3]))) {
-					return Destiny::Value(static_cast<int64_t>(std::toupper(static_cast<unsigned char>(name[3]))));
-				}
-				if (name.rfind("vk_f", 0) == 0 && name.size() >= 5 && name.size() <= 6) {
-					int fn = std::atoi(name.c_str() + 4);
-					if (fn >= 1 && fn <= 12) return Destiny::Value(111 + fn);
-				}
-				if (name.rfind("vk_numpad", 0) == 0 && name.size() == 10 && std::isdigit(static_cast<unsigned char>(name[9]))) {
-					return Destiny::Value(96 + (name[9] - '0'));
-				}
-				if (name == "vk_lbutton") return Destiny::Value(1);
-				if (name == "vk_rbutton") return Destiny::Value(2);
-				if (name == "vk_mbutton") return Destiny::Value(4);
-				if (name == "vk_back") return Destiny::Value(8);
-				if (name == "vk_tab") return Destiny::Value(9);
-				if (name == "vk_return") return Destiny::Value(13);
-				if (name == "vk_shift") return Destiny::Value(16);
-				if (name == "vk_control") return Destiny::Value(17);
-				if (name == "vk_menu") return Destiny::Value(18);
-				if (name == "vk_pause") return Destiny::Value(19);
-				if (name == "vk_capital") return Destiny::Value(20);
-				if (name == "vk_escape") return Destiny::Value(27);
-				if (name == "vk_space") return Destiny::Value(32);
-				if (name == "vk_pgup") return Destiny::Value(33);
-				if (name == "vk_pgdn") return Destiny::Value(34);
-				if (name == "vk_end") return Destiny::Value(35);
-				if (name == "vk_home") return Destiny::Value(36);
-				if (name == "vk_left") return Destiny::Value(37);
-				if (name == "vk_up") return Destiny::Value(38);
-				if (name == "vk_right") return Destiny::Value(39);
-				if (name == "vk_down") return Destiny::Value(40);
-				if (name == "vk_print") return Destiny::Value(44);
-				if (name == "vk_insert") return Destiny::Value(45);
-				if (name == "vk_delete") return Destiny::Value(46);
-				if (name == "vk_multiply") return Destiny::Value(106);
-				if (name == "vk_add") return Destiny::Value(107);
-				if (name == "vk_subtract") return Destiny::Value(109);
-				if (name == "vk_decimal") return Destiny::Value(110);
-				if (name == "vk_divide") return Destiny::Value(111);
-				if (name == "vk_numlock") return Destiny::Value(144);
-				if (name == "vk_scroll") return Destiny::Value(145);
 
 				// Language & calendar constants
 				if (name == "language_german") return Destiny::Value(0);
@@ -5197,80 +5652,83 @@ namespace {
 				if (name == "equipment_helmet") return Destiny::Value(4);
 				if (name == "equipment_accessory") return Destiny::Value(5);
 
-				// All 69 error constants (ERROR_* and DESTINYERROR_* aliases)
-				auto check_err = [&](std::string_view suffix, int code) -> bool {
-					return (name.size() == 6 + suffix.size() && name.rfind("error_", 0) == 0 && name.substr(6) == suffix)
-						|| (name.size() == 13 + suffix.size() && name.rfind("destinyerror_", 0) == 0 && name.substr(13) == suffix);
-				};
-				if (check_err("unknown", Destiny::ERROR_UNKNOWN)) return Destiny::Value(Destiny::ERROR_UNKNOWN);
-				if (check_err("syntax", Destiny::ERROR_SYNTAX)) return Destiny::Value(Destiny::ERROR_SYNTAX);
-				if (check_err("novalue", Destiny::ERROR_NOVALUE)) return Destiny::Value(Destiny::ERROR_NOVALUE);
-				if (check_err("unknownname", Destiny::ERROR_UNKNOWNNAME)) return Destiny::Value(Destiny::ERROR_UNKNOWNNAME);
-				if (check_err("convert", Destiny::ERROR_CONVERT)) return Destiny::Value(Destiny::ERROR_CONVERT);
-				if (check_err("readonly", Destiny::ERROR_READONLY)) return Destiny::Value(Destiny::ERROR_READONLY);
-				if (check_err("arraybound", Destiny::ERROR_ARRAYBOUND)) return Destiny::Value(Destiny::ERROR_ARRAYBOUND);
-				if (check_err("range", Destiny::ERROR_RANGE)) return Destiny::Value(Destiny::ERROR_RANGE);
-				if (check_err("memory", Destiny::ERROR_MEMORY)) return Destiny::Value(Destiny::ERROR_MEMORY);
-				if (check_err("value", Destiny::ERROR_VALUE)) return Destiny::Value(Destiny::ERROR_VALUE);
-				if (check_err("binaryfloat", Destiny::ERROR_BINARYFLOAT)) return Destiny::Value(Destiny::ERROR_BINARYFLOAT);
-				if (check_err("calcswitch", Destiny::ERROR_CALCSWITCH)) return Destiny::Value(Destiny::ERROR_CALCSWITCH);
-				if (check_err("calcstring", Destiny::ERROR_CALCSTRING)) return Destiny::Value(Destiny::ERROR_CALCSTRING);
-				if (check_err("floaterror", Destiny::ERROR_FLOATERROR)) return Destiny::Value(Destiny::ERROR_FLOATERROR);
-				if (check_err("floatlength", Destiny::ERROR_FLOATLENGTH)) return Destiny::Value(Destiny::ERROR_FLOATLENGTH);
-				if (check_err("divisionbyzero", Destiny::ERROR_DIVISIONBYZERO)) return Destiny::Value(Destiny::ERROR_DIVISIONBYZERO);
-				if (check_err("stringformat", Destiny::ERROR_STRINGFORMAT)) return Destiny::Value(Destiny::ERROR_STRINGFORMAT);
-				if (check_err("stringrange", Destiny::ERROR_STRINGRANGE)) return Destiny::Value(Destiny::ERROR_STRINGRANGE);
-				if (check_err("picture", Destiny::ERROR_PICTURE)) return Destiny::Value(Destiny::ERROR_PICTURE);
-				if (check_err("pixelrange", Destiny::ERROR_PIXELRANGE)) return Destiny::Value(Destiny::ERROR_PIXELRANGE);
-				if (check_err("samepicture", Destiny::ERROR_SAMEPICTURE)) return Destiny::Value(Destiny::ERROR_SAMEPICTURE);
-				if (check_err("paletterange", Destiny::ERROR_PALETTERANGE)) return Destiny::Value(Destiny::ERROR_PALETTERANGE);
-				if (check_err("socketstartup", Destiny::ERROR_SOCKETSTARTUP)) return Destiny::Value(Destiny::ERROR_SOCKETSTARTUP);
-				if (check_err("nofreesocket", Destiny::ERROR_NOFREESOCKET)) return Destiny::Value(Destiny::ERROR_NOFREESOCKET);
-				if (check_err("cantcreatesocket", Destiny::ERROR_CANTCREATESOCKET)) return Destiny::Value(Destiny::ERROR_CANTCREATESOCKET);
-				if (check_err("socketstillopen", Destiny::ERROR_SOCKETSTILLOPEN)) return Destiny::Value(Destiny::ERROR_SOCKETSTILLOPEN);
-				if (check_err("socketnotopen", Destiny::ERROR_SOCKETNOTOPEN)) return Destiny::Value(Destiny::ERROR_SOCKETNOTOPEN);
-				if (check_err("cantconnect", Destiny::ERROR_CANTCONNECT)) return Destiny::Value(Destiny::ERROR_CANTCONNECT);
-				if (check_err("sockettype", Destiny::ERROR_SOCKETTYPE)) return Destiny::Value(Destiny::ERROR_SOCKETTYPE);
-				if (check_err("socketerror", Destiny::ERROR_SOCKETERROR)) return Destiny::Value(Destiny::ERROR_SOCKETERROR);
-				if (check_err("oob", Destiny::ERROR_OOB)) return Destiny::Value(Destiny::ERROR_OOB);
-				if (check_err("stringtoolong", Destiny::ERROR_STRINGTOOLONG)) return Destiny::Value(Destiny::ERROR_STRINGTOOLONG);
-				if (check_err("nofreefilehandle", Destiny::ERROR_NOFREEFILEHANDLE)) return Destiny::Value(Destiny::ERROR_NOFREEFILEHANDLE);
-				if (check_err("cantresolvepath", Destiny::ERROR_CANTRESOLVEPATH)) return Destiny::Value(Destiny::ERROR_CANTRESOLVEPATH);
-				if (check_err("nopermission", Destiny::ERROR_NOPERMISSION)) return Destiny::Value(Destiny::ERROR_NOPERMISSION);
-				if (check_err("cantopenfile", Destiny::ERROR_CANTOPENFILE)) return Destiny::Value(Destiny::ERROR_CANTOPENFILE);
-				if (check_err("filenotopen", Destiny::ERROR_FILENOTOPEN)) return Destiny::Value(Destiny::ERROR_FILENOTOPEN);
-				if (check_err("cantaccessfile", Destiny::ERROR_CANTACCESSFILE)) return Destiny::Value(Destiny::ERROR_CANTACCESSFILE);
-				if (check_err("cantcreatedir", Destiny::ERROR_CANTCREATEDIR)) return Destiny::Value(Destiny::ERROR_CANTCREATEDIR);
-				if (check_err("cantremovedir", Destiny::ERROR_CANTREMOVEDIR)) return Destiny::Value(Destiny::ERROR_CANTREMOVEDIR);
-				if (check_err("cantrenamefile", Destiny::ERROR_CANTRENAMEFILE)) return Destiny::Value(Destiny::ERROR_CANTRENAMEFILE);
-				if (check_err("cantcopyfile", Destiny::ERROR_CANTCOPYFILE)) return Destiny::Value(Destiny::ERROR_CANTCOPYFILE);
-				if (check_err("cantdeletefile", Destiny::ERROR_CANTDELETEFILE)) return Destiny::Value(Destiny::ERROR_CANTDELETEFILE);
-				if (check_err("cantreadattributes", Destiny::ERROR_CANTREADATTRIBUTES)) return Destiny::Value(Destiny::ERROR_CANTREADATTRIBUTES);
-				if (check_err("cantwriteattributes", Destiny::ERROR_CANTWRITEATTRIBUTES)) return Destiny::Value(Destiny::ERROR_CANTWRITEATTRIBUTES);
-				if (check_err("searchstillopen", Destiny::ERROR_SEARCHSTILLOPEN)) return Destiny::Value(Destiny::ERROR_SEARCHSTILLOPEN);
-				if (check_err("cantstartsearch", Destiny::ERROR_CANTSTARTSEARCH)) return Destiny::Value(Destiny::ERROR_CANTSTARTSEARCH);
-				if (check_err("nosearchstarted", Destiny::ERROR_NOSEARCHSTARTED)) return Destiny::Value(Destiny::ERROR_NOSEARCHSTARTED);
-				if (check_err("protected", Destiny::ERROR_PROTECTED)) return Destiny::Value(Destiny::ERROR_PROTECTED);
-				if (check_err("cantexecutefile", Destiny::ERROR_CANTEXECUTEFILE)) return Destiny::Value(Destiny::ERROR_CANTEXECUTEFILE);
-				if (check_err("notenoughparameters", Destiny::ERROR_NOTENOUGHPARAMETERS)) return Destiny::Value(Destiny::ERROR_NOTENOUGHPARAMETERS);
-				if (check_err("notcomparable", Destiny::ERROR_NOTCOMPARABLE)) return Destiny::Value(Destiny::ERROR_NOTCOMPARABLE);
-				if (check_err("invalidsign", Destiny::ERROR_INVALIDSIGN)) return Destiny::Value(Destiny::ERROR_INVALIDSIGN);
-				if (check_err("setnotallowedhere", Destiny::ERROR_SETNOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_SETNOTALLOWEDHERE);
-				if (check_err("missingendif", Destiny::ERROR_MISSINGENDIF)) return Destiny::Value(Destiny::ERROR_MISSINGENDIF);
-				if (check_err("missingloop", Destiny::ERROR_MISSINGLOOP)) return Destiny::Value(Destiny::ERROR_MISSINGLOOP);
-				if (check_err("missingcondition", Destiny::ERROR_MISSINGCONDITION)) return Destiny::Value(Destiny::ERROR_MISSINGCONDITION);
-				if (check_err("missingnext", Destiny::ERROR_MISSINGNEXT)) return Destiny::Value(Destiny::ERROR_MISSINGNEXT);
-				if (check_err("missingcase", Destiny::ERROR_MISSINGCASE)) return Destiny::Value(Destiny::ERROR_MISSINGCASE);
-				if (check_err("missingendswitch", Destiny::ERROR_MISSINGENDSWITCH)) return Destiny::Value(Destiny::ERROR_MISSINGENDSWITCH);
-				if (check_err("breaknotallowedhere", Destiny::ERROR_BREAKNOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_BREAKNOTALLOWEDHERE);
-				if (check_err("continuenotallowedhere", Destiny::ERROR_CONTINUENOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_CONTINUENOTALLOWEDHERE);
-				if (check_err("invalidhandle", Destiny::ERROR_INVALIDHANDLE)) return Destiny::Value(Destiny::ERROR_INVALIDHANDLE);
-				if (check_err("operatorexpected", Destiny::ERROR_OPERATOREXPECTED)) return Destiny::Value(Destiny::ERROR_OPERATOREXPECTED);
-				if (check_err("cantaccesssaveslot", Destiny::ERROR_CANTACCESSSAVESLOT)) return Destiny::Value(Destiny::ERROR_CANTACCESSSAVESLOT);
-				if (check_err("exception", Destiny::ERROR_EXCEPTION)) return Destiny::Value(Destiny::ERROR_EXCEPTION);
-				if (check_err("invalidloopoperationlevel", Destiny::ERROR_INVALIDLOOPOPERATIONLEVEL)) return Destiny::Value(Destiny::ERROR_INVALIDLOOPOPERATIONLEVEL);
-				if (check_err("continuedoesntpointtoloop", Destiny::ERROR_CONTINUEDOESNTPOINTTOLOOP)) return Destiny::Value(Destiny::ERROR_CONTINUEDOESNTPOINTTOLOOP);
-				if (check_err("wronggameversion", Destiny::ERROR_WRONGGAMEVERSION)) return Destiny::Value(Destiny::ERROR_WRONGGAMEVERSION);
+				// All 69 error constants (prefix-guarded: ERROR_* and DESTINYERROR_* aliases)
+				if ((name.size() > 6 && name.compare(0, 6, "error_") == 0) ||
+					(name.size() > 13 && name.compare(0, 13, "destinyerror_") == 0)) {
+					auto check_err = [&](std::string_view suffix, int code) -> bool {
+						return (name.size() == 6 + suffix.size() && name.compare(0, 6, "error_") == 0 && name.compare(6, suffix.size(), suffix) == 0)
+							|| (name.size() == 13 + suffix.size() && name.compare(0, 13, "destinyerror_") == 0 && name.compare(13, suffix.size(), suffix) == 0);
+					};
+					if (check_err("unknown", Destiny::ERROR_UNKNOWN)) return Destiny::Value(Destiny::ERROR_UNKNOWN);
+					if (check_err("syntax", Destiny::ERROR_SYNTAX)) return Destiny::Value(Destiny::ERROR_SYNTAX);
+					if (check_err("novalue", Destiny::ERROR_NOVALUE)) return Destiny::Value(Destiny::ERROR_NOVALUE);
+					if (check_err("unknownname", Destiny::ERROR_UNKNOWNNAME)) return Destiny::Value(Destiny::ERROR_UNKNOWNNAME);
+					if (check_err("convert", Destiny::ERROR_CONVERT)) return Destiny::Value(Destiny::ERROR_CONVERT);
+					if (check_err("readonly", Destiny::ERROR_READONLY)) return Destiny::Value(Destiny::ERROR_READONLY);
+					if (check_err("arraybound", Destiny::ERROR_ARRAYBOUND)) return Destiny::Value(Destiny::ERROR_ARRAYBOUND);
+					if (check_err("range", Destiny::ERROR_RANGE)) return Destiny::Value(Destiny::ERROR_RANGE);
+					if (check_err("memory", Destiny::ERROR_MEMORY)) return Destiny::Value(Destiny::ERROR_MEMORY);
+					if (check_err("value", Destiny::ERROR_VALUE)) return Destiny::Value(Destiny::ERROR_VALUE);
+					if (check_err("binaryfloat", Destiny::ERROR_BINARYFLOAT)) return Destiny::Value(Destiny::ERROR_BINARYFLOAT);
+					if (check_err("calcswitch", Destiny::ERROR_CALCSWITCH)) return Destiny::Value(Destiny::ERROR_CALCSWITCH);
+					if (check_err("calcstring", Destiny::ERROR_CALCSTRING)) return Destiny::Value(Destiny::ERROR_CALCSTRING);
+					if (check_err("floaterror", Destiny::ERROR_FLOATERROR)) return Destiny::Value(Destiny::ERROR_FLOATERROR);
+					if (check_err("floatlength", Destiny::ERROR_FLOATLENGTH)) return Destiny::Value(Destiny::ERROR_FLOATLENGTH);
+					if (check_err("divisionbyzero", Destiny::ERROR_DIVISIONBYZERO)) return Destiny::Value(Destiny::ERROR_DIVISIONBYZERO);
+					if (check_err("stringformat", Destiny::ERROR_STRINGFORMAT)) return Destiny::Value(Destiny::ERROR_STRINGFORMAT);
+					if (check_err("stringrange", Destiny::ERROR_STRINGRANGE)) return Destiny::Value(Destiny::ERROR_STRINGRANGE);
+					if (check_err("picture", Destiny::ERROR_PICTURE)) return Destiny::Value(Destiny::ERROR_PICTURE);
+					if (check_err("pixelrange", Destiny::ERROR_PIXELRANGE)) return Destiny::Value(Destiny::ERROR_PIXELRANGE);
+					if (check_err("samepicture", Destiny::ERROR_SAMEPICTURE)) return Destiny::Value(Destiny::ERROR_SAMEPICTURE);
+					if (check_err("paletterange", Destiny::ERROR_PALETTERANGE)) return Destiny::Value(Destiny::ERROR_PALETTERANGE);
+					if (check_err("socketstartup", Destiny::ERROR_SOCKETSTARTUP)) return Destiny::Value(Destiny::ERROR_SOCKETSTARTUP);
+					if (check_err("nofreesocket", Destiny::ERROR_NOFREESOCKET)) return Destiny::Value(Destiny::ERROR_NOFREESOCKET);
+					if (check_err("cantcreatesocket", Destiny::ERROR_CANTCREATESOCKET)) return Destiny::Value(Destiny::ERROR_CANTCREATESOCKET);
+					if (check_err("socketstillopen", Destiny::ERROR_SOCKETSTILLOPEN)) return Destiny::Value(Destiny::ERROR_SOCKETSTILLOPEN);
+					if (check_err("socketnotopen", Destiny::ERROR_SOCKETNOTOPEN)) return Destiny::Value(Destiny::ERROR_SOCKETNOTOPEN);
+					if (check_err("cantconnect", Destiny::ERROR_CANTCONNECT)) return Destiny::Value(Destiny::ERROR_CANTCONNECT);
+					if (check_err("sockettype", Destiny::ERROR_SOCKETTYPE)) return Destiny::Value(Destiny::ERROR_SOCKETTYPE);
+					if (check_err("socketerror", Destiny::ERROR_SOCKETERROR)) return Destiny::Value(Destiny::ERROR_SOCKETERROR);
+					if (check_err("oob", Destiny::ERROR_OOB)) return Destiny::Value(Destiny::ERROR_OOB);
+					if (check_err("stringtoolong", Destiny::ERROR_STRINGTOOLONG)) return Destiny::Value(Destiny::ERROR_STRINGTOOLONG);
+					if (check_err("nofreefilehandle", Destiny::ERROR_NOFREEFILEHANDLE)) return Destiny::Value(Destiny::ERROR_NOFREEFILEHANDLE);
+					if (check_err("cantresolvepath", Destiny::ERROR_CANTRESOLVEPATH)) return Destiny::Value(Destiny::ERROR_CANTRESOLVEPATH);
+					if (check_err("nopermission", Destiny::ERROR_NOPERMISSION)) return Destiny::Value(Destiny::ERROR_NOPERMISSION);
+					if (check_err("cantopenfile", Destiny::ERROR_CANTOPENFILE)) return Destiny::Value(Destiny::ERROR_CANTOPENFILE);
+					if (check_err("filenotopen", Destiny::ERROR_FILENOTOPEN)) return Destiny::Value(Destiny::ERROR_FILENOTOPEN);
+					if (check_err("cantaccessfile", Destiny::ERROR_CANTACCESSFILE)) return Destiny::Value(Destiny::ERROR_CANTACCESSFILE);
+					if (check_err("cantcreatedir", Destiny::ERROR_CANTCREATEDIR)) return Destiny::Value(Destiny::ERROR_CANTCREATEDIR);
+					if (check_err("cantremovedir", Destiny::ERROR_CANTREMOVEDIR)) return Destiny::Value(Destiny::ERROR_CANTREMOVEDIR);
+					if (check_err("cantrenamefile", Destiny::ERROR_CANTRENAMEFILE)) return Destiny::Value(Destiny::ERROR_CANTRENAMEFILE);
+					if (check_err("cantcopyfile", Destiny::ERROR_CANTCOPYFILE)) return Destiny::Value(Destiny::ERROR_CANTCOPYFILE);
+					if (check_err("cantdeletefile", Destiny::ERROR_CANTDELETEFILE)) return Destiny::Value(Destiny::ERROR_CANTDELETEFILE);
+					if (check_err("cantreadattributes", Destiny::ERROR_CANTREADATTRIBUTES)) return Destiny::Value(Destiny::ERROR_CANTREADATTRIBUTES);
+					if (check_err("cantwriteattributes", Destiny::ERROR_CANTWRITEATTRIBUTES)) return Destiny::Value(Destiny::ERROR_CANTWRITEATTRIBUTES);
+					if (check_err("searchstillopen", Destiny::ERROR_SEARCHSTILLOPEN)) return Destiny::Value(Destiny::ERROR_SEARCHSTILLOPEN);
+					if (check_err("cantstartsearch", Destiny::ERROR_CANTSTARTSEARCH)) return Destiny::Value(Destiny::ERROR_CANTSTARTSEARCH);
+					if (check_err("nosearchstarted", Destiny::ERROR_NOSEARCHSTARTED)) return Destiny::Value(Destiny::ERROR_NOSEARCHSTARTED);
+					if (check_err("protected", Destiny::ERROR_PROTECTED)) return Destiny::Value(Destiny::ERROR_PROTECTED);
+					if (check_err("cantexecutefile", Destiny::ERROR_CANTEXECUTEFILE)) return Destiny::Value(Destiny::ERROR_CANTEXECUTEFILE);
+					if (check_err("notenoughparameters", Destiny::ERROR_NOTENOUGHPARAMETERS)) return Destiny::Value(Destiny::ERROR_NOTENOUGHPARAMETERS);
+					if (check_err("notcomparable", Destiny::ERROR_NOTCOMPARABLE)) return Destiny::Value(Destiny::ERROR_NOTCOMPARABLE);
+					if (check_err("invalidsign", Destiny::ERROR_INVALIDSIGN)) return Destiny::Value(Destiny::ERROR_INVALIDSIGN);
+					if (check_err("setnotallowedhere", Destiny::ERROR_SETNOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_SETNOTALLOWEDHERE);
+					if (check_err("missingendif", Destiny::ERROR_MISSINGENDIF)) return Destiny::Value(Destiny::ERROR_MISSINGENDIF);
+					if (check_err("missingloop", Destiny::ERROR_MISSINGLOOP)) return Destiny::Value(Destiny::ERROR_MISSINGLOOP);
+					if (check_err("missingcondition", Destiny::ERROR_MISSINGCONDITION)) return Destiny::Value(Destiny::ERROR_MISSINGCONDITION);
+					if (check_err("missingnext", Destiny::ERROR_MISSINGNEXT)) return Destiny::Value(Destiny::ERROR_MISSINGNEXT);
+					if (check_err("missingcase", Destiny::ERROR_MISSINGCASE)) return Destiny::Value(Destiny::ERROR_MISSINGCASE);
+					if (check_err("missingendswitch", Destiny::ERROR_MISSINGENDSWITCH)) return Destiny::Value(Destiny::ERROR_MISSINGENDSWITCH);
+					if (check_err("breaknotallowedhere", Destiny::ERROR_BREAKNOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_BREAKNOTALLOWEDHERE);
+					if (check_err("continuenotallowedhere", Destiny::ERROR_CONTINUENOTALLOWEDHERE)) return Destiny::Value(Destiny::ERROR_CONTINUENOTALLOWEDHERE);
+					if (check_err("invalidhandle", Destiny::ERROR_INVALIDHANDLE)) return Destiny::Value(Destiny::ERROR_INVALIDHANDLE);
+					if (check_err("operatorexpected", Destiny::ERROR_OPERATOREXPECTED)) return Destiny::Value(Destiny::ERROR_OPERATOREXPECTED);
+					if (check_err("cantaccesssaveslot", Destiny::ERROR_CANTACCESSSAVESLOT)) return Destiny::Value(Destiny::ERROR_CANTACCESSSAVESLOT);
+					if (check_err("exception", Destiny::ERROR_EXCEPTION)) return Destiny::Value(Destiny::ERROR_EXCEPTION);
+					if (check_err("invalidloopoperationlevel", Destiny::ERROR_INVALIDLOOPOPERATIONLEVEL)) return Destiny::Value(Destiny::ERROR_INVALIDLOOPOPERATIONLEVEL);
+					if (check_err("continuedoesntpointtoloop", Destiny::ERROR_CONTINUEDOESNTPOINTTOLOOP)) return Destiny::Value(Destiny::ERROR_CONTINUEDOESNTPOINTTOLOOP);
+					if (check_err("wronggameversion", Destiny::ERROR_WRONGGAMEVERSION)) return Destiny::Value(Destiny::ERROR_WRONGGAMEVERSION);
+				}
 
 				auto it = _vars.find(name);
 				if (it != _vars.end()) {
@@ -5291,6 +5749,7 @@ namespace {
 			Advance();
 			return Destiny::Value();
 		}
+
 		Destiny::Value GetProperty(const std::string& obj, const std::string& member, LValue* out_prop_lval = nullptr) {
 			auto mark_readonly = [&]() {
 				if (out_prop_lval) {
@@ -5368,11 +5827,9 @@ namespace {
 			if (obj == "file") {
 				if (member == "count") { mark_readonly(); return Destiny::Value(32); }
 			}
-			// Directory object (all 10+ methods)
-			if (obj == "directory") {if (obj == "directory") {
+			if (obj == "directory") {
 				if (member == "findlevel") { mark_readonly(); return Destiny::Value(_host.GetSearchDepth()); }
 			}
-				// Read-only methods (getattributes, findfirst, findnext, findclose, findcloseall) remain below\
 			if (obj == "error") {
 				if (member == "count") { mark_readonly(); return Destiny::Value(Destiny::MAX_ERROR_COUNT); }
 			}
@@ -5912,8 +6369,9 @@ namespace {
 					return Destiny::Value(static_cast<int64_t>(ms % 1000));
 				}
 				if (member == "tick") {
+					static const auto kStart = std::chrono::steady_clock::now();
 					auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-						std::chrono::steady_clock::now().time_since_epoch()).count();
+						std::chrono::steady_clock::now() - kStart).count();
 					return Destiny::Value(static_cast<int64_t>(ms));
 				}
 			}
@@ -6055,10 +6513,12 @@ namespace {
 						if (member == "angle" || member == "rotation") return Destiny::Value(pic->data.current_rotation);
 						if (member == "exists" || member == "visible") return Destiny::Value(pic->Exists());
 						if (member == "width") {
+							if (auto* sheet = _host.GetSheet(id)) return Destiny::Value(sheet->width);
 							if (pic->sprite) return Destiny::Value(pic->sprite->GetWidth());
 							if (auto* sheet = _host.GetOrCreateSheet(id)) return Destiny::Value(sheet->width);
 						}
 						if (member == "height") {
+							if (auto* sheet = _host.GetSheet(id)) return Destiny::Value(sheet->height);
 							if (pic->sprite) return Destiny::Value(pic->sprite->GetHeight());
 							if (auto* sheet = _host.GetOrCreateSheet(id)) return Destiny::Value(sheet->height);
 						}
@@ -6069,18 +6529,31 @@ namespace {
 								? pic->data.current_waver
 								: pic->data.current_rotation);
 						}
+					} else {
+						if (member == "filename") return Destiny::Value("");
+						if (member == "mapmove" || member == "usemaskcolor" || member == "exists" || member == "visible") {
+							return Destiny::Value(false);
+						}
+						return Destiny::Value(0);
 					}
 				}
 			}
 
 			if (EndsWith(obj, ".aurorasheet")) {
 				int handle = ResolveAuroraHandle(obj);
+				if (member == "transparent" || member == "usemaskcolor") {
+					if (out_prop_lval) {
+						out_prop_lval->kind = LValue::Kind::AuroraTransparent;
+						out_prop_lval->handle = handle;
+					}
+					if (auto* sheet = _host.GetSheet(handle)) return Destiny::Value(sheet->transparent);
+					return Destiny::Value(true);
+				}
 				mark_readonly();
 				if (member == "handle") return Destiny::Value(handle);
 				if (auto* sheet = _host.GetOrCreateSheet(handle)) {
 					if (member == "width") return Destiny::Value(sheet->width);
 					if (member == "height") return Destiny::Value(sheet->height);
-					if (member == "transparent" || member == "usemaskcolor") return Destiny::Value(sheet->transparent);
 				}
 			}
 
@@ -6093,6 +6566,7 @@ namespace {
 
 			return Destiny::Value();
 		}
+
 		Destiny::Value CallMethod(
 			const std::string& obj,
 			const std::string& method,
@@ -6110,7 +6584,7 @@ namespace {
 					if (i > 0) msg += " ";
 					msg += args[i].ToString();
 				}
-				Output::Debug("[Destiny Debug]: {}", msg);
+				Output::Debug("[Destiny Debug]: {}", SanitizeToUtf8(msg));
 				return Destiny::Value();
 			}
 
@@ -6159,7 +6633,7 @@ namespace {
 
 			if (obj == "destiny.debugger.output") {
 				if (method == "print" && !args.empty()) {
-					_host.AppendDebuggerOutput(args[0].ToString());
+					_host.AppendDebuggerOutput(SanitizeToUtf8(args[0].ToString()));
 					return Destiny::Value();
 				}
 				if (method == "clear") {
@@ -6167,7 +6641,7 @@ namespace {
 					return Destiny::Value();
 				}
 				if (method == "show") {
-					Output::Debug("[Destiny Output]:\n{}", _host.GetDebuggerOutput());
+					Output::Debug("[Destiny Output]:\n{}", SanitizeToUtf8(_host.GetDebuggerOutput()));
 					return Destiny::Value();
 				}
 			}
@@ -6437,7 +6911,6 @@ namespace {
 					int req_len = args.size() >= 2 ? static_cast<int>(args[1].ToInt()) : 0;
 					size_t rem = (fs->pointer < fs->buffer.size()) ? (fs->buffer.size() - fs->pointer) : 0;
 
-					// Official Destiny.dll TYPE_* IDs: 1=VARIABLE, 2=SWITCH, 3=DWORD, 4=DOUBLE, 5=STRING, 6=BYTE, 7=WORD
 					switch (type) {
 						case Destiny::TYPE_VARIABLE:
 						case Destiny::TYPE_DWORD: {
@@ -6615,6 +7088,14 @@ namespace {
 					};
 					scan_fs(FileFinder::Save());
 					scan_fs(FileFinder::Game());
+
+					size_t sort_start = include_dirs ? 2 : 0;
+					if (matches.size() > sort_start) {
+						std::sort(matches.begin() + sort_start, matches.end(),
+							[](const std::string& a, const std::string& b) {
+								return Utils::LowerCase(a) < Utils::LowerCase(b);
+							});
+					}
 
 					if (matches.empty()) {
 						Output::Debug("[Destiny] FindFirst('{}') -> dir='{}', pattern='{}' matched 0 files",
@@ -7115,16 +7596,20 @@ namespace {
 			// String object
 			if (obj == "string") {
 				if ((method == "length" || method == "len") && !args.empty()) {
-					return Destiny::Value(static_cast<int64_t>(args[0].ToString().size()));
+					std::string tmp;
+					std::string_view sv = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp = args[0].ToString());
+					return Destiny::Value(static_cast<int64_t>(StringLengthCp1252(sv)));
 				}
 				if (method == "ord" && args.size() >= 2) {
-					std::string str = args[0].ToString();
+					std::string tmp;
+					std::string_view sv = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp = args[0].ToString());
 					int64_t idx = args[1].ToInt();
-					if (idx < 0 || static_cast<size_t>(idx) >= str.size()) {
+					int byte_val = (idx >= 0) ? Cp1252ByteAt(sv, static_cast<size_t>(idx)) : -1;
+					if (byte_val < 0) {
 						_host.RecordError(Destiny::ERROR_STRINGRANGE);
 						return Destiny::Value(0);
 					}
-					return Destiny::Value(static_cast<int64_t>(static_cast<unsigned char>(str[static_cast<size_t>(idx)])));
+					return Destiny::Value(static_cast<int64_t>(byte_val));
 				}
 				if (method == "chr" && !args.empty()) {
 					int64_t code = args[0].ToInt();
@@ -7133,10 +7618,15 @@ namespace {
 						_host.RecordError(Destiny::ERROR_VALUE);
 						return Destiny::Value("");
 					}
-					return Destiny::Value(std::string(static_cast<size_t>(count), static_cast<char>(code)));
+					if (code < 0x80) {
+						return Destiny::Value(std::string(static_cast<size_t>(count), static_cast<char>(code)));
+					}
+					return Destiny::Value(Cp1252ToUtf8(std::string(static_cast<size_t>(count), static_cast<char>(code))));
 				}
 				if ((method == "substr" || method == "sub") && args.size() >= 2) {
-					std::string str = args[0].ToString();
+					std::string tmp;
+					std::string_view sv = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp = args[0].ToString());
+					std::string str = Utf8ToCp1252(sv);
 					int64_t raw_pos = args[1].ToInt();
 					if (raw_pos < 0) raw_pos += static_cast<int64_t>(str.size());
 					if (str.empty()) return Destiny::Value("");
@@ -7150,7 +7640,7 @@ namespace {
 						if (raw_len == 0) return Destiny::Value("");
 						if (raw_len > 0) len = static_cast<size_t>(raw_len);
 					}
-					return Destiny::Value(str.substr(static_cast<size_t>(raw_pos), len));
+					return Destiny::Value(Cp1252ToUtf8(str.substr(static_cast<size_t>(raw_pos), len)));
 				}
 				if (method == "ltrim" && !args.empty()) {
 					std::string str = args[0].ToString();
@@ -7193,8 +7683,11 @@ namespace {
 					return Destiny::Value(std::move(out));
 				}
 				if ((method == "pos" || method == "instr") && args.size() >= 2) {
-					std::string src = args[0].ToString();
-					std::string find_s = args[1].ToString();
+					std::string tmp0, tmp1;
+					std::string_view sv0 = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp0 = args[0].ToString());
+					std::string_view sv1 = args[1].IsString() ? std::string_view(args[1].GetStrRef()) : std::string_view(tmp1 = args[1].ToString());
+					std::string src = Utf8ToCp1252(sv0);
+					std::string find_s = Utf8ToCp1252(sv1);
 					int64_t start = args.size() >= 3 ? args[2].ToInt() : 0;
 					bool cs = args.size() >= 4 ? args[3].ToBool() : true;
 					bool rev = args.size() >= 5 ? args[4].ToBool() : false;
@@ -7211,10 +7704,11 @@ namespace {
 					return Destiny::Value(static_cast<int64_t>(found));
 				}
 				if (method == "compare" && args.size() >= 2) {
-					std::string s1 = args[0].ToString();
-					std::string s2 = args[1].ToString();
+					std::string tmp0, tmp1;
+					std::string_view s1 = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp0 = args[0].ToString());
+					std::string_view s2 = args[1].IsString() ? std::string_view(args[1].GetStrRef()) : std::string_view(tmp1 = args[1].ToString());
 					bool cs = args.size() >= 3 ? args[2].ToBool() : true;
-					return Destiny::Value(cs ? (s1 == s2) : (Utils::LowerCase(s1) == Utils::LowerCase(s2)));
+					return Destiny::Value(cs ? (s1 == s2) : (Utils::LowerCase(std::string(s1)) == Utils::LowerCase(std::string(s2))));
 				}
 				if (method == "comparelex" && args.size() >= 2) {
 					std::string s1 = args[0].ToString();
@@ -7225,9 +7719,11 @@ namespace {
 					return Destiny::Value(c < 0 ? -1 : c > 0 ? 1 : 0);
 				}
 				if (method == "reverse" && !args.empty()) {
-					std::string str = args[0].ToString();
+					std::string tmp;
+					std::string_view sv = args[0].IsString() ? std::string_view(args[0].GetStrRef()) : std::string_view(tmp = args[0].ToString());
+					std::string str = Utf8ToCp1252(sv);
 					std::reverse(str.begin(), str.end());
-					return Destiny::Value(std::move(str));
+					return Destiny::Value(Cp1252ToUtf8(str));
 				}
 				if (method == "fill" && args.size() >= 2) {
 					std::string pattern = args[0].ToString();
@@ -7379,7 +7875,7 @@ namespace {
 					int state = static_cast<int>(args[1].ToInt());
 					auto key = RuntimePatches::VirtualKeys::VirtualKeyToInputKey(vk);
 					if (key != Input::Keys::NONE) {
-						if (state == Destiny::KEYSTATE_UP)	{
+						if (state == Destiny::KEYSTATE_UP) {
 							Input::SimulateKeyUp(key);
 						} else {
 							Input::SimulateKeyDown(key);
@@ -7439,7 +7935,7 @@ namespace {
 						default: return r;
 					}
 				};
-				int fmt = args.size() > 1 ? static_cast<int>(args[1].ToInt()) : 2; // Default RAD per Math.asm
+				int fmt = args.size() > 1 ? static_cast<int>(args[1].ToInt()) : 2;
 
 				if (method == "sin" && !args.empty()) return Destiny::Value(std::sin(to_rad(args[0].ToFloat(), fmt)));
 				if (method == "cos" && !args.empty()) return Destiny::Value(std::cos(to_rad(args[0].ToFloat(), fmt)));
@@ -7617,13 +8113,78 @@ namespace {
 					}
 					bool use_transp = args.size() >= 3 ? args[2].ToBool() : true;
 					auto& sheet = _host.EmplaceSheet(dst_handle);
-					sheet.Create(w, h, true, use_transp);
+					sheet.Create(w, h, true, use_transp, false);
 					_host.MarkSheetDirty(dst_handle);
 					return Destiny::Value();
 				}
 				if (method == "free") {
 					_host.InvalidateSheet(dst_handle);
+					if (dst_handle == Destiny::FACESET_HANDLE) {
+						Main_Data::game_system->ClearAuroraFaceBitmap();
+					} else if (dst_handle >= 10000) {
+						if (Game_Character* ch = ResolveCharacterFromHandle(dst_handle)) {
+							ch->ClearAuroraGraphic();
+						}
+					} else if (dst_handle > 0) {
+						_host.ErasePictureAction(dst_handle);
+						Main_Data::game_pictures->Erase(dst_handle);
+					}
 					return Destiny::Value();
+				}
+				if (method == "loadfromfile" && !args.empty()) {
+					std::string norm = FileFinder::MakeCanonical(Utils::ReplaceAll(args[0].ToString(), "\\", "/"), 1);
+					auto open_file = [&]() {
+						auto is = FileFinder::Save().OpenInputStream(norm);
+						if (!is) is = FileFinder::Game().OpenFile(norm);
+						return is;
+					};
+					bool transp = true;
+					if (dst_handle > 0 && dst_handle < 10000) {
+						if (auto* pic = Main_Data::game_pictures->GetPicturePtr(dst_handle)) {
+							transp = pic->data.use_transparent_color;
+						}
+					}
+					auto& sheet = _host.EmplaceSheet(dst_handle);
+					bool loaded = false;
+					if (auto is = open_file()) {
+						loaded = LoadAuroraBinary(is, sheet);
+					}
+					if (!loaded) {
+						if (auto is = open_file()) {
+							loaded = LoadIndexedImage(is, transp, sheet);
+							if (loaded) sheet.dirty = true;
+						}
+					}
+					if (!loaded) {
+						if (auto is = open_file()) {
+							if (BitmapRef bmp = Bitmap::Create(std::move(is), transp)) {
+								sheet.InitFromBitmap(*bmp, true, transp);
+								sheet.dirty = true;
+								loaded = true;
+							}
+						}
+					}
+					Output::Debug("[Destiny] LoadFromFile('{}') -> handle={}, ok={}, size={}x{}",
+						norm, dst_handle, loaded, sheet.width, sheet.height);
+					if (!loaded) {
+						_host.RecordError(Destiny::ERROR_CANTOPENFILE);
+						return Destiny::Value(false);
+					}
+					_host.MarkSheetDirty(dst_handle);
+					return Destiny::Value(true);
+				}
+				if (method == "saveas" && !args.empty()) {
+					auto* sheet = _host.GetSheet(dst_handle);
+					if (!sheet) {
+						_host.RecordError(Destiny::ERROR_PICTURE);
+						return Destiny::Value(false);
+					}
+					std::string norm = FileFinder::MakeCanonical(Utils::ReplaceAll(args[0].ToString(), "\\", "/"), 1);
+					if (!SaveAuroraBinary(norm, *sheet)) {
+						_host.RecordError(Destiny::ERROR_CANTACCESSFILE);
+						return Destiny::Value(false);
+					}
+					return Destiny::Value(true);
 				}
 				if (method == "isempty") {
 					auto* sheet = _host.GetSheet(dst_handle);
@@ -7669,6 +8230,14 @@ namespace {
 						}
 					}
 					if (auto* src_sheet = _host.GetOrCreateSheet(src_handle)) {
+						if (src_handle == 89) {
+						Output::Debug("[Destiny] SMILEY CopyRect: dst={} ({}x{}) <- src=89 ({}x{}) at ({},{}) from ({},{})-({},{}) | v33={} v36={}",
+							dst_handle, dst_sheet->width, dst_sheet->height,
+							src_sheet->width, src_sheet->height,
+							dx, dy, sx1, sy1, sx2, sy2,
+							Main_Data::game_variables->Get(33),
+							Main_Data::game_variables->Get(36));
+					}
 						dst_sheet->BltRect(dx, dy, *src_sheet, sx1, sy1, sx2, sy2, trans_color, dst_handle);
 						_host.MarkSheetDirty(dst_handle);
 					} else {
@@ -7872,6 +8441,32 @@ namespace {
 						}
 						return Destiny::Value();
 					}
+					if (method == "moveevent" && args.size() >= 2) {
+						int eid = ResolveSpecialEventId(static_cast<int>(args[0].ToInt()), false);
+						if (Game_Character* ch = ResolveCharacterFromHandle(10000 + eid)) {
+							lcf::rpg::MoveRoute route;
+							route.repeat = false;
+							route.skippable = true;
+							for (size_t i = 1; i < args.size(); ++i) {
+								lcf::rpg::MoveCommand mc;
+								mc.command_id = static_cast<int32_t>(args[i].ToInt());
+								if ((mc.command_id == 32 || mc.command_id == 33) && i + 1 < args.size()) {
+									mc.parameter_a = static_cast<int32_t>(args[++i].ToInt());
+								} else if (mc.command_id == 34 && i + 2 < args.size()) {
+									mc.parameter_string = lcf::DBString(args[++i].ToString());
+									mc.parameter_a = static_cast<int32_t>(args[++i].ToInt());
+								} else if (mc.command_id == 35 && i + 4 < args.size()) {
+									mc.parameter_string = lcf::DBString(args[++i].ToString());
+									mc.parameter_a = static_cast<int32_t>(args[++i].ToInt());
+									mc.parameter_b = static_cast<int32_t>(args[++i].ToInt());
+									mc.parameter_c = static_cast<int32_t>(args[++i].ToInt());
+								}
+								route.move_commands.push_back(std::move(mc));
+							}
+							ch->ForceMoveRoute(route, ch->GetMoveFrequency());
+						}
+						return Destiny::Value();
+					}
 					if (method == "showface" && !args.empty()) {
 						Main_Data::game_system->SetMessageFaceName(args[0].ToString());
 						Main_Data::game_system->SetMessageFaceIndex(args.size() >= 2 ? static_cast<int>(args[1].ToInt()) : 0);
@@ -7912,6 +8507,9 @@ namespace {
 					if (method == "memorizemusic") { Main_Data::game_system->MemorizeBGM(); return Destiny::Value(); }
 					if (method == "playmemorizedmusic") { Main_Data::game_system->PlayMemorizedBGM(); return Destiny::Value(); }
 					if (method == "playsound" && !args.empty()) {
+						if (_script_key == -21) {
+							Output::Debug("[Destiny] PlaySound('{}') in CE -21", args[0].ToString());
+						}
 						lcf::rpg::Sound se;
 						se.name = lcf::DBString(args[0].ToString());
 						se.volume = args.size() >= 2 ? static_cast<int>(args[1].ToInt()) : 100;
@@ -7959,12 +8557,28 @@ namespace {
 					if (method == "starttimer" && args.size() >= 2) { Main_Data::game_party->StartTimer(Main_Data::game_party->Timer1, args[0].ToBool(), args[1].ToBool()); return Destiny::Value(); }
 					if (method == "stoptimer") { Main_Data::game_party->StopTimer(Main_Data::game_party->Timer1); return Destiny::Value(); }
 					if (method == "titlescreen") { Scene::PopUntil(Scene::Title); return Destiny::Value(); }
+					if (method == "setsystemgraphic" && !args.empty()) {
+						auto stretch = (args.size() >= 2 && args[1].ToInt() != 0)
+							? lcf::rpg::System::Stretch_tiled
+							: lcf::rpg::System::Stretch_stretch;
+						auto font = (args.size() >= 3 && args[2].ToInt() != 0)
+							? lcf::rpg::System::Font_mincho
+							: lcf::rpg::System::Font_gothic;
+						Main_Data::game_system->SetSystemGraphic(args[0].ToString(), stretch, font);
+						return Destiny::Value();
+					}
+					if (method == "wait") {
+						int tenths = args.empty() ? 0 : static_cast<int>(args[0].ToInt());
+						_pending_wait_frames = (tenths <= 0) ? 1 : (tenths * DEFAULT_FPS / 10);
+						_flow = ExecFlow::Pause;
+						return Destiny::Value();
+					}
 				}
 			}
 
 			return Destiny::Value();
 		}
-		}; // class InterpreterContext
+	}; // class InterpreterContext
 } // namespace
 
 // =-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
@@ -7972,18 +8586,68 @@ namespace {
 // =-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=-=
 
 bool Game_Destiny::Main(SaveEventExecFrame& frame) {
+	int script_key = (frame.event_id > 0) ? frame.event_id : -frame.maniac_event_id;
+	if (auto* paused = GetPausedScript(script_key)) {
+		if (paused->wait_frames > 0) {
+			--paused->wait_frames;
+			return false;
+		}
+	}
+
 	int32_t saved_cmd = frame.current_command;
-	std::string script = _interpreter.MakeString(frame);
-	if (script.empty()) {
+	std::string script;
+	std::string_view script_sv;
+
+	// Zero-copy fast path for single-line ASCII parallel scripts (no Comment_2 lines)
+	if (saved_cmd + 1 >= static_cast<int32_t>(frame.commands.size()) ||
+		frame.commands[saved_cmd + 1].code != static_cast<int32_t>(EventCommand::Code::Comment_2)) {
+		const auto& raw = frame.commands[saved_cmd].string;
+		bool all_ascii = true;
+		for (unsigned char c : raw) {
+			if (c >= 0x80) {
+				all_ascii = false;
+				break;
+			}
+		}
+		if (all_ascii) {
+			std::string_view line(raw.data(), raw.size());
+			if (!line.empty() && line[0] == '$') {
+				line.remove_prefix(1);
+			}
+			script_sv = line;
+		} else {
+			script = ToString(raw);
+			if (!script.empty() && script[0] == '$') {
+				script_sv = std::string_view(script).substr(1);
+			} else {
+				script_sv = script;
+			}
+		}
+		++frame.current_command;
+	} else {
+		script = _interpreter.MakeString(frame);
+		script_sv = script;
+	}
+
+	if (script_sv.empty()) {
 		return true;
 	}
 
-	int script_key = (frame.event_id > 0) ? frame.event_id : -frame.maniac_event_id;
-	Output::Debug("[Destiny] Running DestinyScript:\n{}", script);
-	bool finished = _interpreter.Execute(script, *this, frame.event_id, script_key);
+	if (script_key == -21 || script_key == -24) {
+		Output::Debug("[Destiny] CE {} cmd={}: {}", script_key, saved_cmd, script_sv);
+	}
+
+	auto t0 = std::chrono::steady_clock::now();
+	bool finished = _interpreter.Execute(script_sv, *this, frame.event_id, script_key);
+	auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+		std::chrono::steady_clock::now() - t0).count();
+	if (ms > 50) {
+		Output::Debug("[Destiny] Slow script (key={}): {} ms", script_key, ms);
+	}
+
 	if (!finished) {
-		// Pause; yielded — restore command pointer so next frame resumes here
-		frame.current_command = saved_cmd;
+		// Pause; yielded — HandleDestinyScript restores current_command by frame_idx
+		// so Command.CallCommonEvent() reallocations cannot leave a dangling reference.
 		return false;
 	}
 	return true;
@@ -8017,28 +8681,46 @@ namespace Destiny {
 
 		bool Interpreter::Execute(std::string_view script, Game_Destiny& host, int calling_event_id, int script_key) {
 			host.ClearLastError();
-			Lexer lexer(script);
-			std::vector<Token> tokens = lexer.Tokenize();
-			if (lexer.HasError()) {
-				host.RecordError(lexer.GetErrorCode());
-				if (host.IsHalted()) {
-					return true;
-				}
+			auto& cache = GetTokenCache();
+			if (cache.size() > 1024) {
+				cache.clear();
 			}
-			InterpreterContext context(tokens, host, _variables, calling_event_id, script_key);
-			return context.Run(script);
+			std::string key(script);
+			auto it = cache.find(key);
+			if (it == cache.end()) {
+				Lexer lexer(script);
+				std::vector<Token> tokens = lexer.Tokenize();
+				if (lexer.HasError()) {
+					host.RecordError(lexer.GetErrorCode());
+					if (host.IsHalted()) {
+						return true;
+					}
+				}
+				it = cache.emplace(std::move(key), std::move(tokens)).first;
+			}
+			InterpreterContext context(it->second, host, _variables, calling_event_id, script_key);
+			return context.Run();
 		}
 
 		Value Interpreter::Evaluate(std::string_view expr, Game_Destiny& host, int calling_event_id) {
-			Lexer lexer(expr);
-			std::vector<Token> tokens = lexer.Tokenize();
-			if (lexer.HasError()) {
-				host.RecordError(lexer.GetErrorCode());
-				if (host.IsHalted()) {
-					return Value();
-				}
+			auto& cache = GetTokenCache();
+			if (cache.size() > 1024) {
+				cache.clear();
 			}
-			InterpreterContext context(tokens, host, _variables, calling_event_id);
+			std::string key(expr);
+			auto it = cache.find(key);
+			if (it == cache.end()) {
+				Lexer lexer(expr);
+				std::vector<Token> tokens = lexer.Tokenize();
+				if (lexer.HasError()) {
+					host.RecordError(lexer.GetErrorCode());
+					if (host.IsHalted()) {
+						return Value();
+					}
+				}
+				it = cache.emplace(std::move(key), std::move(tokens)).first;
+			}
+			InterpreterContext context(it->second, host, _variables, calling_event_id);
 			return context.RunExpression();
 		}
 	} // namespace MainFunctions

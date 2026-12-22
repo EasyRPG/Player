@@ -266,7 +266,7 @@ namespace Destiny
 		BitmapRef bitmap;
 
 		BitmapRef CloneBitmapForUpdate() const;
-		void Create(int w, int h, bool is_indexed, bool use_transparency);
+		void Create(int w, int h, bool is_indexed, bool use_transparency, bool alloc_bitmap = true);
 		void InitFromBitmap(const Bitmap& src, bool is_indexed, bool use_transparency);
 		void FlushPalette(int handle);
 		void FillRect(int x1, int y1, int x2, int y2, uint32_t color, int handle);
@@ -312,6 +312,7 @@ namespace Destiny
 		uint8_t ToByte() const { return static_cast<uint8_t>(ToInt() & 0xFF); }
 		double ToFloat() const;
 		std::string ToString() const;
+		const std::string& GetStrRef() const { return _strVal; }
 
 	private:
 		ValueType _type = ValueType::Nil;
@@ -342,10 +343,10 @@ namespace Destiny
 
 	struct PausedScriptState
 	{
-		std::string script;
 		size_t pc = 0;
 		int open_breaks = 0;
 		int open_continues = 0;
+		int wait_frames = 0;
 		std::vector<PausedControlFrame> frames;
 		std::unordered_map<std::string, Value> local_vars;
 	};

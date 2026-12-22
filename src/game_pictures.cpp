@@ -893,15 +893,10 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 
 void Game_Pictures::Picture::AttachAuroraSheet(BitmapRef bmp) {
 	request_id = {};
+	needs_update = true;
 	CreateSprite();
 	if (data.map_layer == 0 && data.battle_layer == 0) {
 		data.map_layer = 7;
-	}
-	if (data.current_magnify <= 0.0) {
-		data.current_magnify = 100.0;
-		data.finish_magnify = 100.0;
-		data.maniac_current_magnify_height = 100.0;
-		data.maniac_finish_magnify_height = 100.0;
 	}
 	if (data.name.empty()) {
 		data.name = "<AuroraSheet>";

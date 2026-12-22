@@ -231,6 +231,21 @@ Game_Variables::Var_t Game_Variables::Set(int variable_id, Var_t value) {
 	return SetOp(variable_id, value, VarSet, "Invalid write var[{}] = {}!");
 }
 
+Game_Variables::Var_t Game_Variables::SetUnclamped(int variable_id, Var_t value) {
+	if (EP_UNLIKELY(ShouldWarn(variable_id, variable_id))) {
+		Output::Debug("Invalid write var[{}] = {}!", variable_id, value);
+		--_warnings;
+	}
+	if (variable_id <= 0) {
+		return 0;
+	}
+	if (EP_UNLIKELY(variable_id > static_cast<int>(_variables.size()))) {
+		_variables.resize(variable_id, 0);
+	}
+	_variables[variable_id - 1] = value;
+	return value;
+}
+
 Game_Variables::Var_t Game_Variables::Add(int variable_id, Var_t value) {
 	return SetOp(variable_id, value, VarAdd, "Invalid write var[{}] += {}!");
 }

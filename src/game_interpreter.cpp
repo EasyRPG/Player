@@ -2201,7 +2201,13 @@ std::optional<bool> Game_Interpreter::HandleDestinyScript(const lcf::rpg::EventC
 			return {};
 		}
 
-		return Main_Data::game_destiny->Main(GetFrame());
+		const size_t frame_idx = _state.stack.size() - 1;
+		const int32_t saved_cmd = _state.stack[frame_idx].current_command;
+		bool finished = Main_Data::game_destiny->Main(_state.stack[frame_idx]);
+		if (!finished && frame_idx < _state.stack.size()) {
+			_state.stack[frame_idx].current_command = saved_cmd;
+		}
+		return finished;
 	}
 	return {};
 }
