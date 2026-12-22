@@ -1941,20 +1941,24 @@ void Game_Destiny::ErasePictureAction(int id) {
 }
 
 int Game_Destiny::PollTriggeredVirtualKey() {
+	static const auto kVkMap = []() {
+		std::array<Input::Keys::InputKey, 256> map{};
+		map.fill(Input::Keys::NONE);
+		for (int vk = 8; vk < 256; ++vk) {
+			if (vk == 20 || vk == 144 || vk == 145) continue;
+			if (vk == 0x10 || vk == 0x11 || vk == 0x12 || (vk >= 0xA0 && vk <= 0xA5)) continue;
+			map[vk] = RuntimePatches::VirtualKeys::VirtualKeyToInputKey(vk);
+		}
+		return map;
+	}();
+
 	int triggered = 0;
 	for (int vk = 8; vk < 256; ++vk) {
-		// Skip toggle/lock keys so active NumLock/CapsLock/ScrollLock never fire phantom strokes
-		if (vk == 20 || vk == 144 || vk == 145) {
+		Input::Keys::InputKey key = kVkMap[vk];
+		if (key == Input::Keys::NONE) {
 			continue;
 		}
-		bool down = false;
-		if (vk == 0x10 || vk == 0x11 || vk == 0x12 || (vk >= 0xA0 && vk <= 0xA5)) {
-			continue;
-		}
-		auto key = RuntimePatches::VirtualKeys::VirtualKeyToInputKey(vk);
-		if (key != Input::Keys::NONE) {
-			down = Input::IsRawKeyPressed(key);
-		}
+		bool down = Input::IsRawKeyPressed(key);
 		if (down && !_prev_key_state[vk] && triggered == 0) {
 			triggered = vk;
 			_last_key_pressed = vk;
@@ -7859,7 +7863,13 @@ namespace {
 					if (trig == 13 || trig == 10) return Destiny::Value(13);
 					if (trig == 27) return Destiny::Value(27);
 					if (trig == 8) return Destiny::Value(8);
-					if (trig == 190 || trig == 110 || trig == '.' || trig == ',') return Destiny::Value(190);
+					if (trig == 190 || trig == 110) return Destiny::Value('.');
+					if (trig == 188) return Destiny::Value(',');
+					if (trig == 189 || trig == 109) return Destiny::Value((trig == 189 && is_vk_down(0x10)) ? '_' : '-');
+					if (trig == 187) return Destiny::Value(is_vk_down(0x10) ? '+' : '=');
+					if (trig == 107) return Destiny::Value('+');
+					if (trig == 106) return Destiny::Value('*');
+					if (trig == 111) return Destiny::Value('/');
 					if (trig >= 96 && trig <= 105) {
 						trig -= 48;
 					} else if (trig >= 'A' && trig <= 'Z' && !is_vk_down(0x10)) {
