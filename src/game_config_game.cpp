@@ -294,6 +294,7 @@ void Game_ConfigGame::PrintActivePatches() {
 	add_bool(patch_unlock_pics);
 	add_bool(patch_key_patch);
 	add_bool(patch_rpg2k3_commands);
+	add_bool(patch_powermode);
 
 	auto add_int = [&](auto& patch) {
 		if (patch.Get() > 0) {
