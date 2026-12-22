@@ -26,6 +26,19 @@
 class ParticleEffectV2;
 
 namespace DynRpg {
+	/**
+	 * Port of the DynRPG plugin KazeParticles.dll (Particle Effects V2 by Kazesui).
+	 *
+	 * The bugs of the DLL are kept. Set this in DynRPG.ini to fix them:
+	 *
+	 *   [KazeParticles]
+	 *   Bugfix=1
+	 *
+	 * Fixed bugs:
+	 * - Textures have red and blue swapped.
+	 * - Textures are not centered on their particle.
+	 * - pfx_set_position can move another stream of the effect.
+	 */
 	class ParticleV2 : public DynRpgPlugin {
 	public:
 		static constexpr const char* dll_name = "KazeParticles";
@@ -39,6 +52,7 @@ namespace DynRpg {
 		using EffectMap = std::map<std::string, std::unique_ptr<ParticleEffectV2>>;
 
 		EffectMap pfx_list;
+		bool bugfix = false;
 	};
 }
 
