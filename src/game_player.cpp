@@ -65,6 +65,7 @@ void Game_Player::SetSaveData(lcf::rpg::SavePartyLocation save)
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		real_x = (float)GetX();
 		real_y = (float)GetY();
+		sync_overlapping_events = true;
 	} // END - PIXELMOVE
 }
 
@@ -188,6 +189,7 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 	}
 
 	ResetGraphic();
+	SyncOverlappingTouchEvents();
 }
 
 bool Game_Player::MakeWay(int from_x, int from_y, int to_x, int to_y) {
@@ -520,11 +522,16 @@ void Game_Player::Update() {
 	}
 
 	Game_Character::Update();
-	if (Player::game_config.allow_pixel_movement.Get() && !IsJumping()) {
-		UpdateScroll(0, false);
-		if (moved_this_frame && !IsMoveRouteOverwritten()) {
-			TriggerSet triggers = { lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision };
-			CheckEventTriggerHere(triggers, false);
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		if (sync_overlapping_events) {
+			SyncOverlappingTouchEvents();
+		}
+		if (!IsJumping()) {
+			UpdateScroll(0, false);
+			if (moved_this_frame && !IsMoveRouteOverwritten()) {
+				TriggerSet triggers = { lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision };
+				CheckEventTriggerHere(triggers, false);
+			}
 		}
 	}
 	if (IsStopping()) {
@@ -599,34 +606,45 @@ bool Game_Player::CheckActionEvent() {
 	return result || got_action;
 }
 
+void Game_Player::SyncOverlappingTouchEvents() {
+	overlapping_touch_events.clear();
+	sync_overlapping_events = false;
+
+	if (!Player::game_config.allow_pixel_movement.Get()) {
+		return;
+	}
+
+	c2Circle self;
+	c2Circle other;
+	self.p = c2V(real_x, real_y);
+	self.r = 0.3f;
+	other.r = 0.4f;
+
+	for (auto& ev : Game_Map::GetEvents()) {
+		const auto trigger = ev.GetTrigger();
+		if (!ev.IsActive()
+				|| ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+				|| !trigger.has_value()
+				|| (*trigger != lcf::rpg::EventPage::Trigger_touched
+					&& *trigger != lcf::rpg::EventPage::Trigger_collision)) {
+			continue;
+		}
+		float dx = Game_Map::RoundDxf(ev.real_x - real_x);
+		float dy = Game_Map::RoundDyf(ev.real_y - real_y);
+		other.p = c2V(real_x + dx, real_y + dy);
+		if (c2CircletoCircle(self, other)) {
+			overlapping_touch_events.push_back(ev.GetId());
+		}
+	}
+}
+
 bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_decision_key, bool face_player) {
 	if (InAirship()) {
 		return false;
 	}
 
-	bool result = false;
-
-	if (Player::game_config.allow_pixel_movement.Get()) {
-		c2Circle self;
-		c2Circle other;
-
-		self.p = c2V(real_x, real_y);
-		self.r = 0.3f;
-		other.r = 0.4f;
-
-		for (auto& ev : Game_Map::GetEvents()) {
-			const auto trigger = ev.GetTrigger();
-			other.p = c2V(static_cast<float>(ev.GetX()), static_cast<float>(ev.GetY()));
-			if (ev.IsActive()
-				&& ev.GetLayer() != lcf::rpg::EventPage::Layers_same
-				&& trigger.has_value()
-				&& triggers[*trigger]
-				&& c2CircletoCircle(self, other)) {
-				SetEncounterCalling(false);
-				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
-			}
-		}
-	} else {
+	if (!Player::game_config.allow_pixel_movement.Get()) {
+		bool result = false;
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 			if (ev.IsActive()
@@ -639,9 +657,79 @@ bool Game_Player::CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_d
 				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
 		}
+		return result;
 	}
 
-	return result;
+	if (sync_overlapping_events) {
+		SyncOverlappingTouchEvents();
+	}
+
+	c2Circle self;
+	c2Circle other;
+	self.p = c2V(real_x, real_y);
+	self.r = 0.3f;
+	other.r = 0.4f;
+
+	// Once the player moves completely off an event, allow it to trigger again on re-entry
+	if (!triggered_by_decision_key) {
+		overlapping_touch_events.erase(
+			std::remove_if(overlapping_touch_events.begin(), overlapping_touch_events.end(),
+				[&](int ev_id) {
+					auto* ev = Game_Map::GetEvent(ev_id);
+					if (!ev || !ev->IsActive() || ev->GetLayer() == lcf::rpg::EventPage::Layers_same) {
+						return true;
+					}
+					float dx = Game_Map::RoundDxf(ev->real_x - real_x);
+					float dy = Game_Map::RoundDyf(ev->real_y - real_y);
+					other.p = c2V(real_x + dx, real_y + dy);
+					return !c2CircletoCircle(self, other);
+				}),
+			overlapping_touch_events.end()
+		);
+	}
+
+	Game_Event* best_event = nullptr;
+	float best_dist_sq = std::numeric_limits<float>::max();
+
+	for (auto& ev : Game_Map::GetEvents()) {
+		const auto trigger = ev.GetTrigger();
+		if (!ev.IsActive()
+			|| ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+			|| !trigger.has_value()
+			|| !triggers[*trigger]) {
+			continue;
+		}
+
+		float dx = Game_Map::RoundDxf(ev.real_x - real_x);
+		float dy = Game_Map::RoundDyf(ev.real_y - real_y);
+		other.p = c2V(real_x + dx, real_y + dy);
+
+		if (!c2CircletoCircle(self, other)) {
+			continue;
+		}
+
+		if (!triggered_by_decision_key) {
+			if (std::find(overlapping_touch_events.begin(), overlapping_touch_events.end(), ev.GetId()) != overlapping_touch_events.end()) {
+				continue;
+			}
+		}
+
+		float dist_sq = dx * dx + dy * dy;
+		if (dist_sq < best_dist_sq) {
+			best_dist_sq = dist_sq;
+			best_event = &ev;
+		}
+	}
+
+	if (best_event) {
+		if (!triggered_by_decision_key) {
+			overlapping_touch_events.push_back(best_event->GetId());
+		}
+		SetEncounterCalling(false);
+		return best_event->ScheduleForegroundExecution(triggered_by_decision_key, face_player);
+	}
+
+	return false;
 }
 
 bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool triggered_by_decision_key, bool face_player) {
