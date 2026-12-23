@@ -42,6 +42,7 @@
 
 namespace Options {
 	const char* debug_mode = "easyrpg_debug_mode";
+	const char* save_location = "easyrpg_save_location";
 }
 
 #ifdef SUPPORT_AUDIO
@@ -314,6 +315,7 @@ RETRO_API void retro_set_environment(retro_environment_t cb) {
 
 	struct retro_variable variables[] = {
 		{ Options::debug_mode, "Debug menu and walk through walls; Disabled|Enabled" },
+		{ Options::save_location, "Save location (restart); Game directory|Libretro save directory" },
 		{ nullptr, nullptr }
 	};
 	cb(RETRO_ENVIRONMENT_SET_VARIABLES, variables);
@@ -343,6 +345,39 @@ RETRO_API void retro_set_input_poll(retro_input_poll_t cb) {
 
 RETRO_API void retro_set_input_state(retro_input_state_t cb) {
 	LibretroUi::SetRetroInputStateCallback(cb);
+}
+
+// The folder is named after the game directory or archive, because the
+// content name is "RPG_RT" for every unpacked game.
+static void set_save_directory(const std::string& game_path) {
+	struct retro_variable var = { Options::save_location, nullptr };
+	if (!LibretroUi::environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) || !var.value ||
+			strcmp(var.value, "Libretro save directory") != 0) {
+		return;
+	}
+
+	const char* dir = nullptr;
+	if (!LibretroUi::environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &dir) || !dir || !*dir) {
+		return;
+	}
+
+	// The games of an archive would overwrite each other's saves
+	if (FileFinder::FindGames(FileFinder::Game(), 3, 2).size() != 1) {
+		return;
+	}
+
+	std::string name = FileFinder::GetPathAndFilename(game_path).second;
+	if (FileFinder::IsSupportedArchiveExtension(name)) {
+		name.erase(name.rfind('.'));
+	}
+
+	std::string save_path = FileFinder::MakePath(dir, name);
+	if (!FileFinder::Root().MakeDirectory(save_path, true)) {
+		Output::Warning("Cannot create save directory {}", save_path);
+		return;
+	}
+
+	FileFinder::SetSaveFilesystem(FileFinder::Root().Create(save_path));
 }
 
 static void init_easy_rpg() {
@@ -470,6 +505,7 @@ RETRO_API bool retro_load_game(const struct retro_game_info* game) {
 	FileFinder::SetGameFilesystem(fs);
 
 	init_easy_rpg();
+	set_save_directory(game_path);
 
 	Player::Run();
 
