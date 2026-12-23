@@ -68,7 +68,6 @@ namespace {
 	lcf::rpg::SavePanorama panorama;
 
 	bool need_refresh;
-	bool need_delayed_refresh = false;
 
 	int animation_type;
 	bool animation_fast;
@@ -289,7 +288,7 @@ void Game_Map::SetupFromSave(
 			if (is_cloned_evt && CloneMapEvent(
 				save_ev.easyrpg_clone_map_id, save_ev.easyrpg_clone_event_id,
 				save_ev.position_x, save_ev.position_y,
-				save_ev.ID, save_ev.easyrpg_clone_event_name)) {
+				save_ev.ID, "")) { // FIXME: Customized event names for saved events aren't part of liblcf/SaveMapEvent at the moment & thus cannot be restored
 				if (auto new_event = GetEvent(save_ev.ID); new_event != nullptr) {
 					new_event->SetSaveData(save_ev);
 				}
@@ -393,22 +392,6 @@ void Game_Map::SetupCommon() {
 		TranslateMapMessages(GetMapId(), *map);
 	}
 	SetNeedRefresh(true);
-
-	// Sanitize invalid tiles by mapping them to the first tile of the layer.
-	// RPG_RT will read out of bounds here:
-	// The memory layout is lower_layer followed directly by upper_layer which
-	// is the reason why it is possible (by manually editing the map) to get
-	// lower layer tiles rendered on the upper layer (not implemented)
-	for (auto& tile: map->lower_layer) {
-		if (tile < 0 || tile >= BLOCK_E_END) {
-			tile = BLOCK_E;
-		}
-	}
-	for (auto& tile: map->upper_layer) {
-		if (tile < BLOCK_F || tile >= BLOCK_F_END) {
-			tile = BLOCK_F;
-		}
-	}
 
 	PrintPathToMap();
 
@@ -675,7 +658,6 @@ void Game_Map::Refresh() {
 	}
 
 	need_refresh = false;
-	need_delayed_refresh = false;
 }
 
 Game_Interpreter_Map& Game_Map::GetInterpreter() {
@@ -1896,16 +1878,16 @@ void Game_Map::SetNeedRefresh(bool refresh) {
 }
 
 void Game_Map::SetNeedRefreshForSwitchChange(int switch_id) {
-	if (need_refresh || !map_cache)
+	if (need_refresh)
 		return;
-	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
+	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
 		SetNeedRefresh(true);
 }
 
 void Game_Map::SetNeedRefreshForVarChange(int var_id) {
-	if (need_refresh || !map_cache)
+	if (need_refresh)
 		return;
-	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
+	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
 		SetNeedRefresh(true);
 }
 
@@ -1919,16 +1901,6 @@ void Game_Map::SetNeedRefreshForVarChange(std::initializer_list<int> var_ids) {
 	for (auto var_id: var_ids) {
 		SetNeedRefreshForVarChange(var_id);
 	}
-}
-
-void Game_Map::SetNeedDelayedRefreshForSwitchChange(int switch_id) {
-	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
-		need_delayed_refresh = true;
-}
-
-void Game_Map::SetNeedDelayedRefreshForVarChange(int var_id) {
-	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
-		need_delayed_refresh = true;
 }
 
 std::vector<unsigned char>& Game_Map::GetPassagesDown() {
