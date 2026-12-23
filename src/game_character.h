@@ -38,15 +38,17 @@ class Game_Character {
 public:
 
 	//TODO - PIXELMOVE
-	float real_x;
-	float real_y;
+	float real_x = 0.0f;
+	float real_y = 0.0f;
 
-	float target_x;
-	float target_y;
-	c2v move_direction;
+	float target_x = 0.0f;
+	float target_y = 0.0f;
+	c2v move_direction = { 0.0f, 0.0f };
 	bool forced_skip = false; //When a movement is not skippable, but it is forced to be skiped.
 	bool is_moving_toward_target = false;
 	bool is_move_toward_target_skippable = false;
+	bool moved_this_frame = false;
+	float last_move_distance = 0.0f;
 
 	bool MoveVector(c2v vector);
 	bool MoveVector(float vx, float vy);

@@ -193,6 +193,8 @@ private:
 
 	TeleportTarget teleport_target;
 	int last_encounter_idx = 0;
+	float step_distance_accum = 0.0f;
+	bool tile_step_completed = false;
 };
 
 inline bool Game_Player::IsPendingTeleport() const {

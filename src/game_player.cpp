@@ -138,6 +138,8 @@ void Game_Player::MoveTo(int map_id, int x, int y) {
 	Game_Character::MoveTo(map_id, x, y);
 	SetTotalEncounterRate(0);
 	SetMenuCalling(false);
+	step_distance_accum = 0.0f;
+	tile_step_completed = false;
 
 	//UpdateScroll(1, 0); // TODO - PIXELMOVE
 
@@ -206,14 +208,42 @@ void Game_Player::MoveRouteSetSpriteGraphic(std::string sprite_name, int index) 
 }
 
 void Game_Player::UpdateScroll(int amount, bool was_jumping) {
-	//if (true) { // TODO - PIXELMOVE
 	if (Player::game_config.allow_pixel_movement.Get()) {
-		float dx = real_x * SCREEN_TILE_SIZE - Game_Map::GetPositionX() - (Player::screen_width / 2) * TILE_SIZE + SCREEN_TILE_SIZE / 2;
-		float dy = real_y * SCREEN_TILE_SIZE - Game_Map::GetPositionY() - (Player::screen_height / 2) * TILE_SIZE + SCREEN_TILE_SIZE;
+		if (IsPanLocked()) {
+			return;
+		}
 
-		Game_Map::Scroll(floor(dx), floor(dy));
+		const auto map_width = Game_Map::GetTilesX() * SCREEN_TILE_SIZE;
+		const auto map_height = Game_Map::GetTilesY() * SCREEN_TILE_SIZE;
+
+		int screen_offset_x = 0;
+		if (Player::game_config.fake_resolution.Get()) {
+			int map_width_in_pixels = Game_Map::GetTilesX() * TILE_SIZE;
+			if (map_width_in_pixels < Player::screen_width) {
+				screen_offset_x = ((Player::screen_width - map_width_in_pixels) / 2 / TILE_SIZE) * SCREEN_TILE_SIZE;
+			}
+		}
+		int screen_offset_y = 0;
+		if (Player::game_config.fake_resolution.Get()) {
+			int map_height_in_pixels = Game_Map::GetTilesY() * TILE_SIZE;
+			if (map_height_in_pixels < Player::screen_height) {
+				screen_offset_y = ((Player::screen_height - map_height_in_pixels) / 2 / TILE_SIZE) * SCREEN_TILE_SIZE;
+			}
+		}
+
+		int dx = static_cast<int>(real_x * SCREEN_TILE_SIZE) - SCREEN_TILE_SIZE / 2 - Game_Map::GetPositionX() - GetPanX() + screen_offset_x;
+		int dy = static_cast<int>(real_y * SCREEN_TILE_SIZE) + SCREEN_TILE_SIZE / 2 - Game_Map::GetPositionY() - GetPanY() + screen_offset_y;
+
+		if (Game_Map::LoopHorizontal()) {
+			dx = Utils::PositiveModulo(dx + map_width / 2, map_width) - map_width / 2;
+		}
+		if (Game_Map::LoopVertical()) {
+			dy = Utils::PositiveModulo(dy + map_height / 2, map_height) - map_height / 2;
+		}
+
+		Game_Map::Scroll(dx, dy);
 		return;
-	} // END - PIXELMOVE
+	}
 
 	if (IsPanLocked()) {
 		return;
@@ -407,23 +437,37 @@ void Game_Player::UpdateNextMovementAction() {
 		}
 	}
 
+	tile_step_completed = false;
+
 	if (move_dir >= 0) {
 		SetThrough((Player::debug_flag && Input::IsPressed(Input::DEBUG_THROUGH)) || data()->move_route_through);
 		Move(move_dir);
 		ResetThrough();
-		if (IsStopping()) {
-			int front_x = Game_Map::XwithDirection(GetX(), GetDirection());
-			int front_y = Game_Map::YwithDirection(GetY(), GetDirection());
+		if (IsStopping() && !moved_this_frame) {
+			int dir = Player::game_config.allow_pixel_movement.Get() ? GetFacing() : GetDirection();
+			int front_x = Game_Map::XwithDirection(GetX(), dir);
+			int front_y = Game_Map::YwithDirection(GetY(), dir);
 			CheckEventTriggerThere({lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision}, front_x, front_y, false);
 		}
 	}
 
-	if (IsStopping()) {
-		if (Input::IsTriggered(Input::DECISION)) {
-			if (!GetOnOffVehicle()) {
-				CheckActionEvent();
-			}
+	const bool allow_action = Player::game_config.allow_pixel_movement.Get()
+		? !IsJumping()
+		: IsStopping();
+	if (allow_action && Input::IsTriggered(Input::DECISION)) {
+		if (!GetOnOffVehicle()) {
+			CheckActionEvent();
 		}
+		if (!moved_this_frame && IsStopping()) {
+			return;
+		}
+	}
+
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		if (!tile_step_completed) {
+			return;
+		}
+	} else if (IsStopping()) {
 		return;
 	}
 
@@ -476,6 +520,13 @@ void Game_Player::Update() {
 	}
 
 	Game_Character::Update();
+	if (Player::game_config.allow_pixel_movement.Get() && !IsJumping()) {
+		UpdateScroll(0, false);
+		if (moved_this_frame && !IsMoveRouteOverwritten()) {
+			TriggerSet triggers = { lcf::rpg::EventPage::Trigger_touched, lcf::rpg::EventPage::Trigger_collision };
+			CheckEventTriggerHere(triggers, false);
+		}
+	}
 	if (IsStopping()) {
 		if (!Player::game_config.allow_pixel_movement.Get()) {
 			if (data()->boarding) {
@@ -597,51 +648,9 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 	if (InAirship()) {
 		return false;
 	}
-	bool result = false;
 
-	if (Player::game_config.allow_pixel_movement.Get()) {
-		c2AABB interaction_box;
-		const float box_width_half = 0.3f;
-		const float box_depth = 0.4f;
-		const float offset = 0.3f;
-
-		float px = real_x;
-		float py = real_y;
-		int dir = GetDirection();
-
-		if (dir == Up) {
-			interaction_box.min = c2V(px - box_width_half, py - offset - box_depth);
-			interaction_box.max = c2V(px + box_width_half, py - offset);
-		} else if (dir == Down) {
-			interaction_box.min = c2V(px - box_width_half, py + offset);
-			interaction_box.max = c2V(px + box_width_half, py + offset + box_depth);
-		} else if (dir == Left) {
-			interaction_box.min = c2V(px - offset - box_depth, py - box_width_half);
-			interaction_box.max = c2V(px - offset, py + box_width_half);
-		} else { // Right
-			interaction_box.min = c2V(px + offset, py - box_width_half);
-			interaction_box.max = c2V(px + offset + box_depth, py + box_width_half);
-		}
-
-		for (auto& ev : Game_Map::GetEvents()) {
-			const auto trigger = ev.GetTrigger();
-
-			if (ev.IsActive()
-				&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
-				&& trigger.has_value()
-				&& triggers[*trigger])
-			{
-				c2Circle event_circle;
-				event_circle.p = c2V(ev.real_x, ev.real_y);
-				event_circle.r = 0.4f;
-
-				if (c2CircletoAABB(event_circle, interaction_box)) {
-					SetEncounterCalling(false);
-					result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
-				}
-			}
-		}
-	} else {
+	if (!Player::game_config.allow_pixel_movement.Get()) {
+		bool result = false;
 		for (auto& ev : Game_Map::GetEvents()) {
 			const auto trigger = ev.GetTrigger();
 			if (ev.IsActive()
@@ -654,8 +663,74 @@ bool Game_Player::CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool
 				result |= ev.ScheduleForegroundExecution(triggered_by_decision_key, face_player);
 			}
 		}
+		return result;
 	}
-	return result;
+
+	const int dir = GetFacing();
+	const bool is_front_tile = (x == Game_Map::XwithDirection(GetX(), dir) && y == Game_Map::YwithDirection(GetY(), dir));
+
+	Game_Event* best_event = nullptr;
+	float best_dist_sq = std::numeric_limits<float>::max();
+
+	if (is_front_tile) {
+		c2AABB interaction_box;
+		const float box_width_half = 0.35f;
+		const float box_depth = 0.45f;
+		const float offset = 0.25f;
+
+		if (dir == Up) {
+			interaction_box.min = c2V(-box_width_half, -offset - box_depth);
+			interaction_box.max = c2V(box_width_half, -offset);
+		} else if (dir == Down) {
+			interaction_box.min = c2V(-box_width_half, offset);
+			interaction_box.max = c2V(box_width_half, offset + box_depth);
+		} else if (dir == Left) {
+			interaction_box.min = c2V(-offset - box_depth, -box_width_half);
+			interaction_box.max = c2V(-offset, box_width_half);
+		} else { // Right
+			interaction_box.min = c2V(offset, -box_width_half);
+			interaction_box.max = c2V(offset + box_depth, box_width_half);
+		}
+
+		for (auto& ev : Game_Map::GetEvents()) {
+			const auto trigger = ev.GetTrigger();
+			if (!ev.IsActive() || ev.GetLayer() != lcf::rpg::EventPage::Layers_same || !trigger.has_value() || !triggers[*trigger]) {
+				continue;
+			}
+			float dx = Game_Map::RoundDxf(ev.real_x - real_x);
+			float dy = Game_Map::RoundDyf(ev.real_y - real_y);
+			c2Circle event_circle;
+			event_circle.p = c2V(dx, dy);
+			event_circle.r = 0.4f;
+
+			if (c2CircletoAABB(event_circle, interaction_box)) {
+				float dist_sq = dx * dx + dy * dy;
+				if (dist_sq < best_dist_sq) {
+					best_dist_sq = dist_sq;
+					best_event = &ev;
+				}
+			}
+		}
+	} else {
+		for (auto& ev : Game_Map::GetEvents()) {
+			const auto trigger = ev.GetTrigger();
+			if (ev.IsActive()
+				&& ev.GetX() == x
+				&& ev.GetY() == y
+				&& ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+				&& trigger.has_value()
+				&& triggers[*trigger]) {
+				best_event = &ev;
+				break;
+			}
+		}
+	}
+
+	if (best_event) {
+		SetEncounterCalling(false);
+		return best_event->ScheduleForegroundExecution(triggered_by_decision_key, face_player);
+	}
+	return false;
 }
 
 void Game_Player::ResetGraphic() {
@@ -710,6 +785,9 @@ bool Game_Player::GetOnVehicle() {
 			return false;
 		}
 
+		data()->vehicle = vehicle->GetVehicleType();
+		data()->preboard_move_speed = GetMoveSpeed();
+
 		// MODIFIED:
 		if (Player::game_config.allow_pixel_movement.Get()) {
 			// Force player to vehicle's position.
@@ -720,11 +798,14 @@ bool Game_Player::GetOnVehicle() {
 			SetY(static_cast<int>(round(real_y)));
 
 			// ADDED: Force camera update to new position instantly
-			Game_Map::SetPositionX(real_x * SCREEN_TILE_SIZE - SCREEN_TILE_SIZE / 2 - GetPanX());
-			Game_Map::SetPositionY(real_y * SCREEN_TILE_SIZE + SCREEN_TILE_SIZE / 2 - GetPanY());
+			Game_Map::SetPositionX(static_cast<int>(real_x * SCREEN_TILE_SIZE) - SCREEN_TILE_SIZE / 2 - GetPanX());
+			Game_Map::SetPositionY(static_cast<int>(real_y * SCREEN_TILE_SIZE) + SCREEN_TILE_SIZE / 2 - GetPanY());
 
-			// Instant boarding, no need for boarding flag update logic in Update()
-			data()->boarding = true; // if this is false, the player just moves onto the water tile! We could use this for a swimming effector surfing effect possibly.
+			// Instant boarding: finalize state immediately instead of invoking zero-distance MoveTowardTarget
+			data()->boarding = false;
+			data()->aboard = true;
+			SetFacing(Left);
+			SetMoveSpeed(vehicle->GetMoveSpeed());
 		} else {
 			SetThrough(true);
 			Move(GetDirection());
@@ -856,12 +937,26 @@ bool Game_Player::Move(int dir) {
 	}
 
 	Game_Character::Move(dir);
-	if (IsStopping()) {
-		return false;
-	}
-
-	if (InAirship()) {
-		return true;
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		if (!moved_this_frame) {
+			return false;
+		}
+		if (InAirship()) {
+			return true;
+		}
+		step_distance_accum += last_move_distance;
+		if (step_distance_accum < 1.0f) {
+			return true;
+		}
+		step_distance_accum -= 1.0f;
+		tile_step_completed = true;
+	} else {
+		if (IsStopping()) {
+			return false;
+		}
+		if (InAirship()) {
+			return true;
+		}
 	}
 
 	int terrain_id = Game_Map::GetTerrainTag(GetX(), GetY());

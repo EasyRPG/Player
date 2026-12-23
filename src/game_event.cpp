@@ -473,6 +473,7 @@ void Game_Event::MoveTypeRandom() {
 	int draw = Rand::GetRandomNumber(0, 9);
 
 	const auto prev_dir = GetDirection();
+	const auto prev_facing = GetFacing();
 
 	if (draw < 3) {
 	} else if (draw < 5) {
@@ -486,11 +487,6 @@ void Game_Event::MoveTypeRandom() {
 		return;
 	}
 
-	/*
-	Move(GetDirection());
-	*/
-
-	//if (true) { // TODO - PIXELMOVE
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		c2v target = c2V(
 			round(real_x + GetDxFromDirection(GetDirection())),
@@ -498,18 +494,20 @@ void Game_Event::MoveTypeRandom() {
 		);
 		SetMoveTowardTarget(target, true);
 		UpdateMoveTowardTarget();
-	}
-	else {
+	} else {
 		Move(GetDirection());
-	} // END - PIXELMOVE
+	}
 
-	if (IsStopping()) {
+	bool stopped = Player::game_config.allow_pixel_movement.Get()
+		? (!moved_this_frame && !is_moving_toward_target)
+		: IsStopping();
+	if (stopped) {
 		if (IsWaitingForegroundExecution() || (GetStopCount() >= GetMaxStopCount() + 60)) {
 			SetStopCount(0);
 		} else {
 			SetDirection(prev_dir);
 			if (!IsFacingLocked()) {
-				SetFacing(prev_dir);
+				SetFacing(prev_facing);
 			}
 		}
 	}
@@ -521,6 +519,7 @@ void Game_Event::MoveTypeCycle(int default_dir) {
 	if (GetStopCount() < GetMaxStopCount()) return;
 
 	const auto prev_dir = GetDirection();
+	const auto prev_facing = GetFacing();
 
 	const auto reverse_dir = ReverseDir(default_dir);
 	int move_dir = GetDirection();
@@ -528,19 +527,41 @@ void Game_Event::MoveTypeCycle(int default_dir) {
 		move_dir = default_dir;
 	}
 
-	Move(move_dir);
-
-	if (IsStopping() && GetStopCount() >= GetMaxStopCount() + 20) {
-		Move(ReverseDir(move_dir));
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		SetDirection(move_dir);
+		c2v target = c2V(
+			round(real_x + GetDxFromDirection(move_dir)),
+			round(real_y + GetDyFromDirection(move_dir))
+		);
+		SetMoveTowardTarget(target, true);
+		UpdateMoveTowardTarget();
+		if (!moved_this_frame && GetStopCount() >= GetMaxStopCount() + 20) {
+			int rev = ReverseDir(move_dir);
+			SetDirection(rev);
+			target = c2V(
+				round(real_x + GetDxFromDirection(rev)),
+				round(real_y + GetDyFromDirection(rev))
+			);
+			SetMoveTowardTarget(target, true);
+			UpdateMoveTowardTarget();
+		}
+	} else {
+		Move(move_dir);
+		if (IsStopping() && GetStopCount() >= GetMaxStopCount() + 20) {
+			Move(ReverseDir(move_dir));
+		}
 	}
 
-	if (IsStopping()) {
+	bool stopped = Player::game_config.allow_pixel_movement.Get()
+		? (!moved_this_frame && !is_moving_toward_target)
+		: IsStopping();
+	if (stopped) {
 		if (IsWaitingForegroundExecution() || (GetStopCount() >= GetMaxStopCount() + 60)) {
 			SetStopCount(0);
 		} else {
 			SetDirection(prev_dir);
 			if (!IsFacingLocked()) {
-				SetFacing(prev_dir);
+				SetFacing(prev_facing);
 			}
 		}
 	}
@@ -566,78 +587,55 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 			&& sy >= -offset && sy <= Player::screen_height + offset);
 
 	const auto prev_dir = GetDirection();
+	const auto prev_facing = GetFacing();
 
-	/*
-	int dir = 0;
-	if (!in_sight) {
-		dir = Rand::GetRandomNumber(0, 3);
-	} else {
-		int draw = Rand::GetRandomNumber(0, 9);
-		if (draw == 0) {
-			dir = GetDirection();
-		} else if(draw == 1) {
-			dir = Rand::GetRandomNumber(0, 3);
-		} else {
-			dir = towards
-				? GetDirectionToCharacter(GetPlayer())
-				: GetDirectionAwayCharacter(GetPlayer());
-		}
-	}
-
-	Move(dir);
-	*/
-
-	//if (true) {
-	if (Player::game_config.allow_pixel_movement.Get()) { //TODO - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
 		int dir = 0;
 		int draw = 0;
 		c2v target;
 		if (!in_sight) {
 			dir = Rand::GetRandomNumber(0, 3);
-		}
-		else {
+		} else {
 			draw = Rand::GetRandomNumber(0, 9);
 			if (draw == 0) {
 				dir = GetDirection();
-			}
-			else if (draw == 1) {
+			} else if (draw == 1) {
 				dir = Rand::GetRandomNumber(0, 3);
 			}
 		}
-		if (towards) {
-			TurnTowardCharacter(GetPlayer());
-		}
-		else {
-			TurnAwayFromCharacter(GetPlayer());
-		}
+
 		if (draw > 1) {
+			if (towards) {
+				TurnTowardCharacter(GetPlayer());
+			} else {
+				TurnAwayFromCharacter(GetPlayer());
+			}
 			int flag = towards ? 1 : -1;
-			target.x = (Main_Data::game_player->real_x - real_x) * flag;
-			target.y = (Main_Data::game_player->real_y - real_y) * flag;
-			target = c2Add(c2Norm(target), c2V(real_x, real_y));
-		}
-		else {
+			target.x = Game_Map::RoundDxf(Main_Data::game_player->real_x - real_x) * flag;
+			target.y = Game_Map::RoundDyf(Main_Data::game_player->real_y - real_y) * flag;
+			if (c2Len(target) > Epsilon) {
+				target = c2Add(c2SafeNorm(target), c2V(real_x, real_y));
+				SetMoveTowardTarget(target, true);
+				UpdateMoveTowardTarget();
+			}
+		} else {
 			SetDirection(dir);
 			target.x = round(real_x + GetDxFromDirection(dir));
 			target.y = round(real_y + GetDyFromDirection(dir));
+			SetMoveTowardTarget(target, true);
+			UpdateMoveTowardTarget();
 		}
-		SetMoveTowardTarget(target, true);
-		UpdateMoveTowardTarget();
-	}
-	else {
+	} else {
 		int dir = 0;
 		if (!in_sight) {
 			dir = Rand::GetRandomNumber(0, 3);
-		}
-		else {
+		} else {
 			int draw = Rand::GetRandomNumber(0, 9);
 			if (draw == 0) {
 				dir = GetDirection();
-			}
-			else if (draw == 1) {
+			} else if (draw == 1) {
 				dir = Rand::GetRandomNumber(0, 3);
-			}
-			else {
+			} else {
 				dir = towards
 					? GetDirectionToCharacter(GetPlayer())
 					: GetDirectionAwayCharacter(GetPlayer());
@@ -645,15 +643,18 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 		}
 
 		Move(dir);
-	} // END - PIXEL MOVE
+	}
 
-	if (IsStopping()) {
+	bool stopped = Player::game_config.allow_pixel_movement.Get()
+		? (!moved_this_frame && !is_moving_toward_target)
+		: IsStopping();
+	if (stopped) {
 		if (IsWaitingForegroundExecution() || (GetStopCount() >= GetMaxStopCount() + 60)) {
 			SetStopCount(0);
 		} else {
 			SetDirection(prev_dir);
 			if (!IsFacingLocked()) {
-				SetFacing(prev_dir);
+				SetFacing(prev_facing);
 			}
 		}
 	}

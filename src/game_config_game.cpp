@@ -258,6 +258,9 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 	}
 
 	if (allow_pixel_movement.FromIni(ini)) {
+		patch_override = true;
+	}
+
 	if (patch_powermode.FromIni(ini)) {
 		patch_override = true;
 	}
@@ -265,7 +268,6 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 	if (RuntimePatches::ParseFromIni(ini)) {
 		patch_override = true;
 	}
-}
 }
 
 void Game_ConfigGame::PrintActivePatches() {

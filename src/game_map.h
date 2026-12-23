@@ -636,6 +636,12 @@ namespace Game_Map {
 
 	int RoundDx(int x, int units = 1);
 	int RoundDy(int y, int units = 1);
+	float RoundXf(float x);
+	float RoundYf(float y);
+
+	/** Returns shortest signed delta on a looping map (or raw delta otherwise). */
+	float RoundDxf(float dx);
+	float RoundDyf(float dy);
 
 	int XwithDirection(int x, int direction);
 	int YwithDirection(int y, int direction);
