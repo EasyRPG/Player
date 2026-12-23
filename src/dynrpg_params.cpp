@@ -45,7 +45,7 @@ namespace {
 	}
 }
 
-DynRpg::ParamsPlugin::ParamsPlugin(Game_DynRpg& instance) : DynRpgPlugin("DynParams", instance) {
+DynRpg::ParamsPlugin::ParamsPlugin(Game_DynRpg& instance) : DynRpgPlugin(dll_name, instance) {
 	if (auto is = FileFinder::Game() ? FileFinder::Game().OpenFile("DynRPG.ini") : Filesystem_Stream::InputStream()) {
 		lcf::INIReader ini(is);
 		// DynParams.dll: any number but 0

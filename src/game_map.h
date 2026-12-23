@@ -780,11 +780,13 @@ namespace Game_Map {
 	void SetNeedRefreshForSwitchChange(std::initializer_list<int> switch_ids);
 	void SetNeedRefreshForVarChange(std::initializer_list<int> var_ids);
 
-
-	int GetTileID(int x, int y, int layer);
-	TilemapLayer* GetTilemap(int i);
-
-
+	/**
+	 * For switches and variables that are changed by DynRPG plugins.
+	 * RPG_RT doesn't notice these changes: The event pages are refreshed by the next
+	 * event command that changes any switch or variable.
+	 */
+	void SetNeedDelayedRefreshForSwitchChange(int switch_id);
+	void SetNeedDelayedRefreshForVarChange(int var_id);
 
 	namespace Parallax {
 		struct Params {

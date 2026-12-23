@@ -27,9 +27,23 @@
 class ParticleEffectV1;
 
 namespace DynRpg {
+	/**
+	 * Port of the DynRPG plugin ParticleEffects.dll (Particle Effects V1 by Kazesui).
+	 *
+	 * The bugs of the DLL are kept. Set this in DynRPG.ini to fix them:
+	 *
+	 *   [ParticleEffects]
+	 *   Bugfix=1
+	 *
+	 * Fixed bugs:
+	 * - Colors are 0 to 255 as in the readme. The DLL uses them as a tone where 100 is
+	 *   no change, so with the default image all values from 100 to 255 look the same.
+	 */
 	class ParticleV1 : public DynRpgPlugin {
 	public:
-		ParticleV1(Game_DynRpg& instance);
+		static constexpr const char* dll_name = "ParticleEffects";
+
+		explicit ParticleV1(Game_DynRpg& instance);
 
 		bool Invoke(std::string_view func, dyn_arg_list args, bool& do_yield, Game_Interpreter* interpreter) override;
 		void Update() override;
@@ -39,6 +53,7 @@ namespace DynRpg {
 
 		EffectList effects;
 		bool do_draw = true;
+		bool bugfix = false;
 	};
 }
 

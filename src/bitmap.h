@@ -493,6 +493,18 @@ public:
 	void ClearRect(Rect const& dst_rect);
 
 	/**
+	 * Restricts drawing on this bitmap to the passed rectangle.
+	 * Only affects operations executed by pixman (e.g. all Blit functions).
+	 * Functions that write to the pixels directly (e.g. ToneBlit) are unsupported.
+	 *
+	 * @param rect area that can be drawn to
+	 */
+	void SetClipRect(Rect const& rect);
+
+	/** Removes the restriction set by SetClipRect. */
+	void ResetClipRect();
+
+	/**
 	 * Rotates bitmap hue.
 	 *
 	 * @param x x position.

@@ -67,6 +67,16 @@
 	</content_rating>
 
 	<releases>
+		<release version="0.8.2" date="2026-12-23">
+			<description>
+				<p>
+					"Haste"
+				</p>
+				<p>
+					https://blog.easyrpg.org/2026/12/easyrpg-player-0-8-2-haste/
+				</p>
+			</description>
+		</release>
 		<release version="0.8.1.1" date="2025-06-02">
 			<description>
 				<p>

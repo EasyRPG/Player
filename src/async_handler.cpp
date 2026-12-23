@@ -198,6 +198,18 @@ void AsyncHandler::CreateRequestMapping(const std::string& file) {
 			}
 		}
 
+		// Same for the DLLs of the DynRPG plugins (Game_DynRpg::HasPlugin)
+		bool has_dynplugins = false;
+		for (const auto& item: file_mapping) {
+			if (StartsWith(item.first, "dynplugins/") && EndsWith(item.first, ".dll")) {
+				if (!has_dynplugins) {
+					has_dynplugins = true;
+					FileFinder::Game().MakeDirectory("DynPlugins", false);
+				}
+				FileFinder::Game().OpenOutputStream(FileFinder::MakePath("DynPlugins", item.first.substr(11)));
+			}
+		}
+
 		// Look for Meta.ini files and fetch them. They are required for detecting the translations.
 		for (const auto& item: file_mapping) {
 			if (EndsWith(item.first, "meta.ini")) {

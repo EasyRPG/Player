@@ -77,6 +77,7 @@
 #include "algo.h"
 #include "sprite_picture.h"
 #include "bitmap.h"
+#include "scene_load.h"
 
 using namespace Game_Interpreter_Shared;
 
@@ -2141,6 +2142,17 @@ bool Game_Interpreter::CommandPlaySound(lcf::rpg::EventCommand const& com) { // 
 }
 
 bool Game_Interpreter::CommandEndEventProcessing(lcf::rpg::EventCommand const& /* com */) { // code 12310
+	if (auto var_id = Player::game_config.patch_better_aep.Get()) {
+		switch (Main_Data::game_variables->Get(var_id)) {
+			case 1:
+				Scene::instance->SetRequestedScene(std::make_shared<Scene_Load>());
+				return true;
+			case 2:
+				_async_op = AsyncOp::MakeExitGame();
+				return true;
+		}
+	}
+
 	EndEventProcessing();
 	return true;
 }
@@ -2206,10 +2218,10 @@ std::optional<bool> Game_Interpreter::HandleDestinyScript(const lcf::rpg::EventC
 
 bool Game_Interpreter::CommandComment(const lcf::rpg::EventCommand &com) {
 	if (auto handled = HandleDynRpgScript(com); handled.has_value()) {
-		return handled.value();
+		return *handled;
 	}
 	if (auto handled = HandleDestinyScript(com); handled.has_value()) {
-		return handled.value();
+		return *handled;
 	}
 
 	return true;
@@ -5965,8 +5977,10 @@ bool Game_Interpreter::CommandManiacWritePicture(lcf::rpg::EventCommand const& c
 		auto img_out = FileFinder::OpenWrite(filename);
 		if (img_out) {
 			bitmap->WritePNG(img_out, src_rect);
-			// Not ideal but figuring out the exact cache entry is complicated
-			Cache::Invalidate("Picture");
+			// Not ideal (uses first folder in the path) but figuring out the
+			// exact cache entry is complicated
+			std::string cache_prefix = FileFinder::SplitPath(FileFinder::MakeCanonical(filename)).front();
+			Cache::Invalidate(cache_prefix);
 		} else {
 			Output::Warning("ManiacSaveImage: Failed to open file for writing: {}", filename);
 		}
@@ -6069,12 +6083,17 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 
 	switch (static_cast<Cmd>(cmd.code)) {
 		case Cmd::JumpToLabel:
-		case Cmd::Label:
 		case Cmd::Loop:
 		case Cmd::BreakLoop:
 		case Cmd::EndLoop:
 		case Cmd::EndEventProcessing:
 		case Cmd::EraseEvent:
+		case Cmd::ConditionalBranch:
+		case Cmd::ConditionalBranch_B:
+		case Cmd::ShowChoice:
+		case Cmd::EnemyEncounter:
+		case Cmd::OpenShop:
+		case Cmd::ShowInn:
 			// Everything that is flow control must (unfortunately) run inside
 			// current frame
 			return ExecuteCommand(cmd);

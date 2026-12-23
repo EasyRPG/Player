@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22...4.4 FATAL_ERROR)
 
-project(EasyRPG_Player VERSION 0.8.1
+project(EasyRPG_Player VERSION 0.8.2
 	DESCRIPTION "Interpreter for RPG Maker 2000/2003 games"
 	HOMEPAGE_URL "https://easyrpg.org"
 	LANGUAGES CXX)
@@ -111,6 +111,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/drawable_mgr.h
 	src/dynrpg_easyrpg.cpp
 	src/dynrpg_easyrpg.h
+	src/dynrpg_gameclock.cpp
+	src/dynrpg_gameclock.h
 	src/dynrpg_params.cpp
 	src/dynrpg_params.h
 	src/dynrpg_particle_v1.cpp
@@ -919,7 +921,7 @@ if(PLAYER_BUILD_LIBLCF)
 	target_link_libraries(${PROJECT_NAME} lcf)
 else()
 	# Use system package
-	player_find_package(NAME liblcf VERSION 0.8.1
+	player_find_package(NAME liblcf VERSION 0.8.2
 		TARGET liblcf::liblcf
 		REQUIRED)
 endif()
@@ -1018,6 +1020,7 @@ if(PLAYER_HAS_AUDIO)
 				src/platform/linux/midiout_device_alsa.cpp
 				src/platform/linux/midiout_device_alsa.h)
 			target_link_libraries(${PROJECT_NAME} ALSA::ALSA)
+			set(THREADS_PREFER_PTHREAD_FLAG ON)
 			find_package(Threads)
 			if(Threads_FOUND)
 				target_link_libraries(${PROJECT_NAME} Threads::Threads)
