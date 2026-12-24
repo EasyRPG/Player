@@ -416,24 +416,28 @@ void Game_Player::UpdateNextMovementAction() {
 		}
 	}
 
-	const bool allow_action = Player::game_config.allow_pixel_movement.Get()
-		? !IsJumping()
-		: IsStopping();
-	if (allow_action && Input::IsTriggered(Input::DECISION)) {
-		if (!GetOnOffVehicle()) {
-			CheckActionEvent();
-		}
-		if (!moved_this_frame && IsStopping()) {
+	if (!Player::game_config.allow_pixel_movement.Get()) {
+		if (IsStopping()) {
+			if (Input::IsTriggered(Input::DECISION)) {
+				if (!GetOnOffVehicle()) {
+					CheckActionEvent();
+				}
+			}
 			return;
 		}
-	}
-
-	if (Player::game_config.allow_pixel_movement.Get()) {
+	} else {
+		if (!IsJumping() && Input::IsTriggered(Input::DECISION)) {
+			if (GetOnOffVehicle()) {
+				return;
+			}
+			CheckActionEvent();
+			if (!moved_this_frame) {
+				return;
+			}
+		}
 		if (!tile_step_completed) {
 			return;
 		}
-	} else if (IsStopping()) {
-		return;
 	}
 
 	Main_Data::game_party->IncSteps();
