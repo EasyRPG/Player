@@ -298,7 +298,18 @@ add_library(${PROJECT_NAME} OBJECT
 	src/point.h
 	src/rand.cpp
 	src/rand.h
-	src/raycast_view.cpp
+	src/raycast/raycast_billboards.cpp
+	src/raycast/raycast_camera.cpp
+	src/raycast/raycast_config.cpp
+	src/raycast/raycast_constants.h
+	src/raycast/raycast_json.cpp
+	src/raycast/raycast_map.cpp
+	src/raycast/raycast_math.h
+	src/raycast/raycast_pixel.h
+	src/raycast/raycast_sky.cpp
+	src/raycast/raycast_textures.cpp
+	src/raycast/raycast_view.cpp
+	src/raycast/raycast_world.cpp
 	src/raycast_view.h
 	src/rect.cpp
 	src/rect.h

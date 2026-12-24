@@ -127,9 +127,12 @@ public:
 		bool z_relative = true;
 		bool has_world_height = false;
 		float world_height = 1.0f;
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
 		float off_x = 0.0f;          // screen-space pixel offset X
 		float off_y = 0.0f;          // screen-space pixel offset Y
 		float depth_bias = 0.0f;
+		int opacity = 255;
 		bool transparent = true;
 		bool square_tile = false;
 		bool visible = true;
@@ -146,6 +149,9 @@ public:
 
 	void SetFov(int fov_deg);
 	void SetThirdPerson(bool enabled);
+	void SetFreeFacing(bool enabled);
+	void SetCameraOrbit(float angle_deg);
+	void OrbitCameraBy(float delta_deg);
 
 	// Camera & projection controls (prep for Mode 7 scripting)
 	void SetCameraMode(CameraMode mode);
@@ -156,14 +162,18 @@ public:
 	void RotateCameraTo(float angle_deg);
 	void RotateCameraBy(float delta_deg);
 	void MoveCameraForward(float dist);
+	void MoveCamera(float dist, float angle_deg);
 	void SetCameraPitch(float pitch_deg);
 	void SetCameraDistance(float dist);
+	void SetRotationalOffset(float dist);
+	void ClearRotationalOffset();
 	void SetHorizonOffset(float offset_px);
 	void SetHorizonScanline(int y); // -1 = auto (at vanishing point), >= 0 = explicit horscan cutoff
 	void SetFocalScale(float scale_x, float scale_y);
 	void SetSpriteScale(float scale_x, float scale_y);
 	void SetCameraGlobalSpriteOffset(float off_x, float off_y);
 	void SetMaxRayDistance(float dist);
+	void SetMode7Projection(float space_z, float horizon, int horscan, float scale_x, float scale_y, float rot_off);
 
 	// Lighting & atmosphere
 	void SetSideShade(float factor); // [0..1]; 1.0 = unshaded, 0.75 = classic dungeon shade
@@ -175,6 +185,7 @@ public:
 	void SetMaxStepHeight(float height);
 	void SetPlayerRadius(float radius);
 	void SetLegacyTerrainRules(bool enabled);
+	void SetDefaultUpperTileMode(UpperTileMode mode);
 
 	float GetCameraX() const { return cam_x; }
 	float GetCameraY() const { return cam_y; }
@@ -210,6 +221,10 @@ public:
 	void SetSpritePosition(std::string_view tag, float x, float y);
 	void MoveSprite(std::string_view tag, float dx, float dy);
 	void SetSpriteGraphic(std::string_view tag, std::string_view filename);
+	void SetSpriteVisible(std::string_view tag, bool visible);
+	void SetSpriteZ(std::string_view tag, float z, bool z_relative = true);
+	void SetSpriteScale(std::string_view tag, float scale_x, float scale_y);
+	void SetSpriteOpacity(std::string_view tag, int opacity);
 	void RemoveSpriteOverride(std::string_view tag);
 	void ClearSpriteOverrides();
 	void SetHeroSpriteOverride(SpriteOverride ov);
@@ -245,6 +260,30 @@ private:
 		ImageFile
 	};
 
+	struct CachedTile {
+		BitmapRef tex;
+		const uint32_t* px = nullptr;
+		int stride = 0;
+		bool opaque = false;
+	};
+
+	struct AssetKey {
+		std::string path;
+		std::string folder;
+		bool transparent = false;
+		bool operator==(const AssetKey& o) const {
+			return transparent == o.transparent && folder == o.folder && path == o.path;
+		}
+	};
+
+	struct AssetKeyHash {
+		size_t operator()(const AssetKey& k) const {
+			const size_t h1 = std::hash<std::string>{}(k.path);
+			const size_t h2 = std::hash<std::string>{}(k.folder);
+			return h1 ^ (h2 * 0x9e3779b9u + (k.transparent ? 1u : 0u));
+		}
+	};
+
 	struct WallEvent {
 		int x = 0;
 		int y = 0;
@@ -254,6 +293,7 @@ private:
 		bool opaque = false;
 		bool has_override = false;
 		float world_height = 1.0f;
+		uint8_t opacity = 255;
 		BitmapRef texture;
 		const uint32_t* px = nullptr;
 		int src_x = 0;
@@ -314,11 +354,14 @@ private:
 		float world_y = 0.0f;
 		float z_offset = 0.0f;
 		float height_scale = 1.0f;
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
 		float min_depth = 0.1f;
 		float depth_bias = 0.0f;
 		float screen_off_x = 0.0f;
 		float screen_off_y = 0.0f;
 		int layer_order = 0;
+		uint8_t opacity = 255;
 		BitmapRef texture;
 		int src_x = 0;
 		int src_y = 0;
@@ -370,6 +413,7 @@ private:
 		int side = 0;
 		bool repeat = true;
 		float world_h = 1.0f;
+		uint8_t opacity = 255;
 		const uint32_t* tex_px = nullptr;
 		int tex_w = TILE_SIZE;
 		int tex_h = TILE_SIZE;
@@ -384,12 +428,13 @@ private:
 		int src_y = 0;
 		int src_w = 0;
 		int src_h = 0;
+		uint8_t opacity = 255;
 	};
 
 	void EnsureSurface();
 	void RebuildMapData();
 	void RebuildCellHeights();
-	void RefreshCellTextures(Scene_Map& scene);
+	void RefreshCellTextures(Scene_Map& scene, bool anim_c_changed, bool anim_ab_changed);
 	void RefreshBoundaryTexture(Scene_Map& scene);
 	void RefreshWallEvents(Scene_Map& scene, uint32_t frames, int cam_dir);
 	void InvalidateTileCaches();
@@ -399,8 +444,9 @@ private:
 	bool IsLoopHorizontal() const;
 	bool IsLoopVertical() const;
 	float ComputeCameraZ() const;
+	float ComputeEffectivePullback() const;
 	float ComputeHorizonY(int screen_h) const;
-	float ComputeThirdPersonOffset(float origin_x, float origin_y, float angle) const;
+	float ComputeThirdPersonOffset(float origin_x, float origin_y, float angle, float max_dist) const;
 	float ComputeEffectivePlaneLen() const;
 	float ComputeFocal() const;
 
@@ -414,9 +460,12 @@ private:
 	int GetLowerTileIndex(int x, int y, const std::vector<uint8_t>& lower_subs) const;
 	int GetUpperTileIndex(int x, int y, const std::vector<uint8_t>& upper_subs) const;
 
-	BitmapRef GetTileTexture(Scene_Map& scene, int x, int y, int layer);
-	BitmapRef GetChipsetLowerTexture(int lower_idx);
-	BitmapRef GetChipsetUpperTexture(int upper_idx);
+	static CachedTile MakeCachedTile(BitmapRef tex);
+	static void BindCachedTile(const CachedTile* ct, const uint32_t*& out_px, int& out_stride, bool& out_opaque, bool empty_opaque);
+	const CachedTile* ExtractChipsetTile(int col, int row, std::unordered_map<int, CachedTile>& cache, int key);
+	const CachedTile* GetTileTexture(Scene_Map& scene, int x, int y, int layer);
+	const CachedTile* GetChipsetLowerTexture(int lower_idx);
+	const CachedTile* GetChipsetUpperTexture(int upper_idx);
 	BitmapRef GetCompositeTexture(size_t rule_idx);
 	BitmapRef LoadAssetBitmap(const std::string& path, const char* default_folder, bool transparent);
 	BitmapRef GetBackgroundBitmap(bool& out_is_map_parallax);
@@ -440,7 +489,7 @@ private:
 		float dir_x, float dir_y, float plane_x, float plane_y,
 		float inv_det, uint32_t frames, bool skip_col_clip);
 
-	void EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx);
+	void EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx, std::vector<Billboard>& out);
 	float ComputeSpriteHeight(int tex_h, float fallback) const;
 
 	BitmapRef surface;
@@ -455,11 +504,16 @@ private:
 	float sky_height = 4.0f;
 	float fov_rad = 0.0f;
 	bool third_person = false;
+	bool free_facing = false;
+	float orbit_angle_rad = 0.0f;
 	float third_person_dist = 1.75f;
+	bool has_rot_offset = false;
+	float rot_offset = 0.0f;
 	float third_person_cam_offset = 0.0f;
 
 	CameraMode camera_mode = CameraMode::FollowPlayer;
 	WrapMode wrap_mode = WrapMode::Auto;
+	UpperTileMode default_upper_mode = UpperTileMode::Auto;
 	float manual_x = 0.0f;
 	float manual_y = 0.0f;
 	float manual_z = 0.5f;
@@ -495,6 +549,7 @@ private:
 	float cam_y = 0.0f;
 	double sky_cam_x = 0.0;
 	double sky_cam_y = 0.0;
+	float heading_angle = 0.0f;
 	float cam_angle = 0.0f;
 
 	bool was_pan_locked = false;
@@ -574,17 +629,16 @@ private:
 	// Reusable per-frame scratch buffers
 	std::vector<WallEvent> wall_events;
 	std::vector<int> wall_event_grid;
-	std::vector<Billboard> billboards;
 	std::vector<Billboard> billboard_entries;
 	std::vector<ElevBillboard> draw_entries;
 	std::vector<TransColDraw> trans_draws;
 
 	// Texture caches
-	std::unordered_map<uint32_t, BitmapRef> floor_wall_cache;
-	std::unordered_map<uint32_t, BitmapRef> upper_cache;
-	std::unordered_map<int, BitmapRef> chipset_lower_cache;
-	std::unordered_map<int, BitmapRef> chipset_upper_cache;
-	std::unordered_map<std::string, BitmapRef> custom_bitmap_cache;
+	std::unordered_map<uint32_t, CachedTile> floor_wall_cache;
+	std::unordered_map<uint32_t, CachedTile> upper_cache;
+	std::unordered_map<int, CachedTile> chipset_lower_cache;
+	std::unordered_map<int, CachedTile> chipset_upper_cache;
+	std::unordered_map<AssetKey, BitmapRef, AssetKeyHash> custom_bitmap_cache;
 };
 
 #endif
