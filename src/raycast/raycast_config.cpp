@@ -399,6 +399,8 @@ void RaycastView::RemoveEventSpriteOverride(int event_id) {
 }
 
 void RaycastView::ResetConfig() {
+	enabled = true;
+	move_type = kMoveTypeGrid;
 	camera_mode = CameraMode::FollowPlayer;
 	wrap_mode = WrapMode::Auto;
 	default_upper_mode = UpperTileMode::Auto;

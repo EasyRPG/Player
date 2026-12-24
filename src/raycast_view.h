@@ -34,6 +34,7 @@ public:
 	static constexpr int kMoveTypeDisabled = -1;
 	static constexpr int kMoveTypeGrid = 0;
 	static constexpr int kMoveTypeFree = 1;
+	static constexpr int kMoveTypeVanilla = 2;
 
 	static constexpr int kSkyModeFlat = 0;
 	static constexpr int kSkyModePerspective = 1;
@@ -139,6 +140,9 @@ public:
 	};
 
 	explicit RaycastView(int move_type = kMoveTypeGrid);
+
+	void SetEnabled(bool enabled_in) { enabled = enabled_in; }
+	bool IsEnabled() const { return enabled; }
 
 	void SetMoveType(int move_type);
 	int GetMoveType() const { return move_type; }
@@ -499,6 +503,7 @@ private:
 	std::vector<int> col_span_counts;
 	std::vector<float> inv_denom_table;
 
+	bool enabled = true;
 	int move_type = kMoveTypeGrid;
 	int sky_mode = kSkyModeFlat;
 	float sky_height = 4.0f;
