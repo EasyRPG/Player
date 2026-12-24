@@ -393,6 +393,10 @@ void Transition::Draw(Bitmap& dst) {
 		int src_pitch = screen_pointer1->pitch();
 		int dst_pitch = dst.pitch();
 
+		// The screens have no alpha channel: The unused byte can have any value (e.g. 0 after Multiply)
+		// But dst can have one, set it to opaque
+		const uint32_t alpha = Bitmap::pixel_format.rgba_to_uint32_t(0, 0, 0, 0xFF);
+
 		// Only the visible area (row/col >= rand) is drawn
 		for (int row = rand; row < h + rand; ++row) {
 			int src_row = std::clamp(((row + off) / m_size) * m_size - off, 0, h - 1);
@@ -401,7 +405,7 @@ void Transition::Draw(Bitmap& dst) {
 
 			for (int col = rand; col < w + rand; ++col) {
 				int src_col = std::clamp(((col + off) / m_size) * m_size - off, 0, w - 1);
-				dst_line[col - rand] = src_line[src_col];
+				dst_line[col - rand] = src_line[src_col] | alpha;
 			}
 		}
 		break;
