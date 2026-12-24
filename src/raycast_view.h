@@ -24,6 +24,8 @@
 #include <unordered_map>
 #include <vector>
 #include "bitmap.h"
+#include "color.h"
+#include "tone.h"
 
 class Scene_Map;
 
@@ -41,6 +43,12 @@ public:
 	enum class CameraMode {
 		FollowPlayer,
 		Manual
+	};
+
+	enum class WrapMode {
+		Auto,
+		Wrap,
+		Clamp
 	};
 
 	enum class UpperTileMode {
@@ -83,7 +91,6 @@ public:
 		bool repeat = false;
 		uint8_t face_mask = 0x0F;
 		bool has_height = false;
-
 	};
 
 	struct HeightOverride {
@@ -93,6 +100,41 @@ public:
 		bool skip_wall = false;
 	};
 
+	/**
+	 * Custom sprite sheet override supporting all 4 DynModeSeven modes:
+	 * - angles == 1, frames == 1: static
+	 * - angles == 1, frames > 1:  animated, non-rotating
+	 * - angles > 1,  frames == 1: multi-angle rotating, non-animated
+	 * - angles > 1,  frames > 1:  multi-angle rotating and animated
+	 */
+	struct SpriteOverride {
+		int event_id = -1;           // <0: unbound (uses world_x/world_y), 0: hero, >0: map event ID
+		std::string filename;
+		int frame_width = 0;         // 0 = auto (bitmap_w / angles)
+		int frame_height = 0;        // 0 = auto (bitmap_h / frames)
+		int angles = 1;              // horizontal directional slices
+		int frames = 1;              // vertical animation frames
+		int anim_speed = 0;          // 0 = follow character anim frame; >0 = auto-advance every N frames
+		bool follow_facing = true;   // rotate relative to entity facing direction
+		bool reverse_angles = false; // true = counter-clockwise sheet order
+		float angle_offset_deg = 0.0f; // 0 = back-first (RPG Maker order), 180 = front-first
+		bool has_world_pos = false;
+		float world_x = 0.0f;
+		float world_y = 0.0f;
+		float shift_x = 0.0f;        // world-space tile offset X
+		float shift_y = 0.0f;        // world-space tile offset Y
+		float z = 0.0f;
+		bool z_relative = true;
+		bool has_world_height = false;
+		float world_height = 1.0f;
+		float off_x = 0.0f;          // screen-space pixel offset X
+		float off_y = 0.0f;          // screen-space pixel offset Y
+		float depth_bias = 0.0f;
+		bool transparent = true;
+		bool square_tile = false;
+		bool visible = true;
+	};
+
 	explicit RaycastView(int move_type = kMoveTypeGrid);
 
 	void SetMoveType(int move_type);
@@ -100,9 +142,86 @@ public:
 
 	void SetSkyMode(int sky_mode);
 	int GetSkyMode() const { return sky_mode; }
+	void SetSkyHeight(float height);
 
 	void SetFov(int fov_deg);
 	void SetThirdPerson(bool enabled);
+
+	// Camera & projection controls (prep for Mode 7 scripting)
+	void SetCameraMode(CameraMode mode);
+	void SetCameraFlying(bool flying);
+	bool IsCameraFlying() const { return camera_mode == CameraMode::Manual; }
+	void SetCameraPosition(float x, float y, float z, bool z_relative = false);
+	void SetCameraAngle(float angle_deg);
+	void RotateCameraTo(float angle_deg);
+	void RotateCameraBy(float delta_deg);
+	void MoveCameraForward(float dist);
+	void SetCameraPitch(float pitch_deg);
+	void SetCameraDistance(float dist);
+	void SetHorizonOffset(float offset_px);
+	void SetHorizonScanline(int y); // -1 = auto (at vanishing point), >= 0 = explicit horscan cutoff
+	void SetFocalScale(float scale_x, float scale_y);
+	void SetSpriteScale(float scale_x, float scale_y);
+	void SetCameraGlobalSpriteOffset(float off_x, float off_y);
+	void SetMaxRayDistance(float dist);
+
+	// Lighting & atmosphere
+	void SetSideShade(float factor); // [0..1]; 1.0 = unshaded, 0.75 = classic dungeon shade
+	void SetFogEnabled(bool enabled);
+	void SetFogColor(const Color& color);
+	void SetFogRange(float start_dist, float end_dist);
+
+	// World physics & rules
+	void SetMaxStepHeight(float height);
+	void SetPlayerRadius(float radius);
+	void SetLegacyTerrainRules(bool enabled);
+
+	float GetCameraX() const { return cam_x; }
+	float GetCameraY() const { return cam_y; }
+	float GetCameraZ() const { return ComputeCameraZ(); }
+	float GetCameraAngleDeg() const;
+	bool IsFlatMap() const { return is_flat_map; }
+
+	// Map wrapping override (Auto follows Game_Map loop settings)
+	void SetWrapMode(WrapMode mode);
+	WrapMode GetWrapMode() const { return wrap_mode; }
+
+	// Background / sky controls
+	void SetBackgroundEnabled(bool enabled);
+	void SetBackgroundImage(std::string_view filename);
+	void ClearBackgroundImage();
+	void SetBackgroundColor(const Color& color);
+
+	// Non-wrapping map boundary plane texture
+	void SetBoundaryTile(int lower_tile_idx);
+	void SetBoundaryMapTile(int map_x, int map_y);
+	void SetBoundaryImage(std::string_view filename, bool transparent = false);
+	void SetBoundaryHeight(float height);
+	void ClearBoundaryHeight();
+	void ClearBoundaryTexture();
+
+	// Non-destructive lower-layer tile swap (prep for Mode 7 swap_tile)
+	void SwapTile(int old_lower_idx, int new_lower_idx);
+	void ClearTileSwaps();
+
+	// Custom sprite overrides (hero, events, or free/tagged sprites)
+	void SetSpriteOverride(std::string tag, SpriteOverride ov);
+	bool HasSpriteOverride(std::string_view tag) const;
+	void SetSpritePosition(std::string_view tag, float x, float y);
+	void MoveSprite(std::string_view tag, float dx, float dy);
+	void SetSpriteGraphic(std::string_view tag, std::string_view filename);
+	void RemoveSpriteOverride(std::string_view tag);
+	void ClearSpriteOverrides();
+	void SetHeroSpriteOverride(SpriteOverride ov);
+	void ClearHeroSpriteOverride();
+	void SetEventSpriteOverride(int event_id, SpriteOverride ov);
+	void RemoveEventSpriteOverride(int event_id);
+
+	// Reset all dynamic overrides/config (prep for Mode 7 unload)
+	void ResetConfig();
+
+	void MarkCellsDirty() { cells_dirty = true; }
+	void MarkTexturesDirty() { textures_dirty = true; }
 
 	bool ApplyJsonConfig(std::string_view json_str);
 #ifdef HAVE_NLOHMANN_JSON
@@ -119,14 +238,32 @@ private:
 		SolidSprite
 	};
 
+	enum class BoundarySource {
+		None,
+		LowerTileIdx,
+		MapTile,
+		ImageFile
+	};
+
 	struct WallEvent {
 		int x = 0;
 		int y = 0;
 		int event_id = 0;
 		WallEventKind kind = WallEventKind::SolidTile;
+		bool is_solid = true;
+		bool opaque = false;
+		bool has_override = false;
+		float world_height = 1.0f;
+		BitmapRef texture;
+		const uint32_t* px = nullptr;
+		int src_x = 0;
+		int src_y = 0;
+		int w = 0;
+		int h = 0;
+		int stride = 0;
 	};
 
-	struct ShiftedUpperCell {
+	struct UpperCellRef {
 		int rx = 0;
 		int ry = 0;
 		int upper_idx = 0;
@@ -147,6 +284,7 @@ private:
 		bool has_wall_hang = false;
 		bool has_floor_flat = false;
 		bool upper_opaque = true;
+		bool side_opaque = true;
 		float wall_hang_z = 0.0f;
 		bool wall_hang_z_rel = true;
 		float wall_hang_h = 1.0f;
@@ -155,9 +293,10 @@ private:
 		float floor_flat_z = 0.0f;
 		bool floor_flat_z_rel = true;
 
-		// Cached raw pointers (refreshed only on map load / JSON change / anim tick)
+		// Cached raw pointers (refreshed only on map load / JSON / tile / tone / anim change)
 		const uint32_t* lower_px = nullptr;
 		int lower_stride = 0;
+		bool lower_opaque = true;
 		const uint32_t* side_px = nullptr;
 		int side_stride = 0;
 		const uint32_t* upper_px = nullptr;
@@ -177,110 +316,21 @@ private:
 		float height_scale = 1.0f;
 		float min_depth = 0.1f;
 		float depth_bias = 0.0f;
+		float screen_off_x = 0.0f;
+		float screen_off_y = 0.0f;
 		int layer_order = 0;
 		BitmapRef texture;
+		int src_x = 0;
+		int src_y = 0;
+		int src_w = 0;
+		int src_h = 0;
 		bool square_tile = false;
+		bool is_tile = false;
 	};
 
 	struct ElevBillboard : Billboard {
 		float depth = 0.0f;
 	};
-
-	void EnsureSurface();
-	void RebuildMapData();
-	void RebuildCellHeights();
-	void RefreshCellTextures(Scene_Map& scene);
-	void SyncCamera();
-	void UpdateFreeMovement();
-
-	float ComputeCameraZ() const;
-	float ComputeHorizonY(int screen_h) const;
-	float ComputeThirdPersonOffset(float origin_x, float origin_y, float angle) const;
-
-	bool IsValidCell(int x, int y) const;
-	int WrapCellX(int x) const;
-	int WrapCellY(int y) const;
-	const CellData* GetCell(int x, int y) const;
-	const WallEvent* GetWallEventAt(int x, int y) const;
-
-	int GetLowerTileIndex(int x, int y, const std::vector<uint8_t>& lower_subs) const;
-	int GetUpperTileIndex(int x, int y, const std::vector<uint8_t>& upper_subs) const;
-
-	BitmapRef GetTileTexture(Scene_Map& scene, int x, int y, int layer);
-	BitmapRef GetChipsetLowerTexture(int lower_idx);
-	BitmapRef GetChipsetUpperTexture(int upper_idx);
-
-	void PushColumnSpan(int x, float depth, int y_top, int y_bottom);
-	void QueryColumnClip(int x, float depth, int screen_h, int& out_top, int& out_bottom) const;
-
-	void RenderScene(Scene_Map& scene);
-	void RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-		float camera_z, float horizon_y, float focal, float dir_x, float dir_y, float plane_x, float plane_y);
-	void RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
-		float camera_z, float horizon_y, float focal, float dir_x, float dir_y, float plane_x, float plane_y, float inv_det);
-
-	void EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx);
-
-	BitmapRef surface;
-
-	static constexpr int kMaxColSpans = 16;
-	std::vector<ColumnSpan> col_spans;
-	std::vector<int> col_span_counts;
-	std::vector<float> inv_denom_table;
-
-	int move_type = kMoveTypeGrid;
-	int sky_mode = kSkyModeFlat;
-	float fov_rad = 0.0f;
-	bool third_person = false;
-	float third_person_dist = 1.75f;
-	float third_person_cam_offset = 0.0f;
-
-	CameraMode camera_mode = CameraMode::FollowPlayer;
-	float manual_x = 0.0f;
-	float manual_y = 0.0f;
-	float manual_z = 0.5f;
-	float manual_angle_rad = 0.0f;
-	bool manual_z_relative = false;
-	float pitch_rad = 0.0f;
-	float eye_height = 0.5f;
-	float max_ray_dist = 48.0f;
-
-	float player_x = 0.0f;
-	float player_y = 0.0f;
-	float cam_x = 0.0f;
-	float cam_y = 0.0f;
-	double sky_cam_x = 0.0;
-	double sky_cam_y = 0.0;
-	float cam_angle = 0.0f;
-
-	bool was_pan_locked = false;
-	int last_pan_x = 0;
-	int last_pan_y = 0;
-	float locked_cam_x = 0.0f;
-	float locked_cam_y = 0.0f;
-
-	int cached_map_id = -1;
-	int cached_chipset_id = -1;
-	int cached_anim_c = -1;
-	int cached_anim_ab = -1;
-	int map_w = 0;
-	int map_h = 0;
-	std::vector<CellData> cells;
-	std::vector<ShiftedUpperCell> shifted_upper_cells;
-	std::vector<uint32_t> upper_visited;
-	uint32_t visit_stamp = 1;
-
-	float default_height = 0.0f;
-	bool has_heightmap_grid = false;
-	int heightmap_grid_ox = 0;
-	int heightmap_grid_oy = 0;
-	std::vector<std::vector<float>> heightmap_grid;
-	std::unordered_map<int, float> terrain_heights;
-	std::unordered_map<int, LowerTileRule> lower_tile_rules;
-	std::unordered_map<int, UpperTileRule> upper_tile_rules;
-	std::unordered_map<int64_t, HeightOverride> tile_overrides;
-	bool cells_dirty = true;
-	bool textures_dirty = true;
 
 	struct CompositeRule {
 		std::vector<int> tiles;
@@ -295,7 +345,6 @@ private:
 		bool anchor_bottom = true;
 		BitmapRef texture;
 		bool has_height = false;
-
 	};
 
 	struct CompositeInstance {
@@ -322,8 +371,192 @@ private:
 		bool repeat = true;
 		float world_h = 1.0f;
 		const uint32_t* tex_px = nullptr;
+		int tex_w = TILE_SIZE;
+		int tex_h = TILE_SIZE;
 		int tex_stride = 0;
+		int tex_src_x = 0;
+		int tex_src_y = 0;
 	};
+
+	struct ResolvedSprite {
+		BitmapRef texture;
+		int src_x = 0;
+		int src_y = 0;
+		int src_w = 0;
+		int src_h = 0;
+	};
+
+	void EnsureSurface();
+	void RebuildMapData();
+	void RebuildCellHeights();
+	void RefreshCellTextures(Scene_Map& scene);
+	void RefreshBoundaryTexture(Scene_Map& scene);
+	void RefreshWallEvents(Scene_Map& scene, uint32_t frames, int cam_dir);
+	void InvalidateTileCaches();
+	void SyncCamera();
+	void UpdateFreeMovement();
+
+	bool IsLoopHorizontal() const;
+	bool IsLoopVertical() const;
+	float ComputeCameraZ() const;
+	float ComputeHorizonY(int screen_h) const;
+	float ComputeThirdPersonOffset(float origin_x, float origin_y, float angle) const;
+	float ComputeEffectivePlaneLen() const;
+	float ComputeFocal() const;
+
+	bool IsValidCell(int x, int y) const;
+	int WrapCellX(int x) const;
+	int WrapCellY(int y) const;
+	const CellData* GetCell(int x, int y) const;
+	const WallEvent* GetWallEventAt(int x, int y) const;
+
+	int ApplyTileSwap(int lower_idx) const;
+	int GetLowerTileIndex(int x, int y, const std::vector<uint8_t>& lower_subs) const;
+	int GetUpperTileIndex(int x, int y, const std::vector<uint8_t>& upper_subs) const;
+
+	BitmapRef GetTileTexture(Scene_Map& scene, int x, int y, int layer);
+	BitmapRef GetChipsetLowerTexture(int lower_idx);
+	BitmapRef GetChipsetUpperTexture(int upper_idx);
+	BitmapRef GetCompositeTexture(size_t rule_idx);
+	BitmapRef LoadAssetBitmap(const std::string& path, const char* default_folder, bool transparent);
+	BitmapRef GetBackgroundBitmap(bool& out_is_map_parallax);
+	bool ResolveSpriteOverride(const SpriteOverride& ov, int facing, int anim_frame, uint32_t frames, ResolvedSprite& out);
+	const SpriteOverride* FindEventSpriteOverride(int event_id) const;
+
+	void PushColumnSpan(int x, float depth, int y_top, int y_bottom);
+	void QueryColumnClip(int x, float depth, int screen_h, int floor_clip_top, int& out_top, int& out_bottom) const;
+
+	void RenderScene(Scene_Map& scene, uint32_t frames);
+	void RenderBackground(float horizon_y, int sky_end_y, float camera_z, float focal,
+		float dir_x, float dir_y, float plane_x, float plane_y);
+	void RenderFlatFloor(uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
+		int floor_clip_top, float camera_z, float horizon_y, float focal,
+		float dir_x, float dir_y, float plane_x, float plane_y);
+	void RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
+		int floor_clip_top, int horizon_floor_y, float camera_z, float horizon_y, float focal,
+		float dir_x, float dir_y, float plane_x, float plane_y);
+	void RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int dst_stride, int screen_w, int screen_h,
+		int floor_clip_top, float camera_z, float horizon_y, float focal,
+		float dir_x, float dir_y, float plane_x, float plane_y,
+		float inv_det, uint32_t frames, bool skip_col_clip);
+
+	void EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx);
+	float ComputeSpriteHeight(int tex_h, float fallback) const;
+
+	BitmapRef surface;
+
+	static constexpr int kMaxColSpans = 32;
+	std::vector<ColumnSpan> col_spans;
+	std::vector<int> col_span_counts;
+	std::vector<float> inv_denom_table;
+
+	int move_type = kMoveTypeGrid;
+	int sky_mode = kSkyModeFlat;
+	float sky_height = 4.0f;
+	float fov_rad = 0.0f;
+	bool third_person = false;
+	float third_person_dist = 1.75f;
+	float third_person_cam_offset = 0.0f;
+
+	CameraMode camera_mode = CameraMode::FollowPlayer;
+	WrapMode wrap_mode = WrapMode::Auto;
+	float manual_x = 0.0f;
+	float manual_y = 0.0f;
+	float manual_z = 0.5f;
+	float manual_angle_rad = 0.0f;
+	bool manual_z_relative = false;
+	float pitch_rad = 0.0f;
+	float horizon_offset_px = 0.0f;
+	int horizon_scanline = -1;
+	float focal_scale_x = 1.0f;
+	float focal_scale_y = 1.0f;
+	float sprite_scale_x = 1.0f;
+	float sprite_scale_y = 1.0f;
+	float global_obj_off_x = 0.0f;
+	float global_obj_off_y = 0.0f;
+	float eye_height = 0.5f;
+	float max_ray_dist = 48.0f;
+
+	// Lighting & fog
+	uint32_t side_shade_256 = 192u; // 0.75 * 256
+	bool fog_enabled = false;
+	Color fog_color{ 0, 0, 0, 255 };
+	float fog_start = 12.0f;
+	float fog_end = 48.0f;
+
+	// World physics & compatibility
+	float max_step_height = 0.45f;
+	float player_radius = 0.28f;
+	bool legacy_terrain_rules = true;
+
+	float player_x = 0.0f;
+	float player_y = 0.0f;
+	float cam_x = 0.0f;
+	float cam_y = 0.0f;
+	double sky_cam_x = 0.0;
+	double sky_cam_y = 0.0;
+	float cam_angle = 0.0f;
+
+	bool was_pan_locked = false;
+	int last_pan_x = 0;
+	int last_pan_y = 0;
+	float locked_cam_x = 0.0f;
+	float locked_cam_y = 0.0f;
+
+	// Background / sky state
+	bool bg_enabled = true;
+	std::string bg_image_name;
+	Color bg_color{ 0, 0, 0, 0 };
+
+	// Boundary texture state (used when map doesn't wrap)
+	BoundarySource boundary_source = BoundarySource::None;
+	int boundary_tile_idx = -1;
+	int boundary_map_x = 0;
+	int boundary_map_y = 0;
+	std::string boundary_image_name;
+	bool boundary_image_transparent = false;
+	bool has_boundary_height = false;
+	float boundary_height = 0.0f;
+	BitmapRef boundary_tex;
+	const uint32_t* boundary_px = nullptr;
+	int boundary_w = 0;
+	int boundary_h = 0;
+	int boundary_stride = 0;
+	bool boundary_dirty = true;
+
+	int cached_map_id = -1;
+	int cached_chipset_id = -1;
+	int cached_anim_c = -1;
+	int cached_anim_ab = -1;
+	Tone cached_tone{};
+	int map_w = 0;
+	int map_h = 0;
+	bool is_flat_map = false;
+	bool has_any_skip_wall = false;
+
+	std::vector<short> cached_lower_data;
+	std::vector<short> cached_upper_data;
+	std::vector<uint8_t> cached_lower_subs;
+	std::vector<uint8_t> cached_upper_subs;
+	std::unordered_map<int, int> tile_swaps;
+
+	std::vector<CellData> cells;
+	std::vector<UpperCellRef> all_upper_bb_cells;
+	std::vector<UpperCellRef> shifted_upper_cells;
+	std::vector<uint32_t> upper_visited;
+	uint32_t visit_stamp = 1;
+
+	float default_height = 0.0f;
+	bool has_heightmap_grid = false;
+	int heightmap_grid_ox = 0;
+	int heightmap_grid_oy = 0;
+	std::vector<std::vector<float>> heightmap_grid;
+	std::unordered_map<int, float> terrain_heights;
+	std::unordered_map<int, LowerTileRule> lower_tile_rules;
+	std::unordered_map<int, UpperTileRule> upper_tile_rules;
+	std::unordered_map<int64_t, HeightOverride> tile_overrides;
+	bool cells_dirty = true;
+	bool textures_dirty = true;
 
 	float hero_height = 0.9f;
 	float event_height = 0.9f;
@@ -331,21 +564,27 @@ private:
 
 	std::vector<CompositeRule> composite_rules;
 	std::vector<CompositeInstance> composite_instances;
-	std::vector<TransColDraw> trans_draws;
 
-	BitmapRef GetCompositeTexture(size_t rule_idx);
+	// Custom sprite overrides
+	std::unordered_map<std::string, SpriteOverride> sprite_overrides;
+	bool has_hero_override = false;
+	SpriteOverride hero_override;
+	std::unordered_map<int, SpriteOverride> event_overrides;
 
+	// Reusable per-frame scratch buffers
 	std::vector<WallEvent> wall_events;
 	std::vector<int> wall_event_grid;
+	std::vector<Billboard> billboards;
+	std::vector<Billboard> billboard_entries;
+	std::vector<ElevBillboard> draw_entries;
+	std::vector<TransColDraw> trans_draws;
 
+	// Texture caches
 	std::unordered_map<uint32_t, BitmapRef> floor_wall_cache;
 	std::unordered_map<uint32_t, BitmapRef> upper_cache;
 	std::unordered_map<int, BitmapRef> chipset_lower_cache;
 	std::unordered_map<int, BitmapRef> chipset_upper_cache;
-
-	std::vector<Billboard> billboards;
-	float ComputeSpriteHeight(const Bitmap& tex, float fallback) const;
-
+	std::unordered_map<std::string, BitmapRef> custom_bitmap_cache;
 };
 
 #endif
