@@ -24,6 +24,7 @@
 #include <climits>
 #include <numeric>
 #include <unordered_set>
+#include <cmath>
 
 #include "async_handler.h"
 #include "options.h"
@@ -206,8 +207,13 @@ void Game_Map::Setup(std::unique_ptr<lcf::rpg::Map> map_in) {
 
 	auto& player = *Main_Data::game_player;
 
-	SetPositionX(player.GetX() * SCREEN_TILE_SIZE - player.GetPanX());
-	SetPositionY(player.GetY() * SCREEN_TILE_SIZE - player.GetPanY());
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		SetPositionX(static_cast<int>(player.real_x * SCREEN_TILE_SIZE) - SCREEN_TILE_SIZE / 2 - player.GetPanX());
+		SetPositionY(static_cast<int>(player.real_y * SCREEN_TILE_SIZE) + SCREEN_TILE_SIZE / 2 - player.GetPanY());
+	} else {
+		SetPositionX(player.GetX() * SCREEN_TILE_SIZE - player.GetPanX());
+		SetPositionY(player.GetY() * SCREEN_TILE_SIZE - player.GetPanY());
+	}
 
 	// Update the save counts so that if the player saves the game
 	// events will properly resume upon loading.
@@ -764,6 +770,13 @@ static bool WouldCollide(const Game_Character& self, const Game_Character& other
 	return false;
 }
 
+bool Game_Map::WouldCollideWithCharacter(const Game_Character& self, const Game_Character& other, bool self_conflict) {
+	if (&self == &other) {
+		return false;
+	}
+	return WouldCollide(self, other, self_conflict);
+}
+
 template <typename T>
 static void MakeWayUpdate(T& other) {
 	other.Update();
@@ -807,8 +820,13 @@ static bool MakeWayCollideEvent(int x, int y, const Game_Character& self, T& oth
 }
 
 static Game_Vehicle::Type GetCollisionVehicleType(const Game_Character* ch) {
-	if (ch && ch->GetType() == Game_Character::Vehicle) {
-		return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+	if (ch) {
+		if (ch->GetType() == Game_Character::Vehicle) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
+		}
+		if (Player::game_config.allow_pixel_movement.Get() && ch->GetType() == Game_Character::Player) {
+			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleType());
+		}
 	}
 	return Game_Vehicle::None;
 }
@@ -1128,6 +1146,8 @@ bool Game_Map::IsPassableTile(
 		if (vehicle_type == Game_Vehicle::Boat || vehicle_type == Game_Vehicle::Ship) {
 			if ((passages_up[tile_id] & Passable::Above) == 0)
 				return false;
+			if (Player::game_config.allow_pixel_movement.Get() && (passages_up[tile_id] & bit) == 0)
+				return false;
 			return true;
 		}
 
@@ -1252,6 +1272,52 @@ int Game_Map::RoundDy(int dy, int units) {
 	} else {
 		return dy;
 	}
+}
+
+float Game_Map::RoundXf(float x) {
+	if (!LoopHorizontal()) {
+		return x;
+	}
+	const float w = static_cast<float>(GetTilesX());
+	x = std::fmod(x, w);
+	return x < 0.0f ? x + w : x;
+}
+
+float Game_Map::RoundYf(float y) {
+	if (!LoopVertical()) {
+		return y;
+	}
+	const float h = static_cast<float>(GetTilesY());
+	y = std::fmod(y, h);
+	return y < 0.0f ? y + h : y;
+}
+
+float Game_Map::RoundDxf(float dx) {
+	if (!LoopHorizontal()) {
+		return dx;
+	}
+	const float w = static_cast<float>(GetTilesX());
+	dx = std::fmod(dx, w);
+	if (dx > w * 0.5f) {
+		dx -= w;
+	} else if (dx < -w * 0.5f) {
+		dx += w;
+	}
+	return dx;
+}
+
+float Game_Map::RoundDyf(float dy) {
+	if (!LoopVertical()) {
+		return dy;
+	}
+	const float h = static_cast<float>(GetTilesY());
+	dy = std::fmod(dy, h);
+	if (dy > h * 0.5f) {
+		dy -= h;
+	} else if (dy < -h * 0.5f) {
+		dy += h;
+	}
+	return dy;
 }
 
 int Game_Map::XwithDirection(int x, int direction) {

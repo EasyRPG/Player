@@ -72,6 +72,7 @@ struct Game_ConfigGame {
 
 	ConfigParam<int> patch_guardrevamp_normal{ "GuardRevamp", "Changes damage calculation for defense situations (Normal)", "Patch", "GuardRevamp.NormalDefense", 0 };
 	ConfigParam<int> patch_guardrevamp_strong{ "GuardRevamp", "Changes damage calculation for defense situations (Strong)", "Patch", "GuardRevamp.StrongDefense", 0 };
+	BoolConfigParam allow_pixel_movement{ "Pixel Movement", "Allow pixel-based movement instead of tile-based.", "Patch", "allow_pixel_movement", false };
 
 	ConfigParam<int> patch_powermode{ "Power Mode 2003", "", "Patch", "PowerMode2003", 0 };
 

@@ -29,12 +29,40 @@
 #include <lcf/rpg/savemapeventbase.h>
 #include "drawable.h"
 #include "utils.h"
+#include "cute_c2.h"
 
 /**
  * Game_Character class.
  */
 class Game_Character {
 public:
+
+	float real_x = 0.0f;
+	float real_y = 0.0f;
+
+	float target_x = 0.0f;
+	float target_y = 0.0f;
+	c2v move_direction = { 0.0f, 0.0f };
+	bool forced_skip = false;
+	bool is_moving_toward_target = false;
+	bool is_move_toward_target_skippable = false;
+	bool moved_this_frame = false;
+	float last_move_distance = 0.0f;
+
+	static constexpr float Epsilon = 1.0f / (256.0f * 256.0f);
+
+	bool MoveVector(c2v vector);
+	bool MoveVector(float vx, float vy);
+
+	float GetRealX() const;
+	float GetRealY() const;
+
+	void SetMoveTowardTarget(c2v position, bool skippable);
+	void SetMoveTowardTarget(float x, float y, bool skippable);
+	bool UpdateMoveTowardTarget();
+
+	float GetStepSize() const;
+
 	using AnimType = lcf::rpg::EventPage::AnimType;
 
 	enum Type {
@@ -585,6 +613,7 @@ public:
 	 * @post If successful, IsStopping() == false.
 	 */
 	bool Jump(int x, int y);
+	bool Jump(float x, float y);
 
 	/**
 	 * Check if this can move to the given tile.
@@ -944,6 +973,11 @@ protected:
 	void UpdateFlash();
 	bool BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::MoveRoute& current_route);
 
+	float jump_start_real_x = 0.0f;
+	float jump_start_real_y = 0.0f;
+	float jump_end_real_x = 0.0f;
+	float jump_end_real_y = 0.0f;
+
 	lcf::rpg::SaveMapEventBase* data();
 	const lcf::rpg::SaveMapEventBase* data() const;
 
@@ -992,6 +1026,18 @@ inline const lcf::rpg::SaveMapEventBase* Game_Character::data() const {
 
 inline Game_Character::Type Game_Character::GetType() const {
 	return _type;
+}
+
+inline float Game_Character::GetRealX() const {
+	return real_x;
+}
+
+inline float Game_Character::GetRealY() const {
+	return real_y;
+}
+
+inline float Game_Character::GetStepSize() const {
+	return static_cast<float>(1 << (1 + GetMoveSpeed())) / 256.0f;
 }
 
 inline int Game_Character::GetX() const {

@@ -16,6 +16,8 @@
  */
 
 // Headers
+#define CUTE_C2_IMPLEMENTATION
+#include "cute_c2.h"
 #include "audio.h"
 #include "game_character.h"
 #include "game_map.h"
@@ -26,6 +28,7 @@
 #include "main_data.h"
 #include "game_message.h"
 #include "drawable.h"
+#include "map_data.h"
 #include "player.h"
 #include "utils.h"
 #include "util_macro.h"
@@ -55,6 +58,11 @@ void Game_Character::SanitizeMoveRoute(std::string_view name, const lcf::rpg::Mo
 
 void Game_Character::MoveTo(int map_id, int x, int y) {
 	data()->map_id = map_id;
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		is_moving_toward_target = false;
+		real_x = static_cast<float>(x);
+		real_y = static_cast<float>(y);
+	}
 	// RPG_RT does not round the position for this function.
 	SetX(x);
 	SetY(y);
@@ -72,6 +80,15 @@ int Game_Character::GetJumpHeight() const {
 int Game_Character::GetScreenX() const {
 	int x = GetSpriteX() / TILE_SIZE - Game_Map::GetDisplayX() / TILE_SIZE + TILE_SIZE;
 
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		float val = real_x * TILE_SIZE - std::floor(static_cast<float>(Game_Map::GetDisplayX()) / static_cast<float>(TILE_SIZE)) + TILE_SIZE / 2.0f;
+		int px = static_cast<int>(std::floor(val));
+		if (Game_Map::LoopHorizontal()) {
+			px = Utils::PositiveModulo(px, Game_Map::GetTilesX() * TILE_SIZE);
+		}
+		return px;
+	}
+
 	if (Game_Map::LoopHorizontal()) {
 		x = Utils::PositiveModulo(x, Game_Map::GetTilesX() * TILE_SIZE);
 	}
@@ -82,6 +99,18 @@ int Game_Character::GetScreenX() const {
 
 int Game_Character::GetScreenY(bool apply_jump) const {
 	int y = GetSpriteY() / TILE_SIZE - Game_Map::GetDisplayY() / TILE_SIZE + TILE_SIZE;
+
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		float val = real_y * TILE_SIZE - std::floor(static_cast<float>(Game_Map::GetDisplayY()) / static_cast<float>(TILE_SIZE)) + TILE_SIZE;
+		if (apply_jump) {
+			val -= GetJumpHeight();
+		}
+		int py = static_cast<int>(std::floor(val));
+		if (Game_Map::LoopVertical()) {
+			py = Utils::PositiveModulo(py, Game_Map::GetTilesY() * TILE_SIZE);
+		}
+		return py;
+	}
 
 	if (apply_jump) {
 		y -= GetJumpHeight();
@@ -130,12 +159,32 @@ void Game_Character::Update() {
 	}
 	SetProcessed(true);
 
+	moved_this_frame = false;
+	last_move_distance = 0.0f;
+
+	const float last_upd_x = real_x;
+	const float last_upd_y = real_y;
+
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		UpdateMoveTowardTarget();
+	}
+
 	if (IsStopping()) {
 		this->UpdateNextMovementAction();
 	}
 	UpdateFlash();
 
-	if (IsStopping()) {
+	bool made_progress = moved_this_frame;
+	if (Player::game_config.allow_pixel_movement.Get() && is_moving_toward_target && moved_this_frame) {
+		c2v step_dir = c2V(Game_Map::RoundDxf(real_x - last_upd_x), Game_Map::RoundDyf(real_y - last_upd_y));
+		float forward = c2Dot(step_dir, move_direction);
+		// Sliding purely sideways against a player/wall doesn't count as forward progress
+		made_progress = forward > GetStepSize() * 0.25f;
+	}
+
+	if (made_progress) {
+		SetStopCount(0);
+	} else if (IsStopping()) {
 		if (GetStopCount() == 0 || IsMoveRouteOverwritten() ||
 				((Main_Data::game_system->GetMessageContinueEvents() || !Game_Map::GetInterpreter().IsRunning()) && !IsPaused())) {
 			SetStopCount(GetStopCount() + 1);
@@ -154,12 +203,27 @@ void Game_Character::Update() {
 
 void Game_Character::UpdateMovement(int amount) {
 	SetRemainingStep(GetRemainingStep() - amount);
+	if (IsJumping() && Player::game_config.allow_pixel_movement.Get()) {
+		const int total_duration = SCREEN_TILE_SIZE;
+		int elapsed = std::min(total_duration, total_duration - GetRemainingStep());
+		float progress = static_cast<float>(elapsed) / static_cast<float>(total_duration);
+		real_x = Game_Map::RoundXf(jump_start_real_x + (jump_end_real_x - jump_start_real_x) * progress);
+		real_y = Game_Map::RoundYf(jump_start_real_y + (jump_end_real_y - jump_start_real_y) * progress);
+	}
 	if (GetRemainingStep() <= 0) {
 		SetRemainingStep(0);
+		bool was_jumping = IsJumping();
 		SetJumping(false);
 
+		if (was_jumping && Player::game_config.allow_pixel_movement.Get()) {
+			real_x = Game_Map::RoundXf(jump_end_real_x);
+			real_y = Game_Map::RoundYf(jump_end_real_y);
+			SetX(Game_Map::RoundX(static_cast<int>(round(real_x))));
+			SetY(Game_Map::RoundY(static_cast<int>(round(real_y))));
+		}
+
 		auto& move_route = GetMoveRoute();
-		if (IsMoveRouteOverwritten() && GetMoveRouteIndex() >= static_cast<int>(move_route.move_commands.size())) {
+		if (IsMoveRouteOverwritten() && !is_moving_toward_target && GetMoveRouteIndex() >= static_cast<int>(move_route.move_commands.size())) {
 			SetMoveRouteFinished(true);
 			SetMoveRouteIndex(0);
 			if (!move_route.repeat) {
@@ -219,6 +283,9 @@ void Game_Character::UpdateFlash() {
 }
 
 void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::MoveRoute& current_route, bool is_overwrite) {
+	if (Player::game_config.allow_pixel_movement.Get() && is_moving_toward_target) {
+		return;
+	}
 	if (current_route.move_commands.empty()) {
 		return;
 	}
@@ -291,9 +358,39 @@ void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::Mov
 				default:
 					break;
 			}
-			Move(GetDirection());
+			if (Player::game_config.allow_pixel_movement.Get() && (cmd >= Code::move_towards_hero && cmd <= Code::move_away_from_hero)) {
+				if (this != Main_Data::game_player.get()) {
+					int flag = (cmd == Code::move_away_from_hero) ? -1 : 1;
+					float vx = Game_Map::RoundDxf(Main_Data::game_player->real_x - real_x) * flag;
+					float vy = Game_Map::RoundDyf(Main_Data::game_player->real_y - real_y) * flag;
+					float length = std::sqrt(vx * vx + vy * vy);
+					if (length > Epsilon) {
+						c2v target = c2V(real_x + vx / length, real_y + vy / length);
+						SetMoveTowardTarget(target, current_route.skippable);
+						UpdateMoveTowardTarget();
+					}
+				}
+			} else if (Player::game_config.allow_pixel_movement.Get()) {
+				float vx = static_cast<float>(GetDxFromDirection(GetDirection()));
+				float vy = static_cast<float>(GetDyFromDirection(GetDirection()));
+				c2v target;
+				if (forced_skip) {
+					forced_skip = false;
+					target = c2V(round(target_x + vx), round(target_y + vy));
+				} else {
+					target = c2V(round(real_x + vx), round(real_y + vy));
+				}
+				SetMoveTowardTarget(target, current_route.skippable);
+				UpdateMoveTowardTarget();
+			} else {
+				Move(GetDirection());
+			}
 
-			if (IsStopping()) {
+			bool move_failed = Player::game_config.allow_pixel_movement.Get()
+				? (!moved_this_frame && !is_moving_toward_target)
+				: IsStopping();
+
+			if (move_failed) {
 				// Move failed
 				if (current_route.skippable) {
 					SetDirection(prev_direction);
@@ -308,6 +405,13 @@ void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::Mov
 			}
 
 			SetMaxStopCountForStep();
+
+			if (Player::game_config.allow_pixel_movement.Get() && !move_failed) {
+				SetStopCount(0);
+				SetMoveFailureCount(0);
+				++current_index;
+				return;
+			}
 		} else if (cmd >= Code::face_up && cmd <= Code::face_away_from_hero) {
 			SetDirection(GetFacing());
 			switch (cmd) {
@@ -476,10 +580,361 @@ bool Game_Character::CheckWay(
 		ignore_all_events, ignore_some_events_by_id);
 }
 
+void Game_Character::SetMoveTowardTarget(c2v position, bool skippable) {
+	SetMoveTowardTarget(position.x, position.y, skippable);
+}
+
+void Game_Character::SetMoveTowardTarget(float x, float y, bool skippable) {
+	target_x = Game_Map::RoundXf(x);
+	target_y = Game_Map::RoundYf(y);
+	c2v delta = c2V(Game_Map::RoundDxf(target_x - real_x), Game_Map::RoundDyf(target_y - real_y));
+	if (c2Len(delta) <= Epsilon) {
+		is_moving_toward_target = false;
+		move_direction = c2V(0.0f, 0.0f);
+		return;
+	}
+	is_moving_toward_target = true;
+	is_move_toward_target_skippable = skippable;
+	move_direction = c2SafeNorm(delta);
+}
+
+bool Game_Character::UpdateMoveTowardTarget() {
+	if (!is_moving_toward_target || IsPaused()) {
+		return false;
+	}
+	c2v vector = c2V(Game_Map::RoundDxf(target_x - real_x), Game_Map::RoundDyf(target_y - real_y));
+	float length = c2Len(vector);
+	if (length <= Epsilon) {
+		is_moving_toward_target = false;
+		return false;
+	}
+	c2v vectorNorm = c2SafeNorm(vector);
+	float step_size = GetStepSize();
+	bool move_success = false;
+	if (length > step_size) {
+		move_success = MoveVector(c2Mulvs(vectorNorm, step_size));
+	} else {
+		move_success = MoveVector(vector);
+		is_moving_toward_target = false;
+	}
+	if (!move_success) {
+		if (is_move_toward_target_skippable) {
+			is_moving_toward_target = false;
+		} else if (c2Dot(vectorNorm, move_direction) <= 0.0f) {
+			is_moving_toward_target = false;
+			forced_skip = true;
+		}
+	}
+	return move_success;
+}
+
+bool Game_Character::MoveVector(c2v vector) {
+	return MoveVector(vector.x, vector.y);
+}
+
+bool Game_Character::MoveVector(float vx, float vy) {
+	if (!std::isfinite(vx) || !std::isfinite(vy)) {
+		return false;
+	}
+
+	auto& player = Main_Data::game_player;
+
+	if (!GetThrough() && !IsFlying() && !Game_Map::IsPassableTile(this, 0x0F, Game_Map::RoundX(GetX()), Game_Map::RoundY(GetY()))) {
+		return false;
+	}
+
+	bool boarding = player->IsBoardingOrUnboarding();
+	bool ascending = Game_Map::GetVehicle(Game_Vehicle::Airship)->IsAscending();
+	bool descending = Game_Map::GetVehicle(Game_Vehicle::Airship)->IsDescending();
+
+	if (boarding || ascending || IsJumping() || descending) {
+		return false;
+	}
+
+	if (!IsFacingLocked()) {
+		const float ax = std::abs(vx);
+		const float ay = std::abs(vy);
+		if (ax > Epsilon && ay > Epsilon && std::abs(ax - ay) <= 0.01f) {
+			int diag = (vy < 0.0f)
+				? (vx > 0.0f ? UpRight : UpLeft)
+				: (vx > 0.0f ? DownRight : DownLeft);
+			SetDirection(diag);
+		} else if (ax > ay + 0.01f) {
+			SetDirection(vx > 0.0f ? Right : Left);
+		} else if (ay > ax + 0.01f) {
+			SetDirection(vy > 0.0f ? Down : Up);
+		}
+	}
+
+	UpdateFacing();
+
+	float last_x = real_x;
+	float last_y = real_y;
+	real_x += vx;
+	real_y += vy;
+
+	if (GetThrough()) {
+		real_x = Game_Map::RoundXf(real_x);
+		real_y = Game_Map::RoundYf(real_y);
+		SetX(Game_Map::RoundX(static_cast<int>(round(real_x))));
+		SetY(Game_Map::RoundY(static_cast<int>(round(real_y))));
+		last_move_distance = c2Len(c2V(vx, vy));
+		moved_this_frame = last_move_distance > Epsilon;
+		return moved_this_frame;
+	}
+
+	int map_width = Game_Map::GetTilesX();
+	int map_height = Game_Map::GetTilesY();
+
+	c2Circle self;
+	self.p = c2V(real_x + 0.5f, real_y + 0.5f);
+	self.r = 0.5f;
+
+	c2Manifold manifold;
+
+	auto resolve_char_box = [&](const Game_Character& other_char) {
+		float dx = Game_Map::RoundDxf((other_char.real_x + 0.5f) - self.p.x);
+		float dy = Game_Map::RoundDyf((other_char.real_y + 0.5f) - self.p.y);
+		float cx = self.p.x + dx;
+		float cy = self.p.y + dy;
+
+		c2AABB box;
+		box.min = c2V(cx - 0.42f, cy - 0.42f);
+		box.max = c2V(cx + 0.42f, cy + 0.42f);
+
+		c2CircletoAABBManifold(self, box, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+			return true;
+		}
+		return false;
+	};
+
+	// Events
+	bool triggered_event_touch = false;
+	for (auto& ev : Game_Map::GetEvents()) {
+		if (!Game_Map::WouldCollideWithCharacter(*this, ev, false)) {
+			continue;
+		}
+		if (resolve_char_box(ev)) {
+			if (!triggered_event_touch && this == player.get() && !Game_Map::GetInterpreter().IsRunning()) {
+				auto trigger = ev.GetTrigger();
+				if (ev.GetLayer() == lcf::rpg::EventPage::Layers_same
+						&& trigger.has_value()
+						&& (*trigger == lcf::rpg::EventPage::Trigger_touched
+							|| *trigger == lcf::rpg::EventPage::Trigger_collision)) {
+					player->SetEncounterCalling(false);
+					triggered_event_touch = ev.ScheduleForegroundExecution(false, true);
+				}
+			}
+		}
+	}
+
+	// Player
+	if (Game_Map::WouldCollideWithCharacter(*this, *player, false)
+			&& !player->IsFlying()
+			&& !(player->IsAboard() && this == player->GetVehicle())) {
+		if (resolve_char_box(*player)) {
+			if (GetType() == Game_Character::Event) {
+				Game_Event* self_as_event = static_cast<Game_Event*>(this);
+				if (self_as_event->GetTrigger() == lcf::rpg::EventPage::Trigger_collision
+						&& self_as_event->GetLayer() == lcf::rpg::EventPage::Layers_same
+						&& !Game_Map::GetInterpreter().IsRunning()) {
+					self_as_event->ScheduleForegroundExecution(false, true);
+				}
+			}
+		}
+	}
+
+	// Vehicles
+	for (auto vid : { Game_Vehicle::Boat, Game_Vehicle::Ship, Game_Vehicle::Airship }) {
+		auto* vehicle_other = Game_Map::GetVehicle(vid);
+		if (!vehicle_other || !vehicle_other->IsInCurrentMap()) {
+			continue;
+		}
+		if (this == player.get()) {
+			if (player->IsAboard()) {
+				if (player->GetVehicle() == vehicle_other) {
+					continue;
+				}
+			} else if (vid == Game_Vehicle::Airship) {
+				continue;
+			}
+		}
+		if (!Game_Map::WouldCollideWithCharacter(*this, *vehicle_other, false)) {
+			continue;
+		}
+		resolve_char_box(*vehicle_other);
+	}
+
+	// Flying airship passability
+	if (IsFlying()) {
+		float next_x = self.p.x - 0.5f;
+		float next_y = self.p.y - 0.5f;
+
+		if (Game_Map::LoopHorizontal()) {
+			next_x = Game_Map::RoundXf(next_x);
+		} else if (this == player.get()) {
+			next_x = std::max(0.0f, std::min(next_x, static_cast<float>(map_width) - 1.0f));
+		}
+
+		if (Game_Map::LoopVertical()) {
+			next_y = Game_Map::RoundYf(next_y);
+		} else if (this == player.get()) {
+			next_y = std::max(0.0f, std::min(next_y, static_cast<float>(map_height) - 1.0f));
+		}
+
+		int tile_x = Game_Map::RoundX(static_cast<int>(round(next_x)));
+		int tile_y = Game_Map::RoundY(static_cast<int>(round(next_y)));
+
+		if (Game_Map::IsPassableTile(this, 0x0F, tile_x, tile_y)) {
+			real_x = next_x;
+			real_y = next_y;
+		} else {
+			real_x = last_x;
+			real_y = last_y;
+		}
+
+		SetX(Game_Map::RoundX(static_cast<int>(round(real_x))));
+		SetY(Game_Map::RoundY(static_cast<int>(round(real_y))));
+
+		float mdx = Game_Map::RoundDxf(real_x - last_x);
+		float mdy = Game_Map::RoundDyf(real_y - last_y);
+		last_move_distance = c2Len(c2V(mdx, mdy));
+		moved_this_frame = last_move_distance > Epsilon;
+		return true;
+	}
+
+	// Clamp player to non-looping map boundaries
+	if (Player::game_config.allow_pixel_movement.Get() && this == player.get()) {
+		if (!Game_Map::LoopHorizontal()) {
+			self.p.x = std::max(0.5f, std::min(self.p.x, static_cast<float>(map_width) - 0.5f));
+		}
+		if (!Game_Map::LoopVertical()) {
+			self.p.y = std::max(0.5f, std::min(self.p.y, static_cast<float>(map_height) - 0.5f));
+		}
+	}
+
+	int left = static_cast<int>(floor(self.p.x - 0.5f));
+	int right = static_cast<int>(floor((self.p.x - 0.5f) + 1.0f));
+	int top = static_cast<int>(floor(self.p.y - 0.5f));
+	int bottom = static_cast<int>(floor((self.p.y - 0.5f) + 1.0f));
+
+	float prev_px = last_x + 0.5f;
+	float prev_py = last_y + 0.5f;
+
+	auto resolve_aabb = [&](const c2AABB& aabb) {
+		c2CircletoAABBManifold(self, aabb, &manifold);
+		if (manifold.count > 0) {
+			self.p.x -= manifold.n.x * manifold.depths[0];
+			self.p.y -= manifold.n.y * manifold.depths[0];
+		}
+	};
+
+	for (int y = top; y <= bottom; y++) {
+		for (int x = left; x <= right; x++) {
+			int tile_x = Game_Map::RoundX(x);
+			int tile_y = Game_Map::RoundY(y);
+
+			bool pass_up = Game_Map::IsPassableTile(this, Passable::Up, tile_x, tile_y);
+			bool pass_down = Game_Map::IsPassableTile(this, Passable::Down, tile_x, tile_y);
+			bool pass_left = Game_Map::IsPassableTile(this, Passable::Left, tile_x, tile_y);
+			bool pass_right = Game_Map::IsPassableTile(this, Passable::Right, tile_x, tile_y);
+
+			const float tile_fx = static_cast<float>(x);
+			const float tile_fy = static_cast<float>(y);
+
+			if (!pass_up && !pass_down && !pass_left && !pass_right) {
+				c2AABB tile_aabb;
+				tile_aabb.min = c2V(tile_fx, tile_fy);
+				tile_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 1.0f);
+				resolve_aabb(tile_aabb);
+				continue;
+			}
+
+			const float rel_prev_px = Game_Map::RoundDxf(prev_px - (tile_fx + 0.5f)) + (tile_fx + 0.5f);
+			const float rel_prev_py = Game_Map::RoundDyf(prev_py - (tile_fy + 0.5f)) + (tile_fy + 0.5f);
+
+			if (!pass_up) {
+				c2AABB edge_aabb;
+				if (rel_prev_py >= tile_fy) {
+					edge_aabb.min = c2V(tile_fx, tile_fy - 1.0f);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy);
+				} else {
+					edge_aabb.min = c2V(tile_fx, tile_fy);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 1.0f);
+				}
+				resolve_aabb(edge_aabb);
+			}
+
+			if (!pass_down) {
+				c2AABB edge_aabb;
+				if (rel_prev_py <= tile_fy + 1.0f) {
+					edge_aabb.min = c2V(tile_fx, tile_fy + 1.0f);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 2.0f);
+				} else {
+					edge_aabb.min = c2V(tile_fx, tile_fy);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 1.0f);
+				}
+				resolve_aabb(edge_aabb);
+			}
+
+			if (!pass_left) {
+				c2AABB edge_aabb;
+				if (rel_prev_px >= tile_fx) {
+					edge_aabb.min = c2V(tile_fx - 1.0f, tile_fy);
+					edge_aabb.max = c2V(tile_fx, tile_fy + 1.0f);
+				} else {
+					edge_aabb.min = c2V(tile_fx, tile_fy);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 1.0f);
+				}
+				resolve_aabb(edge_aabb);
+			}
+
+			if (!pass_right) {
+				c2AABB edge_aabb;
+				if (rel_prev_px <= tile_fx + 1.0f) {
+					edge_aabb.min = c2V(tile_fx + 1.0f, tile_fy);
+					edge_aabb.max = c2V(tile_fx + 2.0f, tile_fy + 1.0f);
+				} else {
+					edge_aabb.min = c2V(tile_fx, tile_fy);
+					edge_aabb.max = c2V(tile_fx + 1.0f, tile_fy + 1.0f);
+				}
+				resolve_aabb(edge_aabb);
+			}
+		}
+	}
+
+	real_x = Game_Map::RoundXf(self.p.x - 0.5f);
+	real_y = Game_Map::RoundYf(self.p.y - 0.5f);
+
+	SetX(Game_Map::RoundX(static_cast<int>(round(real_x))));
+	SetY(Game_Map::RoundY(static_cast<int>(round(real_y))));
+
+	float mdx = Game_Map::RoundDxf(real_x - last_x);
+	float mdy = Game_Map::RoundDyf(real_y - last_y);
+	last_move_distance = c2Len(c2V(mdx, mdy));
+	if (last_move_distance <= Epsilon) {
+		moved_this_frame = false;
+		last_move_distance = 0.0f;
+		return false;
+	}
+
+	moved_this_frame = true;
+	return true;
+}
 
 bool Game_Character::Move(int dir) {
 	if (!IsStopping()) {
 		return true;
+	}
+
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		SetDirection(dir);
+		c2v vector = c2V(static_cast<float>(GetDxFromDirection(dir)), static_cast<float>(GetDyFromDirection(dir)));
+		float step_size = GetStepSize();
+		return MoveVector(c2Mulvs(c2SafeNorm(vector), step_size));
 	}
 
 	bool move_success = false;
@@ -654,10 +1109,12 @@ bool Game_Character::BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::
 		}
 
 		if (cmd == Code::end_jump) {
-			int new_x = GetX() + jdx;
-			int new_y = GetY() + jdy;
-
-			auto rc = Jump(new_x, new_y);
+			bool rc;
+			if (Player::game_config.allow_pixel_movement.Get()) {
+				rc = Jump(GetRealX() + jdx, GetRealY() + jdy);
+			} else {
+				rc = Jump(GetX() + jdx, GetY() + jdy);
+			}
 			if (rc) {
 				SetMaxStopCountForStep();
 			}
@@ -673,7 +1130,64 @@ bool Game_Character::BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::
 	return true;
 }
 
+bool Game_Character::Jump(float x, float y) {
+	if (!IsStopping()) {
+		return true;
+	}
+
+	jump_start_real_x = GetRealX();
+	jump_start_real_y = GetRealY();
+	jump_end_real_x = x;
+	jump_end_real_y = y;
+
+	auto begin_x = GetX();
+	auto begin_y = GetY();
+	const auto final_tile_x = static_cast<int>(round(x));
+	const auto final_tile_y = static_cast<int>(round(y));
+	const auto dx = final_tile_x - begin_x;
+	const auto dy = final_tile_y - begin_y;
+
+	if (std::abs(dy) >= std::abs(dx)) {
+		SetDirection(dy >= 0 ? Down : Up);
+	} else {
+		SetDirection(dx >= 0 ? Right : Left);
+	}
+
+	SetJumping(true);
+
+	if (dx != 0 || dy != 0) {
+		if (!IsFacingLocked()) {
+			SetFacing(GetDirection());
+		}
+
+		if (!MakeWay(begin_x, begin_y, final_tile_x, final_tile_y)) {
+			SetJumping(false);
+			return false;
+		}
+	}
+
+	int wrapped_x = Game_Map::RoundX(final_tile_x);
+	int wrapped_y = Game_Map::RoundY(final_tile_y);
+	if (Game_Map::LoopHorizontal() && wrapped_x != final_tile_x) {
+		begin_x += wrapped_x - final_tile_x;
+	}
+	if (Game_Map::LoopVertical() && wrapped_y != final_tile_y) {
+		begin_y += wrapped_y - final_tile_y;
+	}
+
+	SetBeginJumpX(begin_x);
+	SetBeginJumpY(begin_y);
+	SetX(wrapped_x);
+	SetY(wrapped_y);
+
+	SetRemainingStep(SCREEN_TILE_SIZE);
+	return true;
+}
+
 bool Game_Character::Jump(int x, int y) {
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		return Jump(static_cast<float>(x), static_cast<float>(y));
+	}
 	if (!IsStopping()) {
 		return true;
 	}
@@ -733,6 +1247,10 @@ bool Game_Character::Jump(int x, int y) {
 }
 
 int Game_Character::GetDistanceXfromCharacter(const Game_Character& target) const {
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		float sx = Game_Map::RoundDxf(real_x - target.real_x);
+		return static_cast<int>(round(sx * SCREEN_TILE_SIZE));
+	}
 	int sx = GetX() - target.GetX();
 	if (Game_Map::LoopHorizontal()) {
 		if (std::abs(sx) > Game_Map::GetTilesX() / 2) {
@@ -746,6 +1264,10 @@ int Game_Character::GetDistanceXfromCharacter(const Game_Character& target) cons
 }
 
 int Game_Character::GetDistanceYfromCharacter(const Game_Character& target) const {
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		float sy = Game_Map::RoundDyf(real_y - target.real_y);
+		return static_cast<int>(round(sy * SCREEN_TILE_SIZE));
+	}
 	int sy = GetY() - target.GetY();
 	if (Game_Map::LoopVertical()) {
 		if (std::abs(sy) > Game_Map::GetTilesY() / 2) {
@@ -1091,6 +1613,9 @@ bool Game_Character::CalculateMoveRoute(const CalculateMoveRouteArgs& args) {
 }
 
 int Game_Character::GetSpriteX() const {
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		return static_cast<int>(round(real_x * SCREEN_TILE_SIZE));
+	}
 	int x = GetX() * SCREEN_TILE_SIZE;
 
 	if (IsMoving()) {
@@ -1107,6 +1632,9 @@ int Game_Character::GetSpriteX() const {
 }
 
 int Game_Character::GetSpriteY() const {
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		return static_cast<int>(round(real_y * SCREEN_TILE_SIZE));
+	}
 	int y = GetY() * SCREEN_TILE_SIZE;
 
 	if (IsMoving()) {

@@ -66,6 +66,8 @@ Game_Vehicle::Game_Vehicle(Type type)
 			SetMoveSpeed(lcf::rpg::EventPage::MoveSpeed_double);
 			break;
 	}
+	real_x = static_cast<float>(GetX());
+	real_y = static_cast<float>(GetY());
 }
 
 void Game_Vehicle::SetSaveData(lcf::rpg::SaveVehicleLocation save) {
@@ -76,6 +78,10 @@ void Game_Vehicle::SetSaveData(lcf::rpg::SaveVehicleLocation save) {
 	data()->vehicle = type;
 
 	SanitizeData(TypeNames[type]);
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		real_x = static_cast<float>(GetX());
+		real_y = static_cast<float>(GetY());
+	}
 }
 
 bool Game_Vehicle::IsInCurrentMap() const {
@@ -129,6 +135,10 @@ void Game_Vehicle::SyncWithRider(const Game_Character* rider) {
 	SetDirection(rider->GetDirection());
 	SetFacing(rider->GetFacing());
 	SetRemainingStep(rider->GetRemainingStep());
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		real_x = rider->real_x;
+		real_y = rider->real_y;
+	}
 
 	// RPG_RT doesn't copy jumping chunks
 
@@ -148,6 +158,9 @@ int Game_Vehicle::GetAltitude() const {
 }
 
 int Game_Vehicle::GetScreenY(bool apply_jump) const {
+	if (Player::game_config.allow_pixel_movement.Get() && !apply_jump) {
+		return Game_Character::GetScreenY(apply_jump);
+	}
 	return Game_Character::GetScreenY(apply_jump) - GetAltitude();
 }
 
