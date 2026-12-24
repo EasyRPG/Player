@@ -70,6 +70,11 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 			new_game.Set(arg.ArgIsOn());
 			continue;
 		}
+		if (cp.ParseNext(arg, 0, {"--pixel-movement", "--no-pixel-movement"})) {
+			allow_pixel_movement.Set(arg.ArgIsOn());
+			patch_override = true;
+			continue;
+		}
 		if (cp.ParseNext(arg, 1, "--engine")) {
 			if (arg.NumValues() > 0) {
 				const auto& v = arg.Value(0);
@@ -99,6 +104,7 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 			patch_direct_menu.Lock(0);
 			patch_better_aep.Lock(0);
 			patch_powermode.Lock(0);
+			allow_pixel_movement.Lock(false);
 
 			RuntimePatches::LockPatchesAsDiabled();
 			patch_override = true;
@@ -273,6 +279,10 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 		patch_override = true;
 	}
 
+	if (allow_pixel_movement.FromIni(ini)) {
+		patch_override = true;
+	}
+
 	if (RuntimePatches::ParseFromIni(ini)) {
 		patch_override = true;
 	}
@@ -295,6 +305,7 @@ void Game_ConfigGame::PrintActivePatches() {
 	add_bool(patch_key_patch);
 	add_bool(patch_rpg2k3_commands);
 	add_bool(patch_powermode);
+	add_bool(allow_pixel_movement);
 
 	auto add_int = [&](auto& patch) {
 		if (patch.Get() > 0) {
