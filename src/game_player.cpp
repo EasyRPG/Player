@@ -818,6 +818,9 @@ bool Game_Player::GetOnVehicle() {
 		data()->preboard_move_speed = GetMoveSpeed();
 
 		if (Player::game_config.allow_pixel_movement.Get()) {
+			data()->vehicle = vehicle->GetVehicleType();
+			data()->preboard_move_speed = GetMoveSpeed();
+
 			real_x = vehicle->real_x;
 			real_y = vehicle->real_y;
 			SetX(Game_Map::RoundX(static_cast<int>(round(real_x))));
@@ -835,6 +838,9 @@ bool Game_Player::GetOnVehicle() {
 			Move(GetDirection());
 			// FIXME: RPG_RT resets through to move_route_through || not visible?
 			ResetThrough();
+
+			data()->vehicle = vehicle->GetVehicleType();
+			data()->preboard_move_speed = GetMoveSpeed();
 			data()->boarding = true;
 		}
 	}
