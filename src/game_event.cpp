@@ -46,16 +46,12 @@ Game_Event::Game_Event(int map_id, const lcf::rpg::Event* event) :
 	SetX(event->x);
 	SetY(event->y);
 
-	//if (true) {
-	if (Player::game_config.allow_pixel_movement.Get()) { //TODO - PIXELMOVE
-		real_x = (float)GetX();
-		real_y = (float)GetY();
-		//Output::Warning("Event Pos = {}x{}", real_x, real_y);
-	} // END - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		real_x = static_cast<float>(GetX());
+		real_y = static_cast<float>(GetY());
+	}
 
 	RefreshPage();
-
-	Output::Debug("event[{}].name: {}", data()->ID, GetSpriteName()); //TODO - PIXELMOVE
 }
 
 void Game_Event::SanitizeData() {
@@ -66,8 +62,7 @@ void Game_Event::SanitizeData() {
 	}
 }
 
-void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save)
-{
+void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save) {
 	// 2k Savegames have 0 for the mapid for compatibility with RPG_RT.
 	auto map_id = GetMapId();
 	*data() = std::move(save);
@@ -103,12 +98,10 @@ void Game_Event::SetSaveData(lcf::rpg::SaveMapEvent save)
 			interpreter->SetState(state);
 		}
 	}
-
-	//if (true) {
-	if (Player::game_config.allow_pixel_movement.Get()) { // TODO - PIXELMOVE
-		real_x = (float)GetX();
-		real_y = (float)GetY();
-	} // END - PIXELMOVE
+	if (Player::game_config.allow_pixel_movement.Get()) {
+		real_x = static_cast<float>(GetX());
+		real_y = static_cast<float>(GetY());
+	}
 }
 
 lcf::rpg::SaveMapEvent Game_Event::GetSaveData() const {
@@ -332,6 +325,7 @@ std::optional<lcf::rpg::EventPage::Trigger> Game_Event::GetTrigger() const {
 	return std::nullopt;
 }
 
+
 bool Game_Event::ScheduleForegroundExecution(bool by_decision_key, bool face_player) {
 	// RPG_RT always resets this everytime this function is called, whether successful or not
 	data()->triggered_by_decision_key = by_decision_key;
@@ -487,6 +481,8 @@ void Game_Event::MoveTypeRandom() {
 		return;
 	}
 
+	Move(GetDirection());
+
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		c2v target = c2V(
 			round(real_x + GetDxFromDirection(GetDirection())),
@@ -526,6 +522,8 @@ void Game_Event::MoveTypeCycle(int default_dir) {
 	if (move_dir != reverse_dir) {
 		move_dir = default_dir;
 	}
+
+	Move(move_dir);
 
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		SetDirection(move_dir);
@@ -592,7 +590,7 @@ void Game_Event::MoveTypeTowardsOrAwayPlayer(bool towards) {
 	if (Player::game_config.allow_pixel_movement.Get()) {
 		int dir = 0;
 		int draw = 0;
-		c2v target;
+		c2v target = { 0.0f, 0.0f };
 		if (!in_sight) {
 			dir = Rand::GetRandomNumber(0, 3);
 		} else {
@@ -713,3 +711,4 @@ const lcf::rpg::EventPage* Game_Event::GetPage(int page) const {
 const lcf::rpg::EventPage *Game_Event::GetActivePage() const {
 	return page;
 }
+

@@ -102,7 +102,9 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 			patch_rpg2k3_commands.Lock(false);
 			patch_anti_lag_switch.Lock(0);
 			patch_direct_menu.Lock(0);
+			patch_better_aep.Lock(0);
 			patch_powermode.Lock(0);
+			allow_pixel_movement.Lock(false);
 
 			RuntimePatches::LockPatchesAsDiabled();
 			patch_override = true;
@@ -168,6 +170,18 @@ void Game_ConfigGame::LoadFromArgs(CmdlineParser& cp) {
 
 			if (arg.ArgIsOff()) {
 				patch_direct_menu.Set(0);
+				patch_override = true;
+			}
+			continue;
+		}
+		if (cp.ParseNext(arg, 1, {"--patch-better-aep", "--no-patch-better-aep"})) {
+			if (arg.ArgIsOn() && arg.ParseValue(0, li_value)) {
+				patch_better_aep.Set(li_value);
+				patch_override = true;
+			}
+
+			if (arg.ArgIsOff()) {
+				patch_better_aep.Set(0);
 				patch_override = true;
 			}
 			continue;
@@ -257,11 +271,15 @@ void Game_ConfigGame::LoadFromStream(Filesystem_Stream::InputStream& is) {
 		patch_override = true;
 	}
 
-	if (allow_pixel_movement.FromIni(ini)) {
+	if (patch_better_aep.FromIni(ini)) {
 		patch_override = true;
 	}
 
 	if (patch_powermode.FromIni(ini)) {
+		patch_override = true;
+	}
+
+	if (allow_pixel_movement.FromIni(ini)) {
 		patch_override = true;
 	}
 
@@ -286,6 +304,8 @@ void Game_ConfigGame::PrintActivePatches() {
 	add_bool(patch_unlock_pics);
 	add_bool(patch_key_patch);
 	add_bool(patch_rpg2k3_commands);
+	add_bool(patch_powermode);
+	add_bool(allow_pixel_movement);
 
 	auto add_int = [&](auto& patch) {
 		if (patch.Get() > 0) {
@@ -296,6 +316,7 @@ void Game_ConfigGame::PrintActivePatches() {
 	add_int(patch_maniac);
 	add_int(patch_anti_lag_switch);
 	add_int(patch_direct_menu);
+	add_int(patch_better_aep);
 
 	RuntimePatches::DetermineActivePatches(patches);
 

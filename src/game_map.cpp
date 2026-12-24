@@ -68,6 +68,7 @@ namespace {
 	lcf::rpg::SavePanorama panorama;
 
 	bool need_refresh;
+	bool need_delayed_refresh = false;
 
 	int animation_type;
 	bool animation_fast;
@@ -106,9 +107,6 @@ void Game_Map::OnContinueFromBattle() {
 static Game_Map::Parallax::Params GetParallaxParams();
 
 void Game_Map::Init() {
-	screen_width = (Player::screen_width / 16) * SCREEN_TILE_SIZE;
-	screen_height = (Player::screen_height / 16) * SCREEN_TILE_SIZE;
-
 	Dispose();
 
 	map_info = {};
@@ -147,8 +145,6 @@ void Game_Map::Quit() {
 	common_events.clear();
 	interpreter.reset();
 	map_cache.reset();
-
-	vehicles.clear();
 }
 
 int Game_Map::GetMapSaveCount() {
@@ -159,9 +155,6 @@ int Game_Map::GetMapSaveCount() {
 
 void Game_Map::Setup(std::unique_ptr<lcf::rpg::Map> map_in) {
 	Dispose();
-
-	screen_width = (Player::screen_width / 16) * SCREEN_TILE_SIZE;
-	screen_height = (Player::screen_height / 16) * SCREEN_TILE_SIZE;
 
 	map = std::move(map_in);
 
@@ -288,7 +281,7 @@ void Game_Map::SetupFromSave(
 			if (is_cloned_evt && CloneMapEvent(
 				save_ev.easyrpg_clone_map_id, save_ev.easyrpg_clone_event_id,
 				save_ev.position_x, save_ev.position_y,
-				save_ev.ID, "")) { // FIXME: Customized event names for saved events aren't part of liblcf/SaveMapEvent at the moment & thus cannot be restored
+				save_ev.ID, save_ev.easyrpg_clone_event_name)) {
 				if (auto new_event = GetEvent(save_ev.ID); new_event != nullptr) {
 					new_event->SetSaveData(save_ev);
 				}
@@ -339,40 +332,39 @@ void Game_Map::SetupFromSave(
 std::unique_ptr<lcf::rpg::Map> Game_Map::LoadMapFile(int map_id) {
 	std::unique_ptr<lcf::rpg::Map> map;
 
-	// Try loading EasyRPG map files first, then fallback to normal RPG Maker
+	// Attempt to load either the EasyRPG map file or the RPG Maker map file first, depending on config.
+	// If it fails, try the other one.
 	// FIXME: Assert map was cached for async platforms
-	std::string map_name = Game_Map::ConstructMapName(map_id, true);
+	bool map_is_easyrpg_file = Player::player_config.prefer_easyrpg_map_files.Get();
+	std::string map_name = Game_Map::ConstructMapName(map_id, map_is_easyrpg_file);
 	std::string map_file = FileFinder::Game().FindFile(map_name);
 	if (map_file.empty()) {
-		map_name = Game_Map::ConstructMapName(map_id, false);
+		map_is_easyrpg_file = !map_is_easyrpg_file;
+		map_name = Game_Map::ConstructMapName(map_id, map_is_easyrpg_file);
 		map_file = FileFinder::Game().FindFile(map_name);
 
 		if (map_file.empty()) {
 			Output::Error("Loading of Map {} failed.\nThe map was not found.", map_name);
 			return nullptr;
 		}
+	}
 
-		auto map_stream = FileFinder::Game().OpenInputStream(map_file);
-		if (!map_stream) {
-			Output::Error("Loading of Map {} failed.\nMap not readable.", map_name);
-			return nullptr;
-		}
+	auto map_stream = FileFinder::Game().OpenInputStream(map_file);
+	if (!map_stream) {
+		Output::Error("Loading of Map {} failed.\nMap not readable.", map_name);
+		return nullptr;
+	}
 
+	if (map_is_easyrpg_file) {
+		map = lcf::LMU_Reader::LoadXml(map_stream);
+	} else {
 		map = lcf::LMU_Reader::Load(map_stream, Player::encoding);
-
 		if (Input::IsRecording()) {
 			map_stream.clear();
 			map_stream.seekg(0);
 			Input::AddRecordingData(Input::RecordingData::Hash,
-						   fmt::format("map{:04} {:#08x}", map_id, Utils::CRC32(map_stream)));
+							fmt::format("map{:04} {:#08x}", map_id, Utils::CRC32(map_stream)));
 		}
-	} else {
-		auto map_stream = FileFinder::Game().OpenInputStream(map_file);
-		if (!map_stream) {
-			Output::Error("Loading of Map {} failed.\nMap not readable.", map_name);
-			return nullptr;
-		}
-		map = lcf::LMU_Reader::LoadXml(map_stream);
 	}
 
 	Output::Debug("Loaded Map {}", map_name);
@@ -392,6 +384,22 @@ void Game_Map::SetupCommon() {
 		TranslateMapMessages(GetMapId(), *map);
 	}
 	SetNeedRefresh(true);
+
+	// Sanitize invalid tiles by mapping them to the first tile of the layer.
+	// RPG_RT will read out of bounds here:
+	// The memory layout is lower_layer followed directly by upper_layer which
+	// is the reason why it is possible (by manually editing the map) to get
+	// lower layer tiles rendered on the upper layer (not implemented)
+	for (auto& tile: map->lower_layer) {
+		if (tile < 0 || tile >= BLOCK_E_END) {
+			tile = BLOCK_E;
+		}
+	}
+	for (auto& tile: map->upper_layer) {
+		if (tile < BLOCK_F || tile >= BLOCK_F_END) {
+			tile = BLOCK_F;
+		}
+	}
 
 	PrintPathToMap();
 
@@ -569,6 +577,7 @@ void Game_Map::TranslateMapMessages(int mapId, lcf::rpg::Map& map) {
 	Player::translation.RewriteMapMessages(ss.str(), map);
 }
 
+
 void Game_Map::UpdateUnderlyingEventReferences() {
 	// Update references because modifying the vector can reallocate
 	size_t idx = 0;
@@ -589,7 +598,11 @@ const lcf::rpg::Event* Game_Map::FindEventById(const std::vector<lcf::rpg::Event
 }
 
 int Game_Map::GetNextAvailableEventId() {
-	return map->events.back().ID + 1;
+	if (map->events.empty()) {
+		return 1;
+	} else {
+		return map->events.back().ID + 1;
+	}
 }
 
 void Game_Map::PrepareSave(lcf::rpg::Save& save) {
@@ -658,6 +671,7 @@ void Game_Map::Refresh() {
 	}
 
 	need_refresh = false;
+	need_delayed_refresh = false;
 }
 
 Game_Interpreter_Map& Game_Map::GetInterpreter() {
@@ -756,12 +770,12 @@ static bool WouldCollide(const Game_Character& self, const Game_Character& other
 	return false;
 }
 
-bool Game_Map::WouldCollideWithCharacter(const Game_Character& self, const Game_Character& other, bool self_conflict) { // TODO - PIXELMOVE
+bool Game_Map::WouldCollideWithCharacter(const Game_Character& self, const Game_Character& other, bool self_conflict) {
 	if (&self == &other) {
 		return false;
 	}
 	return WouldCollide(self, other, self_conflict);
-} // END - PIXELMOVE
+}
 
 template <typename T>
 static void MakeWayUpdate(T& other) {
@@ -810,8 +824,7 @@ static Game_Vehicle::Type GetCollisionVehicleType(const Game_Character* ch) {
 		if (ch->GetType() == Game_Character::Vehicle) {
 			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Vehicle*>(ch)->GetVehicleType());
 		}
-		// ADDED: Check if the character is the player and if they are in a vehicle.
-		if (ch->GetType() == Game_Character::Player) {
+		if (Player::game_config.allow_pixel_movement.Get() && ch->GetType() == Game_Character::Player) {
 			return static_cast<Game_Vehicle::Type>(static_cast<const Game_Player*>(ch)->GetVehicleType());
 		}
 	}
@@ -965,6 +978,7 @@ bool Game_Map::MakeWay(const Game_Character& self,
 		self, from_x, from_y, to_x, to_y, true, {}, true
 		);
 }
+
 
 bool Game_Map::CanLandAirship(int x, int y) {
 	if (!Game_Map::IsValid(x, y)) return false;
@@ -1126,26 +1140,22 @@ bool Game_Map::IsPassableTile(
 
 	if (check_map_geometry) {
 		int tile_index = x + y * GetTilesX();
-		// --- MODIFIED BLOCK START ---
-		int tile_raw_id = map->upper_layer[tile_index];
-		{
-			int tile_id = tile_raw_id - BLOCK_F;
-			tile_id = map_info.upper_tiles[tile_id];
+		int tile_id = map->upper_layer[tile_index] - BLOCK_F;
+		tile_id = map_info.upper_tiles[tile_id];
 
-			if (vehicle_type == Game_Vehicle::Boat || vehicle_type == Game_Vehicle::Ship) {
-				if ((passages_up[tile_id] & Passable::Above) == 0)
-					return false;
-				if ((passages_up[tile_id] & bit) == 0)
-					return false;
-				return true;
-			}
-
-			if ((passages_up[tile_id] & bit) == 0)
-				return false;
-
+		if (vehicle_type == Game_Vehicle::Boat || vehicle_type == Game_Vehicle::Ship) {
 			if ((passages_up[tile_id] & Passable::Above) == 0)
-				return true;
+				return false;
+			if (Player::game_config.allow_pixel_movement.Get() && (passages_up[tile_id] & bit) == 0)
+				return false;
+			return true;
 		}
+
+		if ((passages_up[tile_id] & bit) == 0)
+			return false;
+
+		if ((passages_up[tile_id] & Passable::Above) == 0)
+			return true;
 
 		return IsPassableLowerTile(bit, tile_index);
 	} else {
@@ -1406,6 +1416,7 @@ void Game_Map::UpdateProcessedFlags(bool is_preupdate) {
 	}
 }
 
+
 bool Game_Map::UpdateCommonEvents(MapUpdateAsyncContext& actx) {
 	int resume_ce = actx.GetParallelCommonEvent();
 
@@ -1623,15 +1634,6 @@ int Game_Map::GetOriginalEncounterSteps() {
 
 int Game_Map::GetEncounterSteps() {
 	return map_info.encounter_steps;
-}
-
-int Game_Map::GetMoveDirection(int dir) {
-	if (dir == 0) return 0;
-	return dir;
-}
-
-int Game_Map::GetGraphicDirection(int d) {
-	return d;
 }
 
 void Game_Map::SetEncounterSteps(int step) {
@@ -1878,16 +1880,16 @@ void Game_Map::SetNeedRefresh(bool refresh) {
 }
 
 void Game_Map::SetNeedRefreshForSwitchChange(int switch_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
-	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
+	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
 		SetNeedRefresh(true);
 }
 
 void Game_Map::SetNeedRefreshForVarChange(int var_id) {
-	if (need_refresh)
+	if (need_refresh || !map_cache)
 		return;
-	if (map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
+	if (need_delayed_refresh || map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
 		SetNeedRefresh(true);
 }
 
@@ -1901,6 +1903,16 @@ void Game_Map::SetNeedRefreshForVarChange(std::initializer_list<int> var_ids) {
 	for (auto var_id: var_ids) {
 		SetNeedRefreshForVarChange(var_id);
 	}
+}
+
+void Game_Map::SetNeedDelayedRefreshForSwitchChange(int switch_id) {
+	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::SwitchSet>(switch_id))
+		need_delayed_refresh = true;
+}
+
+void Game_Map::SetNeedDelayedRefreshForVarChange(int var_id) {
+	if (map_cache && map_cache->GetNeedRefresh<Caching::ObservedVarOps::VarSet>(var_id))
+		need_delayed_refresh = true;
 }
 
 std::vector<unsigned char>& Game_Map::GetPassagesDown() {
@@ -2395,32 +2407,4 @@ void Game_Map::Parallax::ChangeBG(const Params& params) {
 void Game_Map::Parallax::ClearChangedBG() {
 	Params params {}; // default Param indicates no override
 	ChangeBG(params);
-}
-
-int Game_Map::GetTileID(int x, int y, int layer) {
-	int tile_index = x + y * GetTilesX();
-	int tile_raw_id = map->lower_layer[tile_index];
-	int tile_id = 0;
-
-	if (tile_raw_id >= BLOCK_E) {
-		tile_id = tile_raw_id - BLOCK_E;
-		tile_id = map_info.lower_tiles[tile_id] + BLOCK_E_INDEX;
-	} else if (tile_raw_id >= BLOCK_D) {
-		/*tile_id = (tile_raw_id - BLOCK_D) / BLOCK_D_STRIDE + BLOCK_D_INDEX;
-		int autotile_id = (tile_raw_id - BLOCK_D) % BLOCK_D_STRIDE;
-		Output::Debug(" {} {} {}", tile_id, autotile_id, tile_raw_id);*/
-		//return tile_id;
-		/*if (((Passable::Wall) != 0) && (
-			(autotile_id >= 20 && autotile_id <= 23) ||
-			(autotile_id >= 33 && autotile_id <= 37) ||
-			autotile_id == 42 || autotile_id == 43 ||
-			autotile_id == 45 || autotile_id == 46))
-			return autotile_id;*/
-	} else if (tile_raw_id >= BLOCK_C) {
-		tile_id = (tile_raw_id - BLOCK_C) / BLOCK_C_STRIDE + BLOCK_C_INDEX;
-	} else if (map->lower_layer[tile_index] < BLOCK_C) {
-		tile_id = tile_raw_id / BLOCK_B_STRIDE;
-	}
-
-	return tile_id;
 }

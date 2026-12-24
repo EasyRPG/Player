@@ -37,23 +37,22 @@
 class Game_Character {
 public:
 
-	//TODO - PIXELMOVE
 	float real_x = 0.0f;
 	float real_y = 0.0f;
 
 	float target_x = 0.0f;
 	float target_y = 0.0f;
 	c2v move_direction = { 0.0f, 0.0f };
-	bool forced_skip = false; //When a movement is not skippable, but it is forced to be skiped.
+	bool forced_skip = false;
 	bool is_moving_toward_target = false;
 	bool is_move_toward_target_skippable = false;
 	bool moved_this_frame = false;
 	float last_move_distance = 0.0f;
 
+	static constexpr float Epsilon = 1.0f / (256.0f * 256.0f);
+
 	bool MoveVector(c2v vector);
 	bool MoveVector(float vx, float vy);
-	float GetCustomZoom() const { return custom_zoom; }
-	void SetCustomZoom(float z) { custom_zoom = z; }
 
 	float GetRealX() const;
 	float GetRealY() const;
@@ -63,8 +62,6 @@ public:
 	bool UpdateMoveTowardTarget();
 
 	float GetStepSize() const;
-
-	// END - PIXELMOVE
 
 	using AnimType = lcf::rpg::EventPage::AnimType;
 
@@ -524,6 +521,8 @@ public:
 
 	/**
 	 * @return Y position where jump began.
+	 *
+	 * @param y y position where jump began
 	 */
 	int GetBeginJumpY() const;
 
@@ -943,8 +942,6 @@ public:
 		UpLeft
 	};
 
-	float Epsilon = pow(256, -2); //TODO - PIXELMOVE
-
 	static bool IsDirectionDiagonal(int d);
 
 	/** Reverses a direction, ex: ReverseDir(Up) == Down. */
@@ -955,9 +952,6 @@ public:
 
 	static constexpr int GetDxFromDirection(int dir);
 	static constexpr int GetDyFromDirection(int dir);
-
-	/** Wait time for DOOM mode */
-	int doomWait = 0;
 
 protected:
 	explicit Game_Character(Type type, lcf::rpg::SaveMapEventBase* d);
@@ -979,7 +973,6 @@ protected:
 	void UpdateFlash();
 	bool BeginMoveRouteJump(int32_t& current_index, const lcf::rpg::MoveRoute& current_route);
 
-	// For pixel-perfect jumping
 	float jump_start_real_x = 0.0f;
 	float jump_start_real_y = 0.0f;
 	float jump_end_real_x = 0.0f;
@@ -989,8 +982,6 @@ protected:
 	const lcf::rpg::SaveMapEventBase* data() const;
 
 	int original_move_frequency = 2;
-
-	float custom_zoom = 1.0f; // Default is 100%
 	// contains if any movement (<= step_forward) of a forced move route was successful
 
 	Type _type = {};
@@ -1037,11 +1028,17 @@ inline Game_Character::Type Game_Character::GetType() const {
 	return _type;
 }
 
-//TODO - PIXELMOVE
-inline float Game_Character::GetStepSize() const {
-	return (float)(1 << (1 + GetMoveSpeed())) / 256.0; // SCREEN_TILE_SIZE == 265
+inline float Game_Character::GetRealX() const {
+	return real_x;
 }
-//END - PIXELMOVE
+
+inline float Game_Character::GetRealY() const {
+	return real_y;
+}
+
+inline float Game_Character::GetStepSize() const {
+	return static_cast<float>(1 << (1 + GetMoveSpeed())) / 256.0f;
+}
 
 inline int Game_Character::GetX() const {
 	return data()->position_x;
