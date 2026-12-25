@@ -90,6 +90,15 @@ public:
 	void OnPartyChanged(Game_Actor* actor, bool add) override;
 	void OnEventHpChanged(Game_Battler* battler, int hp) override;
 
+	/**
+	 * Shows a text over a battler, looks the same as damage (DynRPG damagePopup).
+	 *
+	 * @param battler battler to show the text for
+	 * @param color font color of the system graphic
+	 * @param text text or number to show
+	 */
+	void ShowBattlerPopup(Game_Battler* battler, int color, std::string_view text);
+
 protected:
 	void Start2();
 	void InitAtbGauge(Game_Battler& battler, int preempt_atb, int ambush_atb);
