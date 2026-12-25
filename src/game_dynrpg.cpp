@@ -42,6 +42,7 @@
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
 #include "dynrpg_params.h"
+#include "dynrpg_minimap.h"
 
 
 enum DynRpg_ParseMode {
@@ -245,6 +246,7 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV1>(true);
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
+		AddPlugin<DynRpg::MinimapPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
 	}
 
