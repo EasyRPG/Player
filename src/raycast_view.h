@@ -41,9 +41,10 @@ public:
 
 	static constexpr int kDefaultFovDeg = 90;
 
-	enum class CameraMode {
-		FollowPlayer,
-		Manual
+	enum class TargetMode {
+		Player,
+		Point,
+		None
 	};
 
 	enum class WrapMode {
@@ -79,6 +80,30 @@ public:
 		bool has_height = false;
 	};
 
+	struct TileAngleVariant {
+		bool defined = false;
+		bool visible = true;
+		int tile = -1;
+		float z = 0.0f;
+		bool has_z = false;
+		bool z_relative = true;
+		bool has_z_relative = false;
+		float height = 1.0f;
+		bool has_height = false;
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		float shift_x = 0.0f;
+		float shift_y = 0.0f;
+		bool has_shift = false;
+		float depth_bias = 0.0f;
+		bool has_depth_bias = false;
+		bool square_tile = true;
+		bool has_square_tile = false;
+		bool flip_x = false;
+		bool flip_y = false;
+		uint8_t opacity = 255;
+	};
+
 	struct UpperTileRule {
 		UpperTileMode mode = UpperTileMode::Auto;
 		float z = 0.0f;
@@ -92,6 +117,10 @@ public:
 		bool repeat = false;
 		uint8_t face_mask = 0x0F;
 		bool has_height = false;
+		std::vector<TileAngleVariant> angle_variants;
+		float angle_offset_deg = 0.0f;
+		bool angle_relative_to_cam = false;
+		bool has_any_shift = false;
 	};
 
 	struct HeightOverride {
@@ -152,15 +181,14 @@ public:
 	void SetSkyHeight(float height);
 
 	void SetFov(int fov_deg);
-	void SetThirdPerson(bool enabled);
+	void SetPlayerVisible(bool visible);
+	void SetPlayerHeight(float height);
 	void SetFreeFacing(bool enabled);
-	void SetCameraOrbit(float angle_deg);
-	void OrbitCameraBy(float delta_deg);
 
-	// Camera & projection controls (prep for Mode 7 scripting)
-	void SetCameraMode(CameraMode mode);
-	void SetCameraFlying(bool flying);
-	bool IsCameraFlying() const { return camera_mode == CameraMode::Manual; }
+	// Target & camera controls
+	void SetTargetMode(TargetMode mode);
+	TargetMode GetTargetMode() const { return target_mode; }
+	void SetTargetPosition(float x, float y, float z, bool z_relative = true);
 	void SetCameraPosition(float x, float y, float z, bool z_relative = false);
 	void SetCameraAngle(float angle_deg);
 	void RotateCameraTo(float angle_deg);
@@ -168,16 +196,12 @@ public:
 	void MoveCameraForward(float dist);
 	void MoveCamera(float dist, float angle_deg);
 	void SetCameraPitch(float pitch_deg);
-	void SetCameraDistance(float dist);
-	void SetRotationalOffset(float dist);
-	void ClearRotationalOffset();
 	void SetHorizonOffset(float offset_px);
 	void SetHorizonScanline(int y); // -1 = auto (at vanishing point), >= 0 = explicit horscan cutoff
 	void SetFocalScale(float scale_x, float scale_y);
 	void SetSpriteScale(float scale_x, float scale_y);
 	void SetCameraGlobalSpriteOffset(float off_x, float off_y);
 	void SetMaxRayDistance(float dist);
-	void SetMode7Projection(float space_z, float horizon, int horscan, float scale_x, float scale_y, float rot_off);
 
 	// Lighting & atmosphere
 	void SetSideShade(float factor); // [0..1]; 1.0 = unshaded, 0.75 = classic dungeon shade
@@ -215,7 +239,7 @@ public:
 	void ClearBoundaryHeight();
 	void ClearBoundaryTexture();
 
-	// Non-destructive lower-layer tile swap (prep for Mode 7 swap_tile)
+	// Non-destructive lower-layer tile swap
 	void SwapTile(int old_lower_idx, int new_lower_idx);
 	void ClearTileSwaps();
 
@@ -236,7 +260,7 @@ public:
 	void SetEventSpriteOverride(int event_id, SpriteOverride ov);
 	void RemoveEventSpriteOverride(int event_id);
 
-	// Reset all dynamic overrides/config (prep for Mode 7 unload)
+	// Reset all dynamic overrides/config
 	void ResetConfig();
 
 	void MarkCellsDirty() { cells_dirty = true; }
@@ -373,10 +397,38 @@ private:
 		int src_h = 0;
 		bool square_tile = false;
 		bool is_tile = false;
+		bool flip_x = false;
+		bool flip_y = false;
 	};
 
 	struct ElevBillboard : Billboard {
 		float depth = 0.0f;
+	};
+
+	struct CompositeAngleVariant {
+		bool defined = false;
+		bool visible = true;
+		int cols = 0;
+		int rows = 0;
+		std::vector<int> tiles;
+		BitmapRef texture;
+		float z = 0.0f;
+		bool has_z = false;
+		bool z_relative = true;
+		bool has_z_relative = false;
+		float height = 1.0f;
+		bool has_height = false;
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		float shift_x = 0.0f;
+		float shift_y = 0.0f;
+		bool has_shift = false;
+		float depth_bias = 0.0f;
+		bool has_depth_bias = false;
+		bool flip_x = false;
+		bool flip_y = false;
+		int rotate_deg = 0;
+		uint8_t opacity = 255;
 	};
 
 	struct CompositeRule {
@@ -392,6 +444,15 @@ private:
 		bool anchor_bottom = true;
 		BitmapRef texture;
 		bool has_height = false;
+		std::vector<CompositeAngleVariant> angle_variants;
+		float angle_offset_deg = 0.0f;
+		bool angle_relative_to_cam = false;
+		bool flip_x = false;
+		bool flip_y = false;
+		int rotate_deg = 0;
+		float scale_x = 1.0f;
+		float scale_y = 1.0f;
+		uint8_t opacity = 255;
 	};
 
 	struct CompositeInstance {
@@ -448,7 +509,6 @@ private:
 	bool IsLoopHorizontal() const;
 	bool IsLoopVertical() const;
 	float ComputeCameraZ() const;
-	float ComputeEffectivePullback() const;
 	float ComputeHorizonY(int screen_h) const;
 	float ComputeThirdPersonOffset(float origin_x, float origin_y, float angle, float max_dist) const;
 	float ComputeEffectivePlaneLen() const;
@@ -470,11 +530,14 @@ private:
 	const CachedTile* GetTileTexture(Scene_Map& scene, int x, int y, int layer);
 	const CachedTile* GetChipsetLowerTexture(int lower_idx);
 	const CachedTile* GetChipsetUpperTexture(int upper_idx);
+	BitmapRef StitchCompositeBitmap(const std::vector<int>& tiles, int cols, int rows, int rotate_deg);
 	BitmapRef GetCompositeTexture(size_t rule_idx);
+	BitmapRef GetCompositeAngleTexture(size_t rule_idx, int angle_idx);
 	BitmapRef LoadAssetBitmap(const std::string& path, const char* default_folder, bool transparent);
 	BitmapRef GetBackgroundBitmap(bool& out_is_map_parallax);
 	bool ResolveSpriteOverride(const SpriteOverride& ov, int facing, int anim_frame, uint32_t frames, ResolvedSprite& out);
 	const SpriteOverride* FindEventSpriteOverride(int event_id) const;
+	int SelectViewAngleIndex(float world_x, float world_y, float offset_deg, bool relative_to_cam, int num_angles) const;
 
 	void PushColumnSpan(int x, float depth, int y_top, int y_bottom);
 	void QueryColumnClip(int x, float depth, int screen_h, int floor_clip_top, int& out_top, int& out_bottom) const;
@@ -508,22 +571,38 @@ private:
 	int sky_mode = kSkyModeFlat;
 	float sky_height = 4.0f;
 	float fov_rad = 0.0f;
-	bool third_person = false;
+	bool player_visible = false;
 	bool free_facing = false;
-	float orbit_angle_rad = 0.0f;
-	float third_person_dist = 1.75f;
-	bool has_rot_offset = false;
-	float rot_offset = 0.0f;
-	float third_person_cam_offset = 0.0f;
 
-	CameraMode camera_mode = CameraMode::FollowPlayer;
+	TargetMode target_mode = TargetMode::Player;
 	WrapMode wrap_mode = WrapMode::Auto;
 	UpperTileMode default_upper_mode = UpperTileMode::Auto;
-	float manual_x = 0.0f;
-	float manual_y = 0.0f;
-	float manual_z = 0.5f;
-	float manual_angle_rad = 0.0f;
-	bool manual_z_relative = false;
+
+	// target_mode == TargetMode::Player: local offset (x=right, y=forward, z=up)
+	float follow_off_x = 0.0f;
+	float follow_off_y = 0.0f;
+	float follow_off_z = 0.5f;
+	bool follow_z_relative = true;
+	float follow_yaw_rad = 0.0f;
+
+	// target_mode == TargetMode::Point: world pivot + local camera offset
+	float point_x = 0.0f;
+	float point_y = 0.0f;
+	float point_z = 0.0f;
+	bool point_z_relative = true;
+	float point_yaw_rad = 0.0f;
+	float point_off_x = 0.0f;
+	float point_off_y = -3.0f;
+	float point_off_z = 2.0f;
+	bool point_cam_z_relative = true;
+
+	// target_mode == TargetMode::None: free world camera
+	float free_x = 0.0f;
+	float free_y = 0.0f;
+	float free_z = 0.5f;
+	bool free_z_relative = false;
+	float free_yaw_rad = 0.0f;
+
 	float pitch_rad = 0.0f;
 	float horizon_offset_px = 0.0f;
 	int horizon_scanline = -1;
@@ -533,7 +612,6 @@ private:
 	float sprite_scale_y = 1.0f;
 	float global_obj_off_x = 0.0f;
 	float global_obj_off_y = 0.0f;
-	float eye_height = 0.5f;
 	float max_ray_dist = 48.0f;
 
 	// Lighting & fog

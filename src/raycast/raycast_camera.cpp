@@ -164,41 +164,49 @@ float RaycastView::ComputeFocal() const {
 	return ((static_cast<float>(sw) * 0.5f) / base_plane) * focal_scale_y;
 }
 
-float RaycastView::ComputeEffectivePullback() const {
-	if (has_rot_offset) {
-		return rot_offset;
-	}
-	return third_person ? third_person_dist : 0.0f;
-}
-
 float RaycastView::ComputeCameraZ() const {
-	if (camera_mode == CameraMode::Manual) {
+	switch (target_mode) {
+	case TargetMode::None: {
 		float base = 0.0f;
-		if (manual_z_relative) {
+		if (free_z_relative) {
 			if (const CellData* c = GetCell(Raycast::SafeFloor(cam_x), Raycast::SafeFloor(cam_y))) {
 				base = c->floor_h;
 			}
 		}
-		return base + manual_z;
+		return base + free_z;
 	}
-
-	auto& player = *Main_Data::game_player;
-	float base_h = 0.0f;
-	if (const CellData* c = GetCell(player.GetX(), player.GetY())) {
-		base_h = c->floor_h;
-	}
-	float elev_px = static_cast<float>(player.GetJumpHeight());
-	if (player.InAirship()) {
-		if (auto* airship = Game_Map::GetVehicle(Game_Vehicle::Airship)) {
-			elev_px += static_cast<float>(airship->GetAltitude()) * Raycast::kFlightElevationMult;
+	case TargetMode::Point: {
+		float base = 0.0f;
+		if (point_cam_z_relative) {
+			float target_base = 0.0f;
+			if (point_z_relative) {
+				if (const CellData* c = GetCell(Raycast::SafeFloor(point_x), Raycast::SafeFloor(point_y))) {
+					target_base = c->floor_h;
+				}
+			}
+			base = target_base + point_z;
 		}
+		return base + point_off_z;
 	}
-	float z = base_h + eye_height + (elev_px * Raycast::kZScaleFactor) / Raycast::kTileSizeF;
-	const float pull_dist = ComputeEffectivePullback();
-	if (third_person && third_person_cam_offset > 0.0f && pull_dist > 0.0f) {
-		z += Raycast::kThirdPersonCamZBoost * (third_person_cam_offset / pull_dist);
+	case TargetMode::Player:
+	default: {
+		float base = 0.0f;
+		if (follow_z_relative) {
+			auto& player = *Main_Data::game_player;
+			if (const CellData* c = GetCell(player.GetX(), player.GetY())) {
+				base = c->floor_h;
+			}
+			float elev_px = static_cast<float>(player.GetJumpHeight());
+			if (player.InAirship()) {
+				if (auto* airship = Game_Map::GetVehicle(Game_Vehicle::Airship)) {
+					elev_px += static_cast<float>(airship->GetAltitude()) * Raycast::kFlightElevationMult;
+				}
+			}
+			base += (elev_px * Raycast::kZScaleFactor) / Raycast::kTileSizeF;
+		}
+		return base + follow_off_z;
 	}
-	return z;
+	}
 }
 
 float RaycastView::ComputeHorizonY(int screen_h) const {
@@ -272,19 +280,88 @@ void RaycastView::SyncCamera() {
 	const bool loop_v = IsLoopVertical();
 	const float prev_x = cam_x;
 	const float prev_y = cam_y;
-	const float pull_dist = ComputeEffectivePullback();
 	auto& player = *Main_Data::game_player;
 
-	if (camera_mode == CameraMode::Manual) {
-		cam_x = manual_x;
-		cam_y = manual_y;
-		cam_angle = Raycast::NormalizeAngle(manual_angle_rad + orbit_angle_rad);
-		if (pull_dist > 0.0f) {
-			cam_x -= std::cos(cam_angle) * pull_dist;
-			cam_y -= std::sin(cam_angle) * pull_dist;
-			third_person_cam_offset = pull_dist;
+	if (target_mode == TargetMode::Player) {
+		if (move_type == kMoveTypeFree) {
+			UpdateFreeMovement();
 		} else {
-			third_person_cam_offset = 0.0f;
+			const float target_x = player.GetX() + 0.5f;
+			const float target_y = player.GetY() + 0.5f;
+			const float target_angle = Raycast::DirectionToAngle(player.GetDirection());
+			const int wait = player.raycast_wait;
+			if (wait > 0) {
+				const float inv = 1.0f / static_cast<float>(wait);
+				player_x += Raycast::ShortestLinearDelta(player_x, target_x, Game_Map::LoopHorizontal(), map_w) * inv;
+				player_y += Raycast::ShortestLinearDelta(player_y, target_y, Game_Map::LoopVertical(), map_h) * inv;
+				if (Game_Map::LoopHorizontal()) player_x = Raycast::WrapCoord(player_x, map_w);
+				if (Game_Map::LoopVertical()) player_y = Raycast::WrapCoord(player_y, map_h);
+				heading_angle = Raycast::NormalizeAngle(heading_angle + Raycast::ShortestAngleDelta(heading_angle, target_angle) * inv);
+			} else {
+				player_x = target_x;
+				player_y = target_y;
+				heading_angle = target_angle;
+			}
+		}
+
+		cam_angle = Raycast::NormalizeAngle(heading_angle + follow_yaw_rad);
+
+		const int cur_pan_x = player.GetPanX();
+		const int cur_pan_y = player.GetPanY();
+		const bool pan_locked = player.IsPanLocked();
+
+		if (pan_locked) {
+			if (!was_pan_locked) {
+				locked_cam_x = cam_x;
+				locked_cam_y = cam_y;
+			} else {
+				locked_cam_x += static_cast<float>(last_pan_x - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
+				locked_cam_y += static_cast<float>(last_pan_y - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
+			}
+			cam_x = locked_cam_x;
+			cam_y = locked_cam_y;
+		} else {
+			const float pan_off_x = static_cast<float>(Game_Player::GetDefaultPanX() - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
+			const float pan_off_y = static_cast<float>(Game_Player::GetDefaultPanY() - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
+			const float tx = player_x + pan_off_x;
+			const float ty = player_y + pan_off_y;
+
+			const float fwd_x = std::cos(cam_angle);
+			const float fwd_y = std::sin(cam_angle);
+			const float right_x = -fwd_y;
+			const float right_y = fwd_x;
+			const float dx = fwd_x * follow_off_y + right_x * follow_off_x;
+			const float dy = fwd_y * follow_off_y + right_y * follow_off_x;
+			const float off_len = std::hypot(dx, dy);
+
+			if (off_len > 0.001f) {
+				const float pull_angle = std::atan2(-dy, -dx);
+				const float clamped = ComputeThirdPersonOffset(tx, ty, pull_angle, off_len);
+				const float s = clamped / off_len;
+				cam_x = tx + dx * s;
+				cam_y = ty + dy * s;
+			} else {
+				cam_x = tx;
+				cam_y = ty;
+			}
+		}
+
+		was_pan_locked = pan_locked;
+		last_pan_x = cur_pan_x;
+		last_pan_y = cur_pan_y;
+	} else {
+		if (target_mode == TargetMode::Point) {
+			cam_angle = Raycast::NormalizeAngle(point_yaw_rad);
+			const float fwd_x = std::cos(cam_angle);
+			const float fwd_y = std::sin(cam_angle);
+			const float right_x = -fwd_y;
+			const float right_y = fwd_x;
+			cam_x = point_x + fwd_x * point_off_y + right_x * point_off_x;
+			cam_y = point_y + fwd_y * point_off_y + right_y * point_off_x;
+		} else {
+			cam_x = free_x;
+			cam_y = free_y;
+			cam_angle = Raycast::NormalizeAngle(free_yaw_rad);
 		}
 
 		if (move_type == kMoveTypeFree) {
@@ -294,72 +371,12 @@ void RaycastView::SyncCamera() {
 			player_y = static_cast<float>(player.GetSpriteY()) / static_cast<float>(SCREEN_TILE_SIZE) + 0.5f;
 			if (Game_Map::LoopHorizontal()) player_x = Raycast::WrapCoord(player_x, map_w);
 			if (Game_Map::LoopVertical()) player_y = Raycast::WrapCoord(player_y, map_h);
-			heading_angle = manual_angle_rad;
+			heading_angle = cam_angle;
 		}
 
-		if (loop_h) cam_x = Raycast::WrapCoord(cam_x, map_w);
-		else if (map_w > 0) cam_x = Utils::Clamp(cam_x, 0.05f, static_cast<float>(map_w) - 0.05f);
-		if (loop_v) cam_y = Raycast::WrapCoord(cam_y, map_h);
-		else if (map_h > 0) cam_y = Utils::Clamp(cam_y, 0.05f, static_cast<float>(map_h) - 0.05f);
-
+		was_pan_locked = false;
 		locked_cam_x = cam_x;
 		locked_cam_y = cam_y;
-		sky_cam_x += static_cast<double>(Raycast::ShortestLinearDelta(prev_x, cam_x, loop_h, map_w));
-		sky_cam_y += static_cast<double>(Raycast::ShortestLinearDelta(prev_y, cam_y, loop_v, map_h));
-		return;
-	}
-
-	if (move_type == kMoveTypeFree) {
-		UpdateFreeMovement();
-	} else {
-		const float target_x = player.GetX() + 0.5f;
-		const float target_y = player.GetY() + 0.5f;
-		const float target_angle = Raycast::DirectionToAngle(player.GetDirection());
-		const int wait = player.raycast_wait;
-		if (wait > 0) {
-			const float inv = 1.0f / static_cast<float>(wait);
-			player_x += Raycast::ShortestLinearDelta(player_x, target_x, Game_Map::LoopHorizontal(), map_w) * inv;
-			player_y += Raycast::ShortestLinearDelta(player_y, target_y, Game_Map::LoopVertical(), map_h) * inv;
-			if (Game_Map::LoopHorizontal()) player_x = Raycast::WrapCoord(player_x, map_w);
-			if (Game_Map::LoopVertical()) player_y = Raycast::WrapCoord(player_y, map_h);
-			heading_angle = Raycast::NormalizeAngle(heading_angle + Raycast::ShortestAngleDelta(heading_angle, target_angle) * inv);
-		} else {
-			player_x = target_x;
-			player_y = target_y;
-			heading_angle = target_angle;
-		}
-	}
-
-	cam_angle = Raycast::NormalizeAngle(heading_angle + orbit_angle_rad);
-
-	const int cur_pan_x = player.GetPanX();
-	const int cur_pan_y = player.GetPanY();
-	const bool pan_locked = player.IsPanLocked();
-
-	if (pan_locked) {
-		if (!was_pan_locked) {
-			locked_cam_x = cam_x;
-			locked_cam_y = cam_y;
-		} else {
-			locked_cam_x += static_cast<float>(last_pan_x - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
-			locked_cam_y += static_cast<float>(last_pan_y - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
-		}
-		cam_x = locked_cam_x;
-		cam_y = locked_cam_y;
-	} else {
-		const float pan_off_x = static_cast<float>(Game_Player::GetDefaultPanX() - cur_pan_x) / static_cast<float>(SCREEN_TILE_SIZE);
-		const float pan_off_y = static_cast<float>(Game_Player::GetDefaultPanY() - cur_pan_y) / static_cast<float>(SCREEN_TILE_SIZE);
-		cam_x = player_x + pan_off_x;
-		cam_y = player_y + pan_off_y;
-
-		if (pull_dist > 0.0f) {
-			const float back_dist = ComputeThirdPersonOffset(cam_x, cam_y, cam_angle, pull_dist);
-			cam_x -= std::cos(cam_angle) * back_dist;
-			cam_y -= std::sin(cam_angle) * back_dist;
-			third_person_cam_offset = back_dist;
-		} else {
-			third_person_cam_offset = 0.0f;
-		}
 	}
 
 	if (loop_h) cam_x = Raycast::WrapCoord(cam_x, map_w);
@@ -367,17 +384,13 @@ void RaycastView::SyncCamera() {
 	if (loop_v) cam_y = Raycast::WrapCoord(cam_y, map_h);
 	else if (map_h > 0) cam_y = Utils::Clamp(cam_y, 0.05f, static_cast<float>(map_h) - 0.05f);
 
-	was_pan_locked = pan_locked;
-	last_pan_x = cur_pan_x;
-	last_pan_y = cur_pan_y;
-
 	sky_cam_x += static_cast<double>(Raycast::ShortestLinearDelta(prev_x, cam_x, loop_h, map_w));
 	sky_cam_y += static_cast<double>(Raycast::ShortestLinearDelta(prev_y, cam_y, loop_v, map_h));
 }
 
 void RaycastView::UpdateFreeMovement() {
 	auto& player = *Main_Data::game_player;
-	const bool manual_cam = (camera_mode == CameraMode::Manual);
+	const bool detached_cam = (target_mode != TargetMode::Player);
 	// Physical movement always uses Game_Map loop settings (independent of visual wrap_mode)
 	const bool loop_h = Game_Map::LoopHorizontal();
 	const bool loop_v = Game_Map::LoopVertical();
@@ -398,7 +411,7 @@ void RaycastView::UpdateFreeMovement() {
 		}
 		if (loop_h) player_x = Raycast::WrapCoord(player_x, map_w);
 		if (loop_v) player_y = Raycast::WrapCoord(player_y, map_h);
-		if (!manual_cam && !free_facing && Raycast::AngleToDirection(heading_angle) != player.GetDirection()) {
+		if (!detached_cam && !free_facing && Raycast::AngleToDirection(heading_angle) != player.GetDirection()) {
 			heading_angle = Raycast::DirectionToAngle(player.GetDirection());
 		}
 		return;
@@ -408,14 +421,14 @@ void RaycastView::UpdateFreeMovement() {
 		player_x = player.GetX() + 0.5f;
 		player_y = player.GetY() + 0.5f;
 	}
-	if (!manual_cam && !free_facing && Raycast::AngleToDirection(heading_angle) != player.GetDirection()) {
+	if (!detached_cam && !free_facing && Raycast::AngleToDirection(heading_angle) != player.GetDirection()) {
 		heading_angle = Raycast::DirectionToAngle(player.GetDirection());
 	}
 
 	const int speed_idx = Utils::Clamp(player.GetMoveSpeed(), 1, 6) - 1;
 	const float move_speed = Raycast::kFreeMoveSpeeds[speed_idx];
 	const float turn_speed = Raycast::kFreeTurnSpeeds[speed_idx];
-	const float move_angle = manual_cam ? cam_angle : heading_angle;
+	const float move_angle = detached_cam ? cam_angle : heading_angle;
 	const float step_x = std::cos(move_angle) * move_speed;
 	const float step_y = std::sin(move_angle) * move_speed;
 
@@ -430,7 +443,7 @@ void RaycastView::UpdateFreeMovement() {
 		if (!c) return true;
 		const float step_top = c->has_extrude ? std::max(c->floor_h, c->extrude_top) : c->floor_h;
 		if (step_top - cur_h > max_step_height) return true;
-		if (c->has_ceiling && c->ceil_z <= cur_h + eye_height) return true;
+		if (c->has_ceiling && c->ceil_z <= cur_h + hero_height) return true;
 		if (const WallEvent* we = GetWallEventAt(rx, ry)) {
 			if (we->is_solid) return true;
 		}
@@ -442,7 +455,7 @@ void RaycastView::UpdateFreeMovement() {
 	auto try_move = [&](float dx, float dy, int bump_dir) {
 		if (abort_movement) return;
 
-		if (manual_cam || free_facing) {
+		if (detached_cam || free_facing) {
 			if (!player.IsFacingLocked()) player.SetFacing(bump_dir);
 			player.SetDirection(bump_dir);
 		}
@@ -518,7 +531,7 @@ void RaycastView::UpdateFreeMovement() {
 		}
 	};
 
-	const int cur_dir = (manual_cam || free_facing) ? Raycast::AngleToDirection(move_angle) : player.GetDirection();
+	const int cur_dir = (detached_cam || free_facing) ? Raycast::AngleToDirection(move_angle) : player.GetDirection();
 	if (Input::IsPressed(Input::UP)) try_move(step_x, step_y, cur_dir);
 	if (Input::IsPressed(Input::DOWN)) try_move(-step_x, -step_y, (cur_dir + 2) % 4);
 
@@ -531,7 +544,7 @@ void RaycastView::UpdateFreeMovement() {
 		}
 	};
 
-	const bool strafing = manual_cam || Input::IsPressed(Input::SHIFT);
+	const bool strafing = detached_cam || Input::IsPressed(Input::SHIFT);
 	if (Input::IsPressed(Input::LEFT)) {
 		if (strafing) {
 			try_move(step_y, -step_x, (cur_dir + 3) % 4);

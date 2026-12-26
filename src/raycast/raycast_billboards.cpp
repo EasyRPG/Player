@@ -38,24 +38,45 @@ float RaycastView::ComputeSpriteHeight(int tex_h, float fallback) const {
 	return fallback * (static_cast<float>(tex_h) / Raycast::kCharSpriteHeightF);
 }
 
+int RaycastView::SelectViewAngleIndex(float world_x, float world_y, float offset_deg, bool relative_to_cam, int num_angles) const {
+	if (num_angles <= 1) return 0;
+	float view_angle = cam_angle;
+	if (relative_to_cam) {
+		const float dx = Raycast::ShortestLinearDelta(cam_x, world_x, IsLoopHorizontal(), map_w);
+		const float dy = Raycast::ShortestLinearDelta(cam_y, world_y, IsLoopVertical(), map_h);
+		if (dx * dx + dy * dy > 1e-6f) {
+			view_angle = std::atan2(dy, dx);
+		}
+	}
+	// Camera facing North (-Y, 270 deg) = index 0 ("front"), East = 1 ("right"), South = 2 ("back"), West = 3 ("left")
+	const float rel = Raycast::NormalizeAngle(view_angle - 1.5f * Raycast::kPi + offset_deg * Raycast::kDegToRad);
+	return static_cast<int>(std::floor((rel / Raycast::kTwoPi) * static_cast<float>(num_angles) + 0.5f)) % num_angles;
+}
+
 void RaycastView::EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int upper_idx, std::vector<Billboard>& out) {
 	if (upper_idx <= 0) return;
 
-	auto push_tile_bb = [&](float wx, float wy, float z, float h, float bias, int order, BitmapRef tex, bool sq) {
-		if (!tex || tex->bpp() != 4) return;
+	auto push_tile_bb = [&](float wx, float wy, float z, float h, float sx_scale, float sy_scale,
+		float bias, int order, uint8_t opacity, BitmapRef tex, bool sq, bool flip_x, bool flip_y) {
+		if (!tex || tex->bpp() != 4 || opacity == 0) return;
 		Billboard bb;
 		bb.world_x = wx;
 		bb.world_y = wy;
 		bb.z_offset = z;
 		bb.height_scale = h;
+		bb.scale_x = sx_scale;
+		bb.scale_y = sy_scale;
 		bb.min_depth = 0.1f;
 		bb.depth_bias = bias;
 		bb.layer_order = order;
+		bb.opacity = opacity;
 		bb.src_w = tex->GetWidth();
 		bb.src_h = tex->GetHeight();
 		bb.texture = std::move(tex);
 		bb.square_tile = sq;
 		bb.is_tile = true;
+		bb.flip_x = flip_x;
+		bb.flip_y = flip_y;
 		out.push_back(std::move(bb));
 	};
 
@@ -67,7 +88,7 @@ void RaycastView::EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int 
 		if (const CachedTile* ct = GetTileTexture(scene, rx, ry, 1); ct && ct->tex) {
 			const float base_z = cells[ry * map_w + rx].floor_h;
 			const float h = ComputeSpriteHeight(ct->tex->GetHeight(), event_height);
-			push_tile_bb(rx + 0.5f, ry + 0.5f, base_z, h, 0.0f, 0, ct->tex, true);
+			push_tile_bb(rx + 0.5f, ry + 0.5f, base_z, h, 1.0f, 1.0f, 0.0f, 0, 255, ct->tex, true, false, false);
 		}
 		return;
 	}
@@ -75,21 +96,71 @@ void RaycastView::EmitUpperTileBillboards(Scene_Map& scene, int rx, int ry, int 
 	const UpperTileRule& rule = uit->second;
 	if (rule.mode != UpperTileMode::Billboard && rule.mode != UpperTileMode::Auto) return;
 
-	const float wx = static_cast<float>(rx) + 0.5f + rule.shift_x;
-	const float wy = static_cast<float>(ry) + 0.5f + rule.shift_y;
-	const CellData* anchor_cell = GetCell(Raycast::SafeFloor(wx), Raycast::SafeFloor(wy));
-	const float base_z = (rule.z_relative && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+	float shift_x = rule.shift_x;
+	float shift_y = rule.shift_y;
+	float z_val = rule.z;
+	bool z_rel = rule.z_relative;
+	float depth_bias = rule.depth_bias;
+	bool sq_tile = rule.square_tile;
+	bool flip_x = false;
+	bool flip_y = false;
+	float sx_scale = 1.0f;
+	float sy_scale = 1.0f;
+	uint8_t opacity = 255;
+	int resolved_tile = -1;
+	bool has_av_height = false;
+	float av_height = 1.0f;
+	bool emit_primary = true;
 
-	if (const CachedTile* ct = GetTileTexture(scene, rx, ry, 1); ct && ct->tex) {
-		const float h = rule.has_height ? rule.height : ComputeSpriteHeight(ct->tex->GetHeight(), event_height);
-		push_tile_bb(wx, wy, base_z + rule.z, h, rule.depth_bias, 0, ct->tex, rule.square_tile);
+	if (!rule.angle_variants.empty()) {
+		const float base_wx = static_cast<float>(rx) + 0.5f + rule.shift_x;
+		const float base_wy = static_cast<float>(ry) + 0.5f + rule.shift_y;
+		const int aidx = SelectViewAngleIndex(base_wx, base_wy, rule.angle_offset_deg, rule.angle_relative_to_cam,
+			static_cast<int>(rule.angle_variants.size()));
+		const TileAngleVariant& av = rule.angle_variants[aidx];
+		emit_primary = av.visible && av.opacity > 0;
+		resolved_tile = av.tile;
+		if (av.has_shift) {
+			shift_x = av.shift_x;
+			shift_y = av.shift_y;
+		}
+		if (av.has_z) z_val = av.z;
+		if (av.has_z_relative) z_rel = av.z_relative;
+		if (av.has_height) {
+			has_av_height = true;
+			av_height = av.height;
+		}
+		if (av.has_depth_bias) depth_bias = av.depth_bias;
+		if (av.has_square_tile) sq_tile = av.square_tile;
+		flip_x = av.flip_x;
+		flip_y = av.flip_y;
+		sx_scale = av.scale_x;
+		sy_scale = av.scale_y;
+		opacity = av.opacity;
+	}
+
+	const float wx = static_cast<float>(rx) + 0.5f + shift_x;
+	const float wy = static_cast<float>(ry) + 0.5f + shift_y;
+	const CellData* anchor_cell = GetCell(Raycast::SafeFloor(wx), Raycast::SafeFloor(wy));
+	const float base_z = (z_rel && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+
+	if (emit_primary) {
+		const CachedTile* ct = (resolved_tile > 0)
+			? GetChipsetUpperTexture(resolved_tile)
+			: GetTileTexture(scene, rx, ry, 1);
+		if (ct && ct->tex) {
+			const float h = has_av_height ? av_height
+				: (rule.has_height ? rule.height : ComputeSpriteHeight(ct->tex->GetHeight(), event_height));
+			push_tile_bb(wx, wy, base_z + z_val, h, sx_scale, sy_scale, depth_bias, 0, opacity, ct->tex, sq_tile, flip_x, flip_y);
+		}
 	}
 
 	int extra_order = 1;
 	for (const auto& sb : rule.stack) {
 		if (const CachedTile* sct = GetChipsetUpperTexture(sb.tile); sct && sct->tex) {
 			const float sh = sb.has_height ? sb.height : ComputeSpriteHeight(sct->tex->GetHeight(), event_height);
-			push_tile_bb(wx + sb.shift_x, wy + sb.shift_y, base_z + sb.z, sh, sb.depth_bias, extra_order++, sct->tex, true);
+			push_tile_bb(wx + sb.shift_x, wy + sb.shift_y, base_z + sb.z, sh, 1.0f, 1.0f,
+				sb.depth_bias, extra_order++, 255, sct->tex, true, false, false);
 		}
 	}
 }
@@ -184,20 +255,70 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 	// Emit multi-tile composite billboards
 	for (const auto& inst : composite_instances) {
 		const CompositeRule& rule = composite_rules[inst.rule_idx];
-		BitmapRef tex = GetCompositeTexture(inst.rule_idx);
+
+		int aidx = -1;
+		if (!rule.angle_variants.empty()) {
+			aidx = SelectViewAngleIndex(inst.world_x, inst.world_y, rule.angle_offset_deg,
+				rule.angle_relative_to_cam, static_cast<int>(rule.angle_variants.size()));
+		}
+
+		const CompositeAngleVariant* av = (aidx >= 0) ? &rule.angle_variants[aidx] : nullptr;
+		if (av && (!av->visible || av->opacity == 0)) continue;
+		if (!av && rule.opacity == 0) continue;
+
+		BitmapRef tex = av ? GetCompositeAngleTexture(inst.rule_idx, aidx) : GetCompositeTexture(inst.rule_idx);
 		if (!tex || tex->bpp() != 4) continue;
-		const CellData* anchor_cell = GetCell(inst.anchor_x, inst.anchor_y);
-		const float base_z = (rule.z_relative && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+
+		const float sx = (av && av->has_shift) ? av->shift_x : 0.0f;
+		const float sy = (av && av->has_shift) ? av->shift_y : 0.0f;
+		const float wx = inst.world_x + sx;
+		const float wy = inst.world_y + sy;
+		const int ax = (av && av->has_shift) ? WrapCellX(Raycast::SafeFloor(wx)) : inst.anchor_x;
+		const int ay = (av && av->has_shift) ? WrapCellY(Raycast::SafeFloor(wy)) : inst.anchor_y;
+
+		const CellData* anchor_cell = GetCell(ax, ay);
+		const bool z_rel = (av && av->has_z_relative) ? av->z_relative : rule.z_relative;
+		const float z_off = (av && av->has_z) ? av->z : rule.z;
+		const float base_z = (z_rel && anchor_cell) ? anchor_cell->floor_h : 0.0f;
+
 		const int tw = tex->GetWidth();
 		const int th = tex->GetHeight();
-		const float ch = rule.has_height ? rule.height : ComputeSpriteHeight(th, event_height);
-		ResolvedSprite rs{ std::move(tex), 0, 0, tw, th, 255 };
-		push_sprite_bb(inst.world_x, inst.world_y, base_z + rule.z, ch, 1.0f, 1.0f, 0.1f, rule.depth_bias,
-			0.0f, 0.0f, rs, false, true);
+		const float base_scale_y = rule.has_height ? (rule.height / static_cast<float>(std::max(1, rule.rows))) : 1.0f;
+
+		float ch;
+		if (av && av->has_height) {
+			ch = av->height;
+		} else if (av && !av->tiles.empty()) {
+			const int eff_rows = (av->rotate_deg == 90 || av->rotate_deg == 270) ? av->cols : av->rows;
+			ch = static_cast<float>(eff_rows) * base_scale_y;
+		} else if (rule.has_height) {
+			ch = rule.height;
+		} else {
+			ch = ComputeSpriteHeight(th, event_height);
+		}
+
+		Billboard bb;
+		bb.world_x = loop_h ? Raycast::WrapCoord(wx, map_w) : wx;
+		bb.world_y = loop_v ? Raycast::WrapCoord(wy, map_h) : wy;
+		bb.z_offset = base_z + z_off;
+		bb.height_scale = ch;
+		bb.scale_x = av ? av->scale_x : rule.scale_x;
+		bb.scale_y = av ? av->scale_y : rule.scale_y;
+		bb.min_depth = 0.1f;
+		bb.depth_bias = (av && av->has_depth_bias) ? av->depth_bias : rule.depth_bias;
+		bb.opacity = av ? av->opacity : rule.opacity;
+		bb.src_w = tw;
+		bb.src_h = th;
+		bb.texture = std::move(tex);
+		bb.square_tile = false;
+		bb.is_tile = true;
+		bb.flip_x = av ? av->flip_x : rule.flip_x;
+		bb.flip_y = av ? av->flip_y : rule.flip_y;
+		billboard_entries.push_back(std::move(bb));
 	}
 
-	// Emit hero billboard in third-person mode (including Manual camera mode)
-	if (third_person) {
+	// Emit hero billboard when player is visible
+	if (player_visible) {
 		auto& player = *Main_Data::game_player;
 		float hero_z = 0.0f;
 		if (const CellData* hc = GetCell(player.GetX(), player.GetY())) hero_z = hc->floor_h;
@@ -264,7 +385,7 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		}
 	}
 
-	// Emit unbound / free custom sprites (Mode 7 add_sprite with world coordinates)
+	// Emit unbound / free custom sprites
 	for (const auto& [tag, ov] : sprite_overrides) {
 		if (ov.event_id >= 0 || !ov.has_world_pos || !ov.visible) continue;
 		float wx = ov.world_x + ov.shift_x;
@@ -308,8 +429,10 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		const float base_sx = Raycast::ShortestLinearDelta(cam_x, eff_x, loop_h, map_w);
 		const float base_sy = Raycast::ShortestLinearDelta(cam_y, eff_y, loop_v, map_h);
 		const float raw_aspect = static_cast<float>(e.src_w) / static_cast<float>(std::max(1, e.src_h));
-		const float eff_aspect = (e.square_tile ? 1.0f : raw_aspect) * (e.is_tile ? 1.0f : sprite_scale_x * e.scale_x);
-		const float eff_h = e.height_scale * (e.is_tile ? 1.0f : sprite_scale_y * e.scale_y);
+		const float gsx = e.is_tile ? 1.0f : sprite_scale_x;
+		const float gsy = e.is_tile ? 1.0f : sprite_scale_y;
+		const float eff_aspect = (e.square_tile ? 1.0f : raw_aspect) * gsx * e.scale_x;
+		const float eff_h = e.height_scale * gsy * e.scale_y;
 		const float world_half_w = eff_h * eff_aspect * 0.5f;
 		const float cull_bound = max_bound + world_half_w;
 		const float tx_half_w_base = eff_h * eff_aspect * focal * inv_screen_w;
@@ -375,8 +498,10 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		const float wall_h = focal / transform_y;
 		const int base_y = static_cast<int>(std::lround(horizon_y + ((camera_z - bb.z_offset) * focal) / transform_y + bb.screen_off_y));
 		const float raw_aspect = static_cast<float>(src_w) / static_cast<float>(std::max(1, src_h));
-		const float sprite_hf = wall_h * bb.height_scale * (bb.is_tile ? 1.0f : sprite_scale_y * bb.scale_y);
-		const float sprite_wf = sprite_hf * (bb.square_tile ? 1.0f : raw_aspect) * (bb.is_tile ? 1.0f : sprite_scale_x * bb.scale_x);
+		const float gsx = bb.is_tile ? 1.0f : sprite_scale_x;
+		const float gsy = bb.is_tile ? 1.0f : sprite_scale_y;
+		const float sprite_hf = wall_h * bb.height_scale * gsy * bb.scale_y;
+		const float sprite_wf = sprite_hf * (bb.square_tile ? 1.0f : raw_aspect) * gsx * bb.scale_x;
 		const int sprite_h = std::max(1, static_cast<int>(std::lround(sprite_hf)));
 		const int sprite_w = std::max(1, static_cast<int>(std::lround(sprite_wf)));
 
@@ -408,19 +533,25 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 			const int y1 = std::min(draw_y1, clip_y1);
 			if (y0 >= y1) continue;
 
-			const int tex_x = bb.src_x + std::min(src_w - 1, std::max(0, static_cast<int>(tex_x_fp >> 16)));
+			int local_x = std::min(src_w - 1, std::max(0, static_cast<int>(tex_x_fp >> 16)));
+			if (bb.flip_x) local_x = (src_w - 1) - local_x;
+			const int tex_x = bb.src_x + local_x;
 			const uint32_t* tex_col = tex_pixels + tex_x;
 			int64_t tex_y_fp = (y0 == draw_y0) ? tex_y_start_fp : (static_cast<int64_t>(y0 - raw_y0) * tex_y_step);
 
 			if (alpha_256 >= 256u) {
 				for (int y = y0; y < y1; ++y, tex_y_fp += tex_y_step) {
-					const int tex_y = bb.src_y + std::min(src_h - 1, std::max(0, static_cast<int>(tex_y_fp >> 16)));
+					int local_y = std::min(src_h - 1, std::max(0, static_cast<int>(tex_y_fp >> 16)));
+					if (bb.flip_y) local_y = (src_h - 1) - local_y;
+					const int tex_y = bb.src_y + local_y;
 					const uint32_t px = tex_col[tex_y * tex_stride];
 					Raycast::EmitAlphaPixel(dst_pixels[y * dst_stride + stripe], px, fog_t, false, 256u, fog, pf);
 				}
 			} else {
 				for (int y = y0; y < y1; ++y, tex_y_fp += tex_y_step) {
-					const int tex_y = bb.src_y + std::min(src_h - 1, std::max(0, static_cast<int>(tex_y_fp >> 16)));
+					int local_y = std::min(src_h - 1, std::max(0, static_cast<int>(tex_y_fp >> 16)));
+					if (bb.flip_y) local_y = (src_h - 1) - local_y;
+					const int tex_y = bb.src_y + local_y;
 					const uint32_t px = Raycast::ScalePremulFast(tex_col[tex_y * tex_stride], alpha_256, pf);
 					Raycast::EmitAlphaPixel(dst_pixels[y * dst_stride + stripe], px, fog_t, false, 256u, fog, pf);
 				}

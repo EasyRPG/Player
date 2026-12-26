@@ -130,8 +130,7 @@ void RaycastView::RebuildMapData() {
 	sky_cam_x = cam_x;
 	sky_cam_y = cam_y;
 	heading_angle = Raycast::DirectionToAngle(player.GetDirection());
-	cam_angle = Raycast::NormalizeAngle(heading_angle + orbit_angle_rad);
-	third_person_cam_offset = 0.0f;
+	cam_angle = Raycast::NormalizeAngle(heading_angle + (target_mode == TargetMode::Player ? follow_yaw_rad : 0.0f));
 
 	was_pan_locked = player.IsPanLocked();
 	last_pan_x = player.GetPanX();
@@ -347,7 +346,8 @@ void RaycastView::RebuildCellHeights() {
 			if (!cell.has_upper_bb) continue;
 			all_upper_bb_cells.push_back({ x, y, cell.upper_idx });
 			auto uit = upper_tile_rules.find(cell.upper_idx);
-			if (uit != upper_tile_rules.end() && (uit->second.shift_x != 0.0f || uit->second.shift_y != 0.0f)) {
+			if (uit != upper_tile_rules.end() &&
+				(uit->second.shift_x != 0.0f || uit->second.shift_y != 0.0f || uit->second.has_any_shift)) {
 				shifted_upper_cells.push_back({ x, y, cell.upper_idx });
 			}
 		}

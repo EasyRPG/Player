@@ -106,6 +106,9 @@ void RaycastView::InvalidateTileCaches() {
 	chipset_upper_cache.clear();
 	for (auto& rule : composite_rules) {
 		rule.texture.reset();
+		for (auto& av : rule.angle_variants) {
+			av.texture.reset();
+		}
 	}
 	if (boundary_source == BoundarySource::LowerTileIdx || boundary_source == BoundarySource::MapTile) {
 		boundary_dirty = true;
@@ -304,7 +307,11 @@ const RaycastView::CachedTile* RaycastView::ExtractChipsetTile(int col, int row,
 
 	BitmapRef dst = Bitmap::Create(TILE_SIZE, TILE_SIZE, true);
 	dst->Clear();
-	dst->BlitFast(0, 0, *chipset, src_rect, Opacity::Opaque());
+	if (cached_tone != Tone()) {
+		dst->ToneBlit(0, 0, *chipset, src_rect, cached_tone, Opacity::Opaque());
+	} else {
+		dst->BlitFast(0, 0, *chipset, src_rect, Opacity::Opaque());
+	}
 
 	auto [ins, _] = cache.emplace(key, MakeCachedTile(std::move(dst)));
 	return &ins->second;
@@ -345,11 +352,10 @@ const RaycastView::CachedTile* RaycastView::GetChipsetUpperTexture(int upper_idx
 	return ExtractChipsetTile(col, row, chipset_upper_cache, upper_idx);
 }
 
-BitmapRef RaycastView::GetCompositeTexture(size_t rule_idx) {
-	if (rule_idx >= composite_rules.size()) return nullptr;
-	CompositeRule& rule = composite_rules[rule_idx];
-	if (rule.texture) return rule.texture;
-
+BitmapRef RaycastView::StitchCompositeBitmap(const std::vector<int>& tiles, int cols, int rows, int rotate_deg) {
+	if (cols <= 0 || rows <= 0 || static_cast<int>(tiles.size()) < cols * rows) {
+		return nullptr;
+	}
 	const auto chipset_name = Game_Map::GetChipsetName();
 	if (chipset_name.empty()) return nullptr;
 	if (!AsyncHandler::RequestFile("ChipSet", chipset_name)->IsReady()) return nullptr;
@@ -357,12 +363,14 @@ BitmapRef RaycastView::GetCompositeTexture(size_t rule_idx) {
 	BitmapRef chipset = Cache::Chipset(chipset_name);
 	if (!chipset || chipset->bpp() != 4) return nullptr;
 
-	BitmapRef stitched = Bitmap::Create(rule.cols * TILE_SIZE, rule.rows * TILE_SIZE, true);
+	const int src_w = cols * TILE_SIZE;
+	const int src_h = rows * TILE_SIZE;
+	BitmapRef stitched = Bitmap::Create(src_w, src_h, true);
 	stitched->Clear();
 
-	for (int r = 0; r < rule.rows; ++r) {
-		for (int c = 0; c < rule.cols; ++c) {
-			const int tile_idx = rule.tiles[r * rule.cols + c];
+	for (int r = 0; r < rows; ++r) {
+		for (int c = 0; c < cols; ++c) {
+			const int tile_idx = tiles[r * cols + c];
 			if (tile_idx <= 0) continue;
 			const CachedTile* ct = GetChipsetUpperTexture(tile_idx);
 			if (!ct || !ct->tex) continue;
@@ -370,8 +378,76 @@ BitmapRef RaycastView::GetCompositeTexture(size_t rule_idx) {
 		}
 	}
 
-	rule.texture = stitched;
+	const int rot = ((rotate_deg % 360) + 360) % 360;
+	if (rot == 0) {
+		return stitched;
+	}
+
+	const int dst_w = (rot == 90 || rot == 270) ? src_h : src_w;
+	const int dst_h = (rot == 90 || rot == 270) ? src_w : src_h;
+	BitmapRef rotated = Bitmap::Create(dst_w, dst_h, true);
+	rotated->Clear();
+
+	const int s_stride = stitched->pitch() / static_cast<int>(sizeof(uint32_t));
+	const int d_stride = rotated->pitch() / static_cast<int>(sizeof(uint32_t));
+	const auto* s_px = static_cast<const uint32_t*>(stitched->pixels());
+	auto* d_px = static_cast<uint32_t*>(rotated->pixels());
+
+	for (int y = 0; y < src_h; ++y) {
+		for (int x = 0; x < src_w; ++x) {
+			int dx = x;
+			int dy = y;
+			if (rot == 90) {
+				dx = src_h - 1 - y;
+				dy = x;
+			} else if (rot == 180) {
+				dx = src_w - 1 - x;
+				dy = src_h - 1 - y;
+			} else if (rot == 270) {
+				dx = y;
+				dy = src_w - 1 - x;
+			}
+			d_px[dy * d_stride + dx] = s_px[y * s_stride + x];
+		}
+	}
+
+	return rotated;
+}
+
+BitmapRef RaycastView::GetCompositeTexture(size_t rule_idx) {
+	if (rule_idx >= composite_rules.size()) return nullptr;
+	CompositeRule& rule = composite_rules[rule_idx];
+	if (rule.texture) return rule.texture;
+
+	rule.texture = StitchCompositeBitmap(rule.tiles, rule.cols, rule.rows, rule.rotate_deg);
 	return rule.texture;
+}
+
+BitmapRef RaycastView::GetCompositeAngleTexture(size_t rule_idx, int angle_idx) {
+	if (rule_idx >= composite_rules.size()) return nullptr;
+	CompositeRule& rule = composite_rules[rule_idx];
+	if (angle_idx < 0 || angle_idx >= static_cast<int>(rule.angle_variants.size())) {
+		return GetCompositeTexture(rule_idx);
+	}
+
+	CompositeAngleVariant& av = rule.angle_variants[angle_idx];
+	if (!av.visible) return nullptr;
+
+	if (!av.tiles.empty()) {
+		if (!av.texture) {
+			av.texture = StitchCompositeBitmap(av.tiles, av.cols, av.rows, av.rotate_deg);
+		}
+		return av.texture;
+	}
+
+	if (av.rotate_deg != rule.rotate_deg) {
+		if (!av.texture) {
+			av.texture = StitchCompositeBitmap(rule.tiles, rule.cols, rule.rows, av.rotate_deg);
+		}
+		return av.texture;
+	}
+
+	return GetCompositeTexture(rule_idx);
 }
 
 BitmapRef RaycastView::LoadAssetBitmap(const std::string& path, const char* default_folder, bool transparent) {

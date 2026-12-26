@@ -42,95 +42,148 @@ void RaycastView::SetFov(int fov_deg) {
 	fov_rad = static_cast<float>(clamped) * Raycast::kDegToRad;
 }
 
-void RaycastView::SetThirdPerson(bool enabled) {
-	third_person = enabled;
+void RaycastView::SetPlayerVisible(bool visible) {
+	player_visible = visible;
+}
+
+void RaycastView::SetPlayerHeight(float height) {
+	hero_height = std::max(0.05f, height);
 }
 
 void RaycastView::SetFreeFacing(bool enabled) {
 	free_facing = enabled;
 }
 
-void RaycastView::SetCameraOrbit(float angle_deg) {
-	orbit_angle_rad = Raycast::NormalizeAngle(angle_deg * Raycast::kDegToRad);
-}
-
-void RaycastView::OrbitCameraBy(float delta_deg) {
-	orbit_angle_rad = Raycast::NormalizeAngle(orbit_angle_rad + delta_deg * Raycast::kDegToRad);
-}
-
-void RaycastView::SetCameraMode(CameraMode mode) {
-	camera_mode = mode;
-}
-
-void RaycastView::SetCameraFlying(bool flying) {
-	if (flying) {
-		if (camera_mode != CameraMode::Manual) {
-			manual_x = cam_x;
-			manual_y = cam_y;
-			manual_z = ComputeCameraZ();
-			manual_z_relative = false;
-			manual_angle_rad = heading_angle;
-		}
-		camera_mode = CameraMode::Manual;
-	} else {
-		camera_mode = CameraMode::FollowPlayer;
+void RaycastView::SetTargetMode(TargetMode mode) {
+	if (mode == target_mode) {
+		return;
 	}
+	if (mode == TargetMode::None) {
+		free_x = cam_x;
+		free_y = cam_y;
+		free_z = ComputeCameraZ();
+		free_z_relative = false;
+		free_yaw_rad = cam_angle;
+	} else if (mode == TargetMode::Point) {
+		point_x = player_x;
+		point_y = player_y;
+		point_z = 0.0f;
+		point_z_relative = true;
+		point_yaw_rad = cam_angle;
+	}
+	target_mode = mode;
+}
+
+void RaycastView::SetTargetPosition(float x, float y, float z, bool z_relative) {
+	point_x = x;
+	point_y = y;
+	point_z = z;
+	point_z_relative = z_relative;
 }
 
 void RaycastView::SetCameraPosition(float x, float y, float z, bool z_relative) {
-	manual_x = x;
-	manual_y = y;
-	manual_z = z;
-	manual_z_relative = z_relative;
+	switch (target_mode) {
+	case TargetMode::None:
+		free_x = x;
+		free_y = y;
+		free_z = z;
+		free_z_relative = z_relative;
+		break;
+	case TargetMode::Point:
+		point_off_x = x;
+		point_off_y = y;
+		point_off_z = z;
+		point_cam_z_relative = z_relative;
+		break;
+	case TargetMode::Player:
+	default:
+		follow_off_x = x;
+		follow_off_y = y;
+		follow_off_z = z;
+		follow_z_relative = z_relative;
+		break;
+	}
 }
 
 void RaycastView::SetCameraAngle(float angle_deg) {
-	manual_angle_rad = Raycast::NormalizeAngle(angle_deg * Raycast::kDegToRad);
+	const float rad = Raycast::NormalizeAngle(angle_deg * Raycast::kDegToRad);
+	switch (target_mode) {
+	case TargetMode::None:
+		free_yaw_rad = rad;
+		break;
+	case TargetMode::Point:
+		point_yaw_rad = rad;
+		break;
+	case TargetMode::Player:
+	default:
+		follow_yaw_rad = rad;
+		break;
+	}
 }
 
 void RaycastView::RotateCameraTo(float angle_deg) {
-	manual_angle_rad = Raycast::NormalizeAngle(angle_deg * Raycast::kDegToRad);
-	heading_angle = manual_angle_rad;
-	cam_angle = Raycast::NormalizeAngle(manual_angle_rad + orbit_angle_rad);
+	SetCameraAngle(angle_deg);
+	if (target_mode == TargetMode::Player) {
+		cam_angle = Raycast::NormalizeAngle(heading_angle + follow_yaw_rad);
+	} else {
+		const float rad = (target_mode == TargetMode::Point) ? point_yaw_rad : free_yaw_rad;
+		heading_angle = rad;
+		cam_angle = rad;
+	}
 }
 
 void RaycastView::RotateCameraBy(float delta_deg) {
-	manual_angle_rad = Raycast::NormalizeAngle(manual_angle_rad + delta_deg * Raycast::kDegToRad);
-	heading_angle = manual_angle_rad;
-	cam_angle = Raycast::NormalizeAngle(manual_angle_rad + orbit_angle_rad);
+	const float delta_rad = delta_deg * Raycast::kDegToRad;
+	switch (target_mode) {
+	case TargetMode::None:
+		free_yaw_rad = Raycast::NormalizeAngle(free_yaw_rad + delta_rad);
+		heading_angle = free_yaw_rad;
+		cam_angle = free_yaw_rad;
+		break;
+	case TargetMode::Point:
+		point_yaw_rad = Raycast::NormalizeAngle(point_yaw_rad + delta_rad);
+		heading_angle = point_yaw_rad;
+		cam_angle = point_yaw_rad;
+		break;
+	case TargetMode::Player:
+	default:
+		follow_yaw_rad = Raycast::NormalizeAngle(follow_yaw_rad + delta_rad);
+		cam_angle = Raycast::NormalizeAngle(heading_angle + follow_yaw_rad);
+		break;
+	}
 }
 
 void RaycastView::MoveCameraForward(float dist) {
-	manual_x += dist * std::cos(manual_angle_rad);
-	manual_y += dist * std::sin(manual_angle_rad);
-	if (IsLoopHorizontal()) manual_x = Raycast::WrapCoord(manual_x, map_w);
-	if (IsLoopVertical()) manual_y = Raycast::WrapCoord(manual_y, map_h);
+	if (target_mode == TargetMode::None) {
+		free_x += dist * std::cos(free_yaw_rad);
+		free_y += dist * std::sin(free_yaw_rad);
+		if (IsLoopHorizontal()) free_x = Raycast::WrapCoord(free_x, map_w);
+		if (IsLoopVertical()) free_y = Raycast::WrapCoord(free_y, map_h);
+	} else if (target_mode == TargetMode::Point) {
+		point_x += dist * std::cos(point_yaw_rad);
+		point_y += dist * std::sin(point_yaw_rad);
+		if (IsLoopHorizontal()) point_x = Raycast::WrapCoord(point_x, map_w);
+		if (IsLoopVertical()) point_y = Raycast::WrapCoord(point_y, map_h);
+	}
 }
 
 void RaycastView::MoveCamera(float dist, float angle_deg) {
 	const float rad = angle_deg * Raycast::kDegToRad;
-	manual_x += dist * std::cos(rad);
-	manual_y += dist * std::sin(rad);
-	if (IsLoopHorizontal()) manual_x = Raycast::WrapCoord(manual_x, map_w);
-	if (IsLoopVertical()) manual_y = Raycast::WrapCoord(manual_y, map_h);
+	if (target_mode == TargetMode::None) {
+		free_x += dist * std::cos(rad);
+		free_y += dist * std::sin(rad);
+		if (IsLoopHorizontal()) free_x = Raycast::WrapCoord(free_x, map_w);
+		if (IsLoopVertical()) free_y = Raycast::WrapCoord(free_y, map_h);
+	} else if (target_mode == TargetMode::Point) {
+		point_x += dist * std::cos(rad);
+		point_y += dist * std::sin(rad);
+		if (IsLoopHorizontal()) point_x = Raycast::WrapCoord(point_x, map_w);
+		if (IsLoopVertical()) point_y = Raycast::WrapCoord(point_y, map_h);
+	}
 }
 
 void RaycastView::SetCameraPitch(float pitch_deg) {
 	pitch_rad = Utils::Clamp(pitch_deg, Raycast::kMinPitchDeg, Raycast::kMaxPitchDeg) * Raycast::kDegToRad;
-}
-
-void RaycastView::SetCameraDistance(float dist) {
-	third_person_dist = std::max(0.0f, dist);
-}
-
-void RaycastView::SetRotationalOffset(float dist) {
-	has_rot_offset = true;
-	rot_offset = std::max(0.0f, dist);
-}
-
-void RaycastView::ClearRotationalOffset() {
-	has_rot_offset = false;
-	rot_offset = 0.0f;
 }
 
 void RaycastView::SetHorizonOffset(float offset_px) {
@@ -158,23 +211,6 @@ void RaycastView::SetCameraGlobalSpriteOffset(float off_x, float off_y) {
 
 void RaycastView::SetMaxRayDistance(float dist) {
 	max_ray_dist = std::max(4.0f, dist);
-}
-
-void RaycastView::SetMode7Projection(float space_z, float horizon, int horscan,
-	float scale_x, float scale_y, float rot_off) {
-	const int sw = surface ? surface->GetWidth() : Player::screen_width;
-	const int sh = surface ? surface->GetHeight() : Player::screen_height;
-	const float half_w = std::max(1.0f, static_cast<float>(sw) * 0.5f);
-	const float half_h = static_cast<float>(sh) * 0.5f;
-
-	eye_height = std::max(0.05f, space_z / Raycast::kTileSizeF);
-	manual_z = eye_height;
-	pitch_rad = 0.0f;
-	horizon_offset_px = -horizon - half_h;
-	horizon_scanline = horscan;
-	SetFov(kDefaultFovDeg);
-	SetFocalScale(scale_x / half_w, scale_y / half_w);
-	SetRotationalOffset(rot_off / Raycast::kTileSizeF);
 }
 
 void RaycastView::SetSideShade(float factor) {
@@ -401,12 +437,37 @@ void RaycastView::RemoveEventSpriteOverride(int event_id) {
 void RaycastView::ResetConfig() {
 	enabled = true;
 	move_type = kMoveTypeGrid;
-	camera_mode = CameraMode::FollowPlayer;
+	target_mode = TargetMode::Player;
 	wrap_mode = WrapMode::Auto;
 	default_upper_mode = UpperTileMode::Auto;
 	sky_mode = kSkyModeFlat;
 	sky_height = 4.0f;
 	fov_rad = static_cast<float>(kDefaultFovDeg) * Raycast::kDegToRad;
+	player_visible = false;
+	free_facing = false;
+
+	follow_off_x = 0.0f;
+	follow_off_y = 0.0f;
+	follow_off_z = 0.5f;
+	follow_z_relative = true;
+	follow_yaw_rad = 0.0f;
+
+	point_x = 0.0f;
+	point_y = 0.0f;
+	point_z = 0.0f;
+	point_z_relative = true;
+	point_yaw_rad = 0.0f;
+	point_off_x = 0.0f;
+	point_off_y = -3.0f;
+	point_off_z = 2.0f;
+	point_cam_z_relative = true;
+
+	free_x = 0.0f;
+	free_y = 0.0f;
+	free_z = 0.5f;
+	free_z_relative = false;
+	free_yaw_rad = 0.0f;
+
 	pitch_rad = 0.0f;
 	horizon_offset_px = 0.0f;
 	horizon_scanline = -1;
@@ -416,12 +477,6 @@ void RaycastView::ResetConfig() {
 	sprite_scale_y = 1.0f;
 	global_obj_off_x = 0.0f;
 	global_obj_off_y = 0.0f;
-	eye_height = 0.5f;
-	free_facing = false;
-	orbit_angle_rad = 0.0f;
-	third_person_dist = 1.75f;
-	has_rot_offset = false;
-	rot_offset = 0.0f;
 	max_ray_dist = 48.0f;
 	side_shade_256 = 192u;
 	fog_enabled = false;
