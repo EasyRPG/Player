@@ -18,11 +18,11 @@
 #ifndef EP_GAME_PICTURE_H
 #define EP_GAME_PICTURE_H
 
-// Headers
 #include <string>
 #include "async_handler.h"
 #include <lcf/rpg/savepicture.h>
 #include "sprite_picture.h"
+#include "raycast_view.h"
 
 class Sprite_Picture;
 class Scene;
@@ -133,6 +133,9 @@ public:
 		bool IsNormalPicture() const;
 		bool IsWindowAttached() const;
 		bool IsCanvas() const;
+
+		std::unique_ptr<RaycastView> raycast_view;
+		void SetRaycastView(std::string_view json_config = {}, const void* ordered_json_ptr = nullptr);
 	};
 
 	/**
@@ -163,6 +166,7 @@ public:
 	 */
 	void SwapPicture(int id1, int id2);
 
+	void ShowRaycastView(int pic_id, std::string_view json_config = {}, const void* ordered_json_ptr = nullptr);
 private:
 	void RequestPictureSprite(Picture& pic);
 	void OnPictureSpriteReady(FileRequestResult*, int id);

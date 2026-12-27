@@ -109,3 +109,11 @@ void Tilemap::SetTone(Tone tone) {
 	layer_down.SetTone(tone);
 	layer_up.SetTone(tone);
 }
+
+uint32_t Tilemap::GetTileCacheKey(int x, int y, int layer) {
+	return (layer == 0) ? layer_down.GetTileCacheKey(x, y) : layer_up.GetTileCacheKey(x, y);
+}
+
+BitmapRef Tilemap::RenderTile(int x, int y, int layer) {
+	return (layer == 0) ? layer_down.RenderTile(x, y) : layer_up.RenderTile(x, y);
+}

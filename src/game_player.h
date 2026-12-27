@@ -26,6 +26,10 @@
 #include <lcf/rpg/music.h>
 #include <lcf/rpg/savepartylocation.h>
 #include <lcf/flag_set.h>
+#include "game_map.h"
+#include "game_pictures.h"
+#include "game_player.h"
+#include "game_screen.h"
 
 class Game_Vehicle;
 using Game_PlayerBase = Game_CharacterDataStorage<lcf::rpg::SavePartyLocation>;
@@ -156,15 +160,22 @@ public:
 	bool IsDatabaseCompatibleWithSave(int database_save_count) const;
 
 	void UpdateSaveCounts(int db_save_count, int map_save_count);
-private:
+	void SetRaycastMoveType(int move_type) { raycast_move_type = move_type; }
+	int GetRaycastMoveType() const { return raycast_move_type; }
+
+	bool raycast_can_move = false;
+
 	using TriggerSet = lcf::FlagSet<lcf::rpg::EventPage::Trigger>;
+
+	bool CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_decision_key, bool face_player = true);
+	bool CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool triggered_by_decision_key, bool face_player = true);
+
+private:
 
 	void UpdateScroll(int amount, bool was_jumping);
 	void UpdatePan();
 	void UpdateEncounterSteps();
 	bool CheckActionEvent();
-	bool CheckEventTriggerHere(TriggerSet triggers, bool triggered_by_decision_key, bool face_player = true);
-	bool CheckEventTriggerThere(TriggerSet triggers, int x, int y, bool triggered_by_decision_key, bool face_player = true);
 	bool GetOnVehicle();
 	bool GetOffVehicle();
 	bool UpdateAirship();
@@ -172,6 +183,8 @@ private:
 
 	TeleportTarget teleport_target;
 	int last_encounter_idx = 0;
+
+	int raycast_move_type = -1; // -1 = disabled, 0 = grid, 1 = free-angle
 };
 
 inline bool Game_Player::IsPendingTeleport() const {

@@ -18,7 +18,7 @@
 #ifndef EP_TILEMAP_LAYER_H
 #define EP_TILEMAP_LAYER_H
 
-// Headers
+ // Headers
 #include <cstdint>
 #include <vector>
 #include <map>
@@ -99,6 +99,9 @@ public:
 
 	void SetTone(Tone tone);
 
+	uint32_t GetTileCacheKey(int map_x, int map_y);
+	BitmapRef RenderTile(int map_x, int map_y);
+
 private:
 	BitmapRef chipset;
 	BitmapRef chipset_effect;
@@ -156,6 +159,19 @@ private:
 		short ID;
 		uint8_t z;
 	};
+
+	struct ResolvedTile {
+		Bitmap* src = nullptr;
+		Bitmap* tone_src = nullptr;
+		int row = 0;
+		int col = 0;
+		uint32_t tone_hash = 0;
+		bool allow_fast_blit = false;
+		bool valid = false;
+	};
+
+	void GetAnimationSteps(int& anim_step_c, int& anim_step_ab) const;
+	ResolvedTile ResolveTile(const TileData& tile, int anim_step_c, int anim_step_ab);
 
 	TileData& GetDataCache(int x, int y);
 

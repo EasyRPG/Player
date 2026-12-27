@@ -868,6 +868,8 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(3070):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgSetRaycastView, 2>(com);
 		default:
 			return true;
 	}
@@ -6489,6 +6491,45 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 
 	_async_op = AsyncOp::MakeDestroyMapEvent(target_event);
 
+	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgSetRaycastView(lcf::rpg::EventCommand const& com) {
+	const int pic_id = ValueOrVariable(com.parameters[0], com.parameters[1]);
+
+	if (pic_id <= 0) {
+		Main_Data::game_player->SetRaycastMoveType(RaycastView::kMoveTypeDisabled);
+		return true;
+	}
+
+	std::string inline_json;
+	const void* cached_json_ptr = nullptr;
+
+#ifdef HAVE_NLOHMANN_JSON
+	// Optional parameters [2, 3]: JSON source mode (0 = inline com.string, 1 = direct t[id], 2 = indirect t[v[id]])
+	if (com.parameters.size() >= 4 && com.parameters[2] > 0 && Player::IsPatchManiac()) {
+		const int str_id = ValueOrVariable(com.parameters[2] - 1, com.parameters[3]);
+		if (auto* j = Main_Data::game_strings->ParseJson(str_id)) {
+			cached_json_ptr = j;
+		}
+		else {
+			Output::Warning("SetRaycastView: Failed to parse JSON from string variable {}", str_id);
+			return true;
+		}
+	}
+#endif
+
+	// Inline JSON in com.string (with \v[N] / \t[N] command code expansion)
+	if (!cached_json_ptr && !com.string.empty()) {
+		std::string expanded = PendingMessage::ApplyTextInsertingCommands(
+			ToString(com.string), Player::escape_char, Game_Message::CommandCodeInserter);
+		std::string_view sv = Utils::TrimWhitespace(expanded);
+		if (!sv.empty()) {
+			inline_json = ToString(sv);
+		}
+	}
+
+	Main_Data::game_pictures->ShowRaycastView(pic_id, inline_json, cached_json_ptr);
 	return true;
 }
 

@@ -523,3 +523,15 @@ void Scene_Map::UpdateInn() {
 	Main_Data::game_system->BgmStop();
 	FinishInn();
 }
+
+BitmapRef Scene_Map::GetEventSprite(int event_id, int camera_dir, bool fixed_dir) {
+	return spriteset ? spriteset->GetEventSprite(event_id, camera_dir, fixed_dir) : nullptr;
+}
+
+uint32_t Scene_Map::GetTileCacheKey(int x, int y, int layer) {
+	return spriteset ? spriteset->GetTileCacheKey(x, y, layer) : 0;
+}
+
+BitmapRef Scene_Map::RenderTile(int x, int y, int layer) {
+	return spriteset ? spriteset->RenderTile(x, y, layer) : nullptr;
+}

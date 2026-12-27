@@ -71,6 +71,9 @@ public:
 	void SetFastBlitDown(bool fast);
 	void SetTone(Tone tone);
 
+	uint32_t GetTileCacheKey(int x, int y, int layer);
+	BitmapRef RenderTile(int x, int y, int layer);
+
 private:
 	TilemapLayer layer_down, layer_up;
 };

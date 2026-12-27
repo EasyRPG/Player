@@ -74,6 +74,8 @@ private:
 	bool message = false;
 };
 
+class Game_Player;
+
 /**
  * Game_Map namespace
  */
