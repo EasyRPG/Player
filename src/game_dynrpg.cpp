@@ -42,6 +42,7 @@
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
 #include "dynrpg_params.h"
+#include "dynrpg_modeseven.h"
 
 
 enum DynRpg_ParseMode {
@@ -246,6 +247,7 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
+		AddPlugin<DynRpg::ModeSeven>(true);
 	}
 
 	plugins_loaded = true;
@@ -715,4 +717,3 @@ std::optional<lcf::rpg::EventCommand> Game_DynRpg::OnEventCommand(const Game_Int
 	}
 	return original;
 }
-

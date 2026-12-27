@@ -188,7 +188,20 @@ void RaycastView::RefreshBoundaryTexture(Scene_Map& scene) {
 	}
 	case BoundarySource::MapTile: {
 		const CachedTile* ct = GetTileTexture(scene, boundary_map_x, boundary_map_y, 0);
-		boundary_tex = ct ? ct->tex : nullptr;
+		if (ct && ct->tex) {
+			const CachedTile* uct = (default_upper_mode == UpperTileMode::FloorFlat)
+				? GetTileTexture(scene, boundary_map_x, boundary_map_y, 1)
+				: nullptr;
+			if (uct && uct->tex) {
+				BitmapRef combined = Bitmap::Create(*ct->tex, ct->tex->GetRect(), true);
+				combined->Blit(0, 0, *uct->tex, uct->tex->GetRect(), Opacity::Opaque());
+				boundary_tex = std::move(combined);
+			} else {
+				boundary_tex = ct->tex;
+			}
+		} else {
+			boundary_tex = nullptr;
+		}
 		boundary_dirty = (boundary_tex == nullptr);
 		break;
 	}
@@ -473,15 +486,25 @@ BitmapRef RaycastView::LoadAssetBitmap(const std::string& path, const char* defa
 		if (!req->IsReady()) return nullptr;
 		bmp = Cache::DynRpgAsset(stripped, transparent);
 	} else {
-		FileRequestAsync* req = AsyncHandler::RequestFile(default_folder, stripped);
-		req->SetGraphicFile(true);
-		req->Start();
-		if (!req->IsReady()) return nullptr;
+		const bool in_default = !FileFinder::FindImage(default_folder, stripped).empty();
+		const bool in_root = !in_default && !FileFinder::FindImage(".", stripped).empty();
+		if (in_root) {
+			FileRequestAsync* req = AsyncHandler::RequestFile(".", stripped);
+			req->SetGraphicFile(true);
+			req->Start();
+			if (!req->IsReady()) return nullptr;
+			bmp = Cache::DynRpgAsset(stripped, transparent);
+		} else {
+			FileRequestAsync* req = AsyncHandler::RequestFile(default_folder, stripped);
+			req->SetGraphicFile(true);
+			req->Start();
+			if (!req->IsReady()) return nullptr;
 
-		const std::string_view folder(default_folder);
-		if (folder == "Panorama") bmp = Cache::Panorama(stripped);
-		else if (folder == "CharSet") bmp = Cache::Charset(stripped);
-		else bmp = Cache::Picture(stripped, transparent);
+			const std::string_view folder(default_folder);
+			if (folder == "Panorama") bmp = Cache::Panorama(stripped);
+			else if (folder == "CharSet") bmp = Cache::Charset(stripped);
+			else bmp = Cache::Picture(stripped, transparent);
+		}
 	}
 
 	custom_bitmap_cache.emplace(key, bmp);
@@ -492,6 +515,10 @@ BitmapRef RaycastView::GetBackgroundBitmap(bool& out_is_map_parallax) {
 	if (!bg_image_name.empty()) {
 		out_is_map_parallax = false;
 		return LoadAssetBitmap(bg_image_name, "Panorama", false);
+	}
+	if (!use_map_parallax) {
+		out_is_map_parallax = false;
+		return nullptr;
 	}
 
 	out_is_map_parallax = true;

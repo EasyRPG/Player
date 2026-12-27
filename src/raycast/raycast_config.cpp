@@ -37,6 +37,18 @@ void RaycastView::SetSkyHeight(float height) {
 	sky_height = std::max(0.5f, height);
 }
 
+void RaycastView::SetSkyPitchScroll(bool enabled) {
+	sky_pitch_scroll = enabled;
+}
+
+void RaycastView::SetUseMapParallax(bool enabled) {
+	use_map_parallax = enabled;
+}
+
+void RaycastView::SetClipBillboardsAtHorscan(bool enabled) {
+	clip_billboards_at_horscan = enabled;
+}
+
 void RaycastView::SetFov(int fov_deg) {
 	const int clamped = Utils::Clamp(fov_deg <= 0 ? kDefaultFovDeg : fov_deg, Raycast::kMinFovDeg, Raycast::kMaxFovDeg);
 	fov_rad = static_cast<float>(clamped) * Raycast::kDegToRad;
@@ -52,6 +64,10 @@ void RaycastView::SetPlayerHeight(float height) {
 
 void RaycastView::SetFreeFacing(bool enabled) {
 	free_facing = enabled;
+}
+
+void RaycastView::SetSpritePixelMatch(bool enabled) {
+	sprite_pixel_match = enabled;
 }
 
 void RaycastView::SetTargetMode(TargetMode mode) {
@@ -280,16 +296,22 @@ void RaycastView::SetBackgroundColor(const Color& color) {
 }
 
 void RaycastView::SetBoundaryTile(int lower_tile_idx) {
-	boundary_source = BoundarySource::LowerTileIdx;
-	boundary_tile_idx = lower_tile_idx;
-	boundary_dirty = true;
+	if (boundary_source != BoundarySource::LowerTileIdx || boundary_tile_idx != lower_tile_idx) {
+		boundary_source = BoundarySource::LowerTileIdx;
+		boundary_tile_idx = lower_tile_idx;
+		boundary_dirty = true;
+	}
 }
 
 void RaycastView::SetBoundaryMapTile(int map_x, int map_y) {
-	boundary_source = BoundarySource::MapTile;
-	boundary_map_x = map_x;
-	boundary_map_y = map_y;
-	boundary_dirty = true;
+	if (boundary_source != BoundarySource::MapTile ||
+		boundary_map_x != map_x ||
+		boundary_map_y != map_y) {
+		boundary_source = BoundarySource::MapTile;
+		boundary_map_x = map_x;
+		boundary_map_y = map_y;
+		boundary_dirty = true;
+	}
 }
 
 void RaycastView::SetBoundaryImage(std::string_view filename, bool transparent) {
@@ -442,6 +464,9 @@ void RaycastView::ResetConfig() {
 	default_upper_mode = UpperTileMode::Auto;
 	sky_mode = kSkyModeFlat;
 	sky_height = 4.0f;
+	sky_pitch_scroll = true;
+	use_map_parallax = true;
+	clip_billboards_at_horscan = true;
 	fov_rad = static_cast<float>(kDefaultFovDeg) * Raycast::kDegToRad;
 	player_visible = false;
 	free_facing = false;

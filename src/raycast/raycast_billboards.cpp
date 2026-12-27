@@ -48,7 +48,6 @@ int RaycastView::SelectViewAngleIndex(float world_x, float world_y, float offset
 			view_angle = std::atan2(dy, dx);
 		}
 	}
-	// Camera facing North (-Y, 270 deg) = index 0 ("front"), East = 1 ("right"), South = 2 ("back"), West = 3 ("left")
 	const float rel = Raycast::NormalizeAngle(view_angle - 1.5f * Raycast::kPi + offset_deg * Raycast::kDegToRad);
 	return static_cast<int>(std::floor((rel / Raycast::kTwoPi) * static_cast<float>(num_angles) + 0.5f)) % num_angles;
 }
@@ -172,9 +171,9 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 
 	const bool loop_h = IsLoopHorizontal();
 	const bool loop_v = IsLoopVertical();
-	const float plane_len = ComputeEffectivePlaneLen();
 	const float inv_focal_val = 1.0f / focal;
 	const int cam_dir = Raycast::AngleToDirection(cam_angle);
+	const int bb_clip_top = clip_billboards_at_horscan ? floor_clip_top : 0;
 
 	const auto pf = Raycast::PixelFormatShifts::Current();
 	const auto fog = Raycast::FogParams::Create(fog_enabled, fog_color, fog_start, fog_end);
@@ -243,7 +242,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		return true;
 	};
 
-	// Emit upper-layer tile billboards: all of them on fast flat pass, or shifted ones missed by DDA
 	const auto& pending_upper = skip_col_clip ? all_upper_bb_cells : shifted_upper_cells;
 	for (const auto& sc : pending_upper) {
 		const int cidx = sc.ry * map_w + sc.rx;
@@ -252,7 +250,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		EmitUpperTileBillboards(scene, sc.rx, sc.ry, sc.upper_idx, billboard_entries);
 	}
 
-	// Emit multi-tile composite billboards
 	for (const auto& inst : composite_instances) {
 		const CompositeRule& rule = composite_rules[inst.rule_idx];
 
@@ -317,7 +314,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		billboard_entries.push_back(std::move(bb));
 	}
 
-	// Emit hero billboard when player is visible
 	if (player_visible) {
 		auto& player = *Main_Data::game_player;
 		float hero_z = 0.0f;
@@ -356,7 +352,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		}
 	}
 
-	// Emit map events
 	for (auto& ev : Game_Map::GetEvents()) {
 		if (!ev.IsActive() || !ev.GetActivePage()) continue;
 		const auto name = ev.GetName();
@@ -381,11 +376,10 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 			const bool is_tile = ev.HasTileSprite();
 			ResolvedSprite rs{ tex, 0, 0, tex->GetWidth(), tex->GetHeight(), 255 };
 			push_sprite_bb(ex, ey, ez, ComputeSpriteHeight(rs.src_h, event_height), 1.0f, 1.0f,
-				0.1f, 0.0f, 0.0f, 0.0f, rs, is_tile, is_tile);
+				0.1f, 0.0f, 0.0f, 0.0f, rs, is_tile, false);
 		}
 	}
 
-	// Emit unbound / free custom sprites
 	for (const auto& [tag, ov] : sprite_overrides) {
 		if (ov.event_id >= 0 || !ov.has_world_pos || !ov.visible) continue;
 		float wx = ov.world_x + ov.shift_x;
@@ -399,7 +393,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		emit_override_bb(ov, ov.world_x, ov.world_y, base_z, 0, 0, 0.1f, 0.0f, event_height);
 	}
 
-	// Emit parked vehicles
 	for (int vid : { Game_Vehicle::Boat, Game_Vehicle::Ship, Game_Vehicle::Airship }) {
 		auto* vehicle = Game_Map::GetVehicle(static_cast<Game_Vehicle::Type>(vid));
 		if (!vehicle || !vehicle->IsInCurrentMap() || vehicle->IsAboard()) continue;
@@ -419,7 +412,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 	}
 
 	const float inv_screen_w = 1.0f / static_cast<float>(std::max(1, screen_w));
-	const float max_bound = max_ray_dist * (plane_len + 0.5f);
 	const float cull_dist_limit = fog_enabled ? std::min(max_ray_dist, fog_end) : max_ray_dist;
 
 	draw_entries.clear();
@@ -433,22 +425,49 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		const float gsy = e.is_tile ? 1.0f : sprite_scale_y;
 		const float eff_aspect = (e.square_tile ? 1.0f : raw_aspect) * gsx * e.scale_x;
 		const float eff_h = e.height_scale * gsy * e.scale_y;
-		const float world_half_w = eff_h * eff_aspect * 0.5f;
-		const float cull_bound = max_bound + world_half_w;
 		const float tx_half_w_base = eff_h * eff_aspect * focal * inv_screen_w;
 		const float off_x_ndc = std::fabs(e.screen_off_x) * (2.0f * inv_screen_w);
 
-		const int kx_min = (loop_h && map_w > 0) ? static_cast<int>(std::ceil((-cull_bound - base_sx) / static_cast<float>(map_w))) : 0;
-		const int kx_max = (loop_h && map_w > 0) ? static_cast<int>(std::floor((cull_bound - base_sx) / static_cast<float>(map_w))) : 0;
-		const int ky_min = (loop_v && map_h > 0) ? static_cast<int>(std::ceil((-cull_bound - base_sy) / static_cast<float>(map_h))) : 0;
-		const int ky_max = (loop_v && map_h > 0) ? static_cast<int>(std::floor((cull_bound - base_sy) / static_cast<float>(map_h))) : 0;
+		// Tighter distance limit: skip billboards beyond horizon_scanline or sub-pixel wrapped repeats.
+		float bb_cull_dist = cull_dist_limit;
+		if (!clip_billboards_at_horscan && horizon_scanline >= 0) {
+			const float dz = camera_z - e.z_offset;
+			const float min_dy = static_cast<float>(horizon_scanline) - (horizon_y + e.screen_off_y);
+			if (dz > 0.0f && min_dy > 0.0f) {
+				bb_cull_dist = std::min(bb_cull_dist, (dz * focal) / min_dy);
+			}
+		}
+		if (loop_h || loop_v) {
+			const float max_proj_dim = std::max(eff_h, eff_h * eff_aspect);
+			bb_cull_dist = std::min(bb_cull_dist, std::max(e.min_depth + 1.0f, focal * max_proj_dim));
+			bb_cull_dist = std::min(bb_cull_dist, 128.0f);
+		}
+		if (bb_cull_dist <= e.min_depth) continue;
+
+		// Exact AABB of the expanded view frustum trapezoid up to bb_cull_dist.
+		const float pad_plane = 1.0f + off_x_ndc;
+		const float tx_pad_x = tx_half_w_base * std::fabs(plane_x);
+		const float tx_pad_y = tx_half_w_base * std::fabs(plane_y);
+		const float fl_x = bb_cull_dist * (dir_x - pad_plane * plane_x);
+		const float fr_x = bb_cull_dist * (dir_x + pad_plane * plane_x);
+		const float fl_y = bb_cull_dist * (dir_y - pad_plane * plane_y);
+		const float fr_y = bb_cull_dist * (dir_y + pad_plane * plane_y);
+		const float min_sx = std::min({ 0.0f, fl_x, fr_x }) - tx_pad_x;
+		const float max_sx = std::max({ 0.0f, fl_x, fr_x }) + tx_pad_x;
+		const float min_sy = std::min({ 0.0f, fl_y, fr_y }) - tx_pad_y;
+		const float max_sy = std::max({ 0.0f, fl_y, fr_y }) + tx_pad_y;
+
+		const int kx_min = (loop_h && map_w > 0) ? static_cast<int>(std::ceil((min_sx - base_sx) / static_cast<float>(map_w))) : 0;
+		const int kx_max = (loop_h && map_w > 0) ? static_cast<int>(std::floor((max_sx - base_sx) / static_cast<float>(map_w))) : 0;
+		const int ky_min = (loop_v && map_h > 0) ? static_cast<int>(std::ceil((min_sy - base_sy) / static_cast<float>(map_h))) : 0;
+		const int ky_max = (loop_v && map_h > 0) ? static_cast<int>(std::floor((max_sy - base_sy) / static_cast<float>(map_h))) : 0;
 
 		for (int ky = ky_min; ky <= ky_max; ++ky) {
 			const float sy = base_sy + static_cast<float>(ky * map_h);
 			for (int kx = kx_min; kx <= kx_max; ++kx) {
 				const float sx = base_sx + static_cast<float>(kx * map_w);
 				const float depth = inv_det * (-plane_y * sx + plane_x * sy);
-				if (depth <= e.min_depth || depth >= cull_dist_limit) continue;
+				if (depth <= e.min_depth || depth >= bb_cull_dist) continue;
 				const float transform_x = inv_det * (dir_y * sx - dir_x * sy);
 				const float tx_half_w = tx_half_w_base + off_x_ndc * depth;
 				if (std::fabs(transform_x) > depth + tx_half_w) continue;
@@ -474,7 +493,6 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		return a.depth > b.depth;
 	});
 
-	// Interleave deferred transparent extrude/ceiling/door columns and billboards back-to-front
 	size_t td_idx = 0;
 	const size_t td_count = trans_draws.size();
 
@@ -497,6 +515,8 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 
 		const float wall_h = focal / transform_y;
 		const int base_y = static_cast<int>(std::lround(horizon_y + ((camera_z - bb.z_offset) * focal) / transform_y + bb.screen_off_y));
+		if (!clip_billboards_at_horscan && horizon_scanline >= 0 && base_y <= horizon_scanline) continue;
+
 		const float raw_aspect = static_cast<float>(src_w) / static_cast<float>(std::max(1, src_h));
 		const float gsx = bb.is_tile ? 1.0f : sprite_scale_x;
 		const float gsy = bb.is_tile ? 1.0f : sprite_scale_y;
@@ -507,13 +527,12 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 
 		const int raw_y0 = base_y - sprite_h;
 		const int raw_x0 = sprite_screen_x - sprite_w / 2;
-		const int draw_y0 = std::max(floor_clip_top, raw_y0);
+		const int draw_y0 = std::max(bb_clip_top, raw_y0);
 		const int draw_y1 = std::min(screen_h, base_y);
 		const int draw_x0 = std::max(0, raw_x0);
 		const int draw_x1 = std::min(screen_w, raw_x0 + sprite_w);
 		if (draw_y0 >= draw_y1 || draw_x0 >= draw_x1) continue;
 
-		// 16.16 fixed-point stepping with 64-bit initial offsets prevents overflow on large close-up sprites
 		const int64_t tex_x_step = (static_cast<int64_t>(src_w) << 16) / sprite_w;
 		const int64_t tex_y_step = (static_cast<int64_t>(src_h) << 16) / sprite_h;
 		int64_t tex_x_fp = static_cast<int64_t>(draw_x0 - raw_x0) * tex_x_step;
@@ -523,10 +542,10 @@ void RaycastView::RenderBillboards(Scene_Map& scene, uint32_t* dst_pixels, int d
 		const uint32_t alpha_256 = bb.opacity + (bb.opacity >> 7);
 
 		for (int stripe = draw_x0; stripe < draw_x1; ++stripe, tex_x_fp += tex_x_step) {
-			int clip_y0 = floor_clip_top;
+			int clip_y0 = bb_clip_top;
 			int clip_y1 = screen_h;
 			if (!skip_col_clip) {
-				QueryColumnClip(stripe, test_depth, screen_h, floor_clip_top, clip_y0, clip_y1);
+				QueryColumnClip(stripe, test_depth, screen_h, bb_clip_top, clip_y0, clip_y1);
 			}
 
 			const int y0 = std::max(draw_y0, clip_y0);

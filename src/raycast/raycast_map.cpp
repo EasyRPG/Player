@@ -254,9 +254,11 @@ void RaycastView::RebuildCellHeights() {
 				}
 			}
 
+			const bool non_flat_floor_decal = cell.has_floor_flat &&
+				(!cell.floor_flat_z_rel || std::fabs(cell.floor_flat_z) > 1e-4f);
 			if (std::fabs(cell.floor_h - default_height) > 1e-4f ||
 				cell.has_extrude || cell.has_ceiling || cell.has_wall_hang ||
-				cell.has_floor_flat || cell.skip_wall) {
+				non_flat_floor_decal || cell.skip_wall) {
 				is_flat_map = false;
 			}
 			if (cell.skip_wall) {
@@ -267,7 +269,6 @@ void RaycastView::RebuildCellHeights() {
 		}
 	}
 
-	// Match multi-tile composite matrices (largest footprint first)
 	if (!composite_rules.empty()) {
 		const bool loop_h = IsLoopHorizontal();
 		const bool loop_v = IsLoopVertical();
@@ -339,7 +340,6 @@ void RaycastView::RebuildCellHeights() {
 		}
 	}
 
-	// Build upper billboard reference lists after composites so consumed tiles aren't re-emitted
 	for (int y = 0; y < map_h; ++y) {
 		for (int x = 0; x < map_w; ++x) {
 			const CellData& cell = cells[y * map_w + x];

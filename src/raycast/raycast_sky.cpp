@@ -30,14 +30,16 @@
 namespace {
 
 void RenderSkyFlat(Bitmap& dst, const Bitmap& pan_bmp, float cam_angle, float horizon_y,
-	int sky_end_y, bool use_parallax_scroll) {
+	int sky_end_y, bool use_parallax_scroll, bool pitch_scroll) {
 	const int pan_w = pan_bmp.GetWidth();
 	const int pan_h = pan_bmp.GetHeight();
 	if (pan_w <= 0 || pan_h <= 0 || sky_end_y <= 0) {
 		return;
 	}
 	const int angle_ox = static_cast<int>(std::floor((cam_angle / Raycast::kTwoPi) * static_cast<float>(pan_w)));
-	const int pitch_oy = static_cast<int>(std::floor(horizon_y - static_cast<float>(dst.GetHeight()) * 0.5f));
+	const int pitch_oy = pitch_scroll
+		? static_cast<int>(std::floor(horizon_y - static_cast<float>(dst.GetHeight()) * 0.5f))
+		: 0;
 	const int src_x = (use_parallax_scroll ? -Game_Map::Parallax::GetX() : 0) + angle_ox;
 	const int src_y = (use_parallax_scroll ? -Game_Map::Parallax::GetY() : 0) - pitch_oy;
 	const Rect dst_rect(0, 0, dst.GetWidth(), std::min(sky_end_y, dst.GetHeight()));
@@ -132,7 +134,6 @@ void RenderSkyPerspective(Bitmap& dst, const Bitmap& pan_bmp, double sky_cam_x, 
 		last_sky_y = y;
 	}
 
-	// Fill any remaining sky rows below last_sky_y strictly within end_y (no smeared streaks past horizon)
 	if (last_sky_y >= 0 && last_sky_y + 1 < end_y) {
 		if (fog.enabled) {
 			for (int y = last_sky_y + 1; y < end_y; ++y) {
@@ -161,7 +162,7 @@ void RaycastView::RenderBackground(float horizon_y, int sky_end_y, float camera_
 			RenderSkyPerspective(*surface, *bg_bmp, sky_cam_x, sky_cam_y, sky_height, camera_z, horizon_y,
 				focal, dir_x, dir_y, plane_x, plane_y, sky_end_y, is_map_parallax, fog);
 		} else {
-			RenderSkyFlat(*surface, *bg_bmp, cam_angle, horizon_y, sky_end_y, is_map_parallax);
+			RenderSkyFlat(*surface, *bg_bmp, cam_angle, horizon_y, sky_end_y, is_map_parallax, sky_pitch_scroll);
 		}
 	} else if (bg_color.alpha > 0) {
 		surface->FillRect(Rect(0, 0, surface->GetWidth(), std::min(sky_end_y, surface->GetHeight())), bg_color);

@@ -130,37 +130,30 @@ public:
 		bool skip_wall = false;
 	};
 
-	/**
-	 * Custom sprite sheet override supporting all 4 DynModeSeven modes:
-	 * - angles == 1, frames == 1: static
-	 * - angles == 1, frames > 1:  animated, non-rotating
-	 * - angles > 1,  frames == 1: multi-angle rotating, non-animated
-	 * - angles > 1,  frames > 1:  multi-angle rotating and animated
-	 */
 	struct SpriteOverride {
-		int event_id = -1;           // <0: unbound (uses world_x/world_y), 0: hero, >0: map event ID
+		int event_id = -1;
 		std::string filename;
-		int frame_width = 0;         // 0 = auto (bitmap_w / angles)
-		int frame_height = 0;        // 0 = auto (bitmap_h / frames)
-		int angles = 1;              // horizontal directional slices
-		int frames = 1;              // vertical animation frames
-		int anim_speed = 0;          // 0 = follow character anim frame; >0 = auto-advance every N frames
-		bool follow_facing = true;   // rotate relative to entity facing direction
-		bool reverse_angles = false; // true = counter-clockwise sheet order
-		float angle_offset_deg = 0.0f; // 0 = back-first (RPG Maker order), 180 = front-first
+		int frame_width = 0;
+		int frame_height = 0;
+		int angles = 1;
+		int frames = 1;
+		int anim_speed = 0;
+		bool follow_facing = true;
+		bool reverse_angles = false;
+		float angle_offset_deg = 0.0f;
 		bool has_world_pos = false;
 		float world_x = 0.0f;
 		float world_y = 0.0f;
-		float shift_x = 0.0f;        // world-space tile offset X
-		float shift_y = 0.0f;        // world-space tile offset Y
+		float shift_x = 0.0f;
+		float shift_y = 0.0f;
 		float z = 0.0f;
 		bool z_relative = true;
 		bool has_world_height = false;
 		float world_height = 1.0f;
 		float scale_x = 1.0f;
 		float scale_y = 1.0f;
-		float off_x = 0.0f;          // screen-space pixel offset X
-		float off_y = 0.0f;          // screen-space pixel offset Y
+		float off_x = 0.0f;
+		float off_y = 0.0f;
 		float depth_bias = 0.0f;
 		int opacity = 255;
 		bool transparent = true;
@@ -179,13 +172,16 @@ public:
 	void SetSkyMode(int sky_mode);
 	int GetSkyMode() const { return sky_mode; }
 	void SetSkyHeight(float height);
+	void SetSkyPitchScroll(bool enabled);
+	void SetUseMapParallax(bool enabled);
+	void SetClipBillboardsAtHorscan(bool enabled);
 
 	void SetFov(int fov_deg);
 	void SetPlayerVisible(bool visible);
 	void SetPlayerHeight(float height);
 	void SetFreeFacing(bool enabled);
+	void SetSpritePixelMatch(bool enabled);
 
-	// Target & camera controls
 	void SetTargetMode(TargetMode mode);
 	TargetMode GetTargetMode() const { return target_mode; }
 	void SetTargetPosition(float x, float y, float z, bool z_relative = true);
@@ -197,19 +193,17 @@ public:
 	void MoveCamera(float dist, float angle_deg);
 	void SetCameraPitch(float pitch_deg);
 	void SetHorizonOffset(float offset_px);
-	void SetHorizonScanline(int y); // -1 = auto (at vanishing point), >= 0 = explicit horscan cutoff
+	void SetHorizonScanline(int y);
 	void SetFocalScale(float scale_x, float scale_y);
 	void SetSpriteScale(float scale_x, float scale_y);
 	void SetCameraGlobalSpriteOffset(float off_x, float off_y);
 	void SetMaxRayDistance(float dist);
 
-	// Lighting & atmosphere
-	void SetSideShade(float factor); // [0..1]; 1.0 = unshaded, 0.75 = classic dungeon shade
+	void SetSideShade(float factor);
 	void SetFogEnabled(bool enabled);
 	void SetFogColor(const Color& color);
 	void SetFogRange(float start_dist, float end_dist);
 
-	// World physics & rules
 	void SetMaxStepHeight(float height);
 	void SetPlayerRadius(float radius);
 	void SetLegacyTerrainRules(bool enabled);
@@ -221,17 +215,14 @@ public:
 	float GetCameraAngleDeg() const;
 	bool IsFlatMap() const { return is_flat_map; }
 
-	// Map wrapping override (Auto follows Game_Map loop settings)
 	void SetWrapMode(WrapMode mode);
 	WrapMode GetWrapMode() const { return wrap_mode; }
 
-	// Background / sky controls
 	void SetBackgroundEnabled(bool enabled);
 	void SetBackgroundImage(std::string_view filename);
 	void ClearBackgroundImage();
 	void SetBackgroundColor(const Color& color);
 
-	// Non-wrapping map boundary plane texture
 	void SetBoundaryTile(int lower_tile_idx);
 	void SetBoundaryMapTile(int map_x, int map_y);
 	void SetBoundaryImage(std::string_view filename, bool transparent = false);
@@ -239,11 +230,9 @@ public:
 	void ClearBoundaryHeight();
 	void ClearBoundaryTexture();
 
-	// Non-destructive lower-layer tile swap
 	void SwapTile(int old_lower_idx, int new_lower_idx);
 	void ClearTileSwaps();
 
-	// Custom sprite overrides (hero, events, or free/tagged sprites)
 	void SetSpriteOverride(std::string tag, SpriteOverride ov);
 	bool HasSpriteOverride(std::string_view tag) const;
 	void SetSpritePosition(std::string_view tag, float x, float y);
@@ -260,7 +249,6 @@ public:
 	void SetEventSpriteOverride(int event_id, SpriteOverride ov);
 	void RemoveEventSpriteOverride(int event_id);
 
-	// Reset all dynamic overrides/config
 	void ResetConfig();
 
 	void MarkCellsDirty() { cells_dirty = true; }
@@ -361,7 +349,6 @@ private:
 		float floor_flat_z = 0.0f;
 		bool floor_flat_z_rel = true;
 
-		// Cached raw pointers (refreshed only on map load / JSON / tile / tone / anim change)
 		const uint32_t* lower_px = nullptr;
 		int lower_stride = 0;
 		bool lower_opaque = true;
@@ -570,6 +557,9 @@ private:
 	int move_type = kMoveTypeGrid;
 	int sky_mode = kSkyModeFlat;
 	float sky_height = 4.0f;
+	bool sky_pitch_scroll = true;
+	bool use_map_parallax = true;
+	bool clip_billboards_at_horscan = true;
 	float fov_rad = 0.0f;
 	bool player_visible = false;
 	bool free_facing = false;
@@ -578,14 +568,12 @@ private:
 	WrapMode wrap_mode = WrapMode::Auto;
 	UpperTileMode default_upper_mode = UpperTileMode::Auto;
 
-	// target_mode == TargetMode::Player: local offset (x=right, y=forward, z=up)
 	float follow_off_x = 0.0f;
 	float follow_off_y = 0.0f;
 	float follow_off_z = 0.5f;
 	bool follow_z_relative = true;
 	float follow_yaw_rad = 0.0f;
 
-	// target_mode == TargetMode::Point: world pivot + local camera offset
 	float point_x = 0.0f;
 	float point_y = 0.0f;
 	float point_z = 0.0f;
@@ -596,7 +584,6 @@ private:
 	float point_off_z = 2.0f;
 	bool point_cam_z_relative = true;
 
-	// target_mode == TargetMode::None: free world camera
 	float free_x = 0.0f;
 	float free_y = 0.0f;
 	float free_z = 0.5f;
@@ -614,14 +601,12 @@ private:
 	float global_obj_off_y = 0.0f;
 	float max_ray_dist = 48.0f;
 
-	// Lighting & fog
-	uint32_t side_shade_256 = 192u; // 0.75 * 256
+	uint32_t side_shade_256 = 192u;
 	bool fog_enabled = false;
 	Color fog_color{ 0, 0, 0, 255 };
 	float fog_start = 12.0f;
 	float fog_end = 48.0f;
 
-	// World physics & compatibility
 	float max_step_height = 0.45f;
 	float player_radius = 0.28f;
 	bool legacy_terrain_rules = true;
@@ -641,12 +626,10 @@ private:
 	float locked_cam_x = 0.0f;
 	float locked_cam_y = 0.0f;
 
-	// Background / sky state
 	bool bg_enabled = true;
 	std::string bg_image_name;
 	Color bg_color{ 0, 0, 0, 0 };
 
-	// Boundary texture state (used when map doesn't wrap)
 	BoundarySource boundary_source = BoundarySource::None;
 	int boundary_tile_idx = -1;
 	int boundary_map_x = 0;
@@ -703,20 +686,17 @@ private:
 	std::vector<CompositeRule> composite_rules;
 	std::vector<CompositeInstance> composite_instances;
 
-	// Custom sprite overrides
 	std::unordered_map<std::string, SpriteOverride> sprite_overrides;
 	bool has_hero_override = false;
 	SpriteOverride hero_override;
 	std::unordered_map<int, SpriteOverride> event_overrides;
 
-	// Reusable per-frame scratch buffers
 	std::vector<WallEvent> wall_events;
 	std::vector<int> wall_event_grid;
 	std::vector<Billboard> billboard_entries;
 	std::vector<ElevBillboard> draw_entries;
 	std::vector<TransColDraw> trans_draws;
 
-	// Texture caches
 	std::unordered_map<uint32_t, CachedTile> floor_wall_cache;
 	std::unordered_map<uint32_t, CachedTile> upper_cache;
 	std::unordered_map<int, CachedTile> chipset_lower_cache;

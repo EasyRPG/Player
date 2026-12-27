@@ -36,7 +36,6 @@ void RaycastView::PushColumnSpan(int x, float depth, int y_top, int y_bottom) {
 			if (y_bottom < prev.y_bottom) prev.y_bottom = y_bottom;
 			return;
 		}
-		// Skip spans that do not tighten occlusion
 		if (y_top <= prev.y_top && y_bottom >= prev.y_bottom) {
 			return;
 		}
@@ -90,7 +89,6 @@ void RaycastView::RenderFlatFloor(uint32_t* dst_pixels, int dst_stride, int scre
 	const float d_ray_x = (2.0f * plane_x) * inv_w;
 	const float d_ray_y = (2.0f * plane_y) * inv_w;
 
-	// Start immediately below the vanishing point (or explicit horscan) — zero horizon gap
 	const int start_y = std::max(floor_clip_top, static_cast<int>(std::floor(horizon_y + 0.5f)));
 
 	for (int y = start_y; y < screen_h; ++y) {
@@ -136,14 +134,25 @@ void RaycastView::RenderFlatFloor(uint32_t* dst_pixels, int dst_stride, int scre
 
 			if (mx >= 0 && mx < mw && my >= 0 && my < mh) {
 				const CellData& c = cell_arr[my * mw + mx];
-				if (c.lower_px) {
-					const int tx = static_cast<int>((fx >> (16 - Raycast::kTileShift)) & Raycast::kTileMask);
-					const int ty = static_cast<int>((fy >> (16 - Raycast::kTileShift)) & Raycast::kTileMask);
-					const uint32_t px = c.lower_px[ty * c.lower_stride + tx];
-					if (c.lower_opaque || (px & pf.alpha_mask) == pf.alpha_mask) {
-						dst_row[x] = (fog_t == 0u) ? px : Raycast::BlendFogOpaqueFast(px, fog_t, fog, pf);
-					} else {
-						Raycast::EmitAlphaPixel(dst_row[x], px, fog_t, false, 256u, fog, pf);
+				const int tx = static_cast<int>((fx >> (16 - Raycast::kTileShift)) & Raycast::kTileMask);
+				const int ty = static_cast<int>((fy >> (16 - Raycast::kTileShift)) & Raycast::kTileMask);
+				if (c.has_floor_flat && c.upper_px && c.upper_opaque) {
+					const uint32_t upx = c.upper_px[ty * c.upper_stride + tx];
+					dst_row[x] = (fog_t == 0u) ? upx : Raycast::BlendFogOpaqueFast(upx, fog_t, fog, pf);
+				} else {
+					if (c.lower_px) {
+						const uint32_t px = c.lower_px[ty * c.lower_stride + tx];
+						if (c.lower_opaque || (px & pf.alpha_mask) == pf.alpha_mask) {
+							dst_row[x] = (fog_t == 0u) ? px : Raycast::BlendFogOpaqueFast(px, fog_t, fog, pf);
+						} else {
+							Raycast::EmitAlphaPixel(dst_row[x], px, fog_t, false, 256u, fog, pf);
+						}
+					}
+					if (c.has_floor_flat && c.upper_px) {
+						const uint32_t upx = c.upper_px[ty * c.upper_stride + tx];
+						if ((upx & pf.alpha_mask) != 0u) {
+							Raycast::EmitAlphaPixel(dst_row[x], upx, fog_t, false, 256u, fog, pf);
+						}
 					}
 				}
 			} else if (has_boundary) {
@@ -457,7 +466,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 					}
 				}
 
-				// Hanging wall overlay (ladders, stairs, windows, paintings, torches, signs)
 				if (cell.has_wall_hang && cell.upper_px && solid_top > prev_top_h) {
 					const uint8_t hit_face = Raycast::GetHitFaceMask(entry_side, ray_dir_x, ray_dir_y);
 					if (cell.wall_hang_faces & hit_face) {
@@ -473,7 +481,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 					}
 				}
 
-				// Transparent / cutout extruded side face (does NOT block y_bottom)
 				if (has_trans_extrude && cell.upper_px && cell.extrude_top > cell_h) {
 					const int ey0 = std::max(y_top, Raycast::ProjectEdgeY(horizon_y, camera_z, cell.extrude_top, inv_e));
 					const int ey1 = std::min(y_bottom, Raycast::ProjectEdgeY(horizon_y, camera_z, cell_h, inv_e));
@@ -497,7 +504,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 				return out_y0 < out_y1;
 			};
 
-			// Horizontal top / floor surface (exact pixel-center rounding)
 			if (solid_block_ev != nullptr) {
 				if (camera_z > solid_block_top && exit_dist > 0.001f) {
 					int sy0 = 0, sy1 = 0;
@@ -522,7 +528,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 						draw_horizontal_raw(x, sy0, sy1, solid_top, ray_dir_x, ray_dir_y, map_x, map_y, cell.lower_px, cell.lower_stride);
 					}
 
-					// Flat upper-layer decal on the floor (rugs, grates, cracks, bones)
 					if (cell.has_floor_flat && cell.upper_px) {
 						const float fz = (cell.floor_flat_z_rel ? cell_h : 0.0f) + cell.floor_flat_z;
 						if (std::fabs(fz - solid_top) < 1e-4f) {
@@ -545,7 +550,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 				}
 			}
 
-			// Transparent / cutout extruded top cap
 			if (has_trans_extrude && cell.upper_px && camera_z > cell.extrude_top && exit_dist > 0.001f && y_top < y_bottom) {
 				int ty0 = 0, ty1 = 0;
 				if (project_floor_span(cell.extrude_top, ty0, ty1)) {
@@ -554,7 +558,6 @@ void RaycastView::RenderColumns(Scene_Map& scene, uint32_t* dst_pixels, int dst_
 				}
 			}
 
-			// Overhead ceiling plane
 			if (cell.has_ceiling && exit_dist > 0.001f && y_top < y_bottom && camera_z < cell.ceil_z) {
 				int cy0 = y_top;
 				if (!first_step && entry_dist > 0.001f) {

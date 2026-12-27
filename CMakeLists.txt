@@ -121,6 +121,8 @@ add_library(${PROJECT_NAME} OBJECT
 	src/dynrpg_particle_v2.h
 	src/dynrpg_textplugin.cpp
 	src/dynrpg_textplugin.h
+	src/dynrpg_modeseven.cpp
+	src/dynrpg_modeseven.h
 	src/enemyai.cpp
 	src/enemyai.h
 	src/exe_reader.cpp
