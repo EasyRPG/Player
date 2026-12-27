@@ -32,6 +32,7 @@
 #include "utils.h"
 
 #include <algorithm>
+#include <cmath>
 
 DynRpg::MinimapPlugin::MinimapPlugin(Game_DynRpg& instance) :
 	DynRpgPlugin(dll_name, instance), Drawable(Priority_Frame + 1, Drawable::Flags::Global) {
@@ -83,23 +84,29 @@ void DynRpg::MinimapPlugin::LoadMap() {
 
 Color DynRpg::MinimapPlugin::GetTileColor(int x, int y, bool blocked) const {
 	int terrain_id = terrains[static_cast<size_t>(x) + y * map_width];
-	auto it = terrain_colors.find(terrain_id);
+	Color col = blocked ? bgcolor : fgcolor;
 
-	if (it != terrain_colors.end()) {
+	auto cit = terrain_colors.find(terrain_id);
+	if (cit != terrain_colors.end()) {
 		if (!blocked) {
-			return it->second;
+			col = cit->second;
+		} else {
+			// Darken blocked edges/walls for contrast
+			col = Color(
+				static_cast<uint8_t>(cit->second.red * 0.6f),
+				static_cast<uint8_t>(cit->second.green * 0.6f),
+				static_cast<uint8_t>(cit->second.blue * 0.6f),
+				255
+			);
 		}
-		// Darken blocked edges/walls for contrast
-		return Color(
-			static_cast<uint8_t>(it->second.red * 0.6f),
-			static_cast<uint8_t>(it->second.green * 0.6f),
-			static_cast<uint8_t>(it->second.blue * 0.6f),
-			255
-		);
 	}
 
-	// Fallback to original passable / impassable colors
-	return blocked ? bgcolor : fgcolor;
+	auto ait = terrain_alphas.find(terrain_id);
+	if (ait != terrain_alphas.end()) {
+		col.alpha = static_cast<uint8_t>(std::clamp(ait->second, 0, 255));
+	}
+
+	return col;
 }
 
 void DynRpg::MinimapPlugin::DrawMap() {
@@ -107,7 +114,7 @@ void DynRpg::MinimapPlugin::DrawMap() {
 		return;
 	}
 
-	minimap = Bitmap::Create(map_width * 2, map_height * 2, false);
+	minimap = Bitmap::Create(map_width * 2, map_height * 2, true);
 	auto* px = reinterpret_cast<uint32_t*>(minimap->pixels());
 	const int stride = minimap->pitch() / sizeof(uint32_t);
 
@@ -116,7 +123,18 @@ void DynRpg::MinimapPlugin::DrawMap() {
 	};
 
 	auto to_uint32 = [](const Color& c) -> uint32_t {
-		return Bitmap::pixel_format.rgba_to_uint32_t(c.red, c.green, c.blue, 255);
+		if (c.alpha == 0) {
+			return 0;
+		}
+		if (c.alpha == 255) {
+			return Bitmap::pixel_format.rgba_to_uint32_t(c.red, c.green, c.blue, 255);
+		}
+		return Bitmap::pixel_format.rgba_to_uint32_t(
+			static_cast<uint8_t>((c.red * c.alpha) / 255),
+			static_cast<uint8_t>((c.green * c.alpha) / 255),
+			static_cast<uint8_t>((c.blue * c.alpha) / 255),
+			c.alpha
+		);
 	};
 
 	for (int i = 0; i < map_height; ++i) {
@@ -148,7 +166,6 @@ void DynRpg::MinimapPlugin::DrawMap() {
 		}
 	}
 }
-
 void DynRpg::MinimapPlugin::DestroyMinimap() {
 	minimap.reset();
 	rect_surface.reset();
@@ -765,17 +782,33 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			return true;
 		}
 
-		// Supports RGB: @set_terrain_color 1, 34, 177, 76
-		// Supports Name: @set_terrain_color 1, "green"
+		// Supports RGB (+ optional alpha): @set_terrain_color 1, 34, 177, 76[, 180]
+		// Supports Name (+ optional alpha): @set_terrain_color 1, "green"[, 180]
 		if (args.size() >= 4 && !args[3].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 1, &okay);
 			if (okay) {
 				terrain_colors[terrain_id] = Color(r, g, b, 255);
+				if (args.size() >= 5 && !args[4].empty()) {
+					int a = DynRpg::ParseArg<int>(func, args, 4, &okay);
+					if (okay) {
+						terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+					}
+				}
 			}
 		} else if (args.size() >= 2) {
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 1, &okay);
 			if (okay) {
-				terrain_colors[terrain_id] = ParseNamedColor(col_name);
+				if (Utils::LowerCase(col_name) == "transparent") {
+					terrain_alphas[terrain_id] = 0;
+				} else {
+					terrain_colors[terrain_id] = ParseNamedColor(col_name);
+					if (args.size() >= 3 && !args[2].empty()) {
+						int a = DynRpg::ParseArg<int>(func, args, 2, &okay);
+						if (okay) {
+							terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+						}
+					}
+				}
 			}
 		}
 
@@ -785,8 +818,35 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		return true;
 	}
 
-	if (func == "clear_terrain_colors") {
-		terrain_colors.clear();
+	if (func == "set_terrain_alpha") {
+		int terrain_id = DynRpg::ParseArg<int>(func, args, 0, &okay);
+		if (!okay || terrain_id <= 0 || args.size() < 2 || args[1].empty()) {
+			return true;
+		}
+
+		const std::string val = Utils::LowerCase(Utils::TrimWhitespace(args[1]));
+		if (val == "default" || val == "reset") {
+			terrain_alphas.erase(terrain_id);
+		} else {
+			int a = DynRpg::ParseArg<int>(func, args, 1, &okay);
+			if (!okay) {
+				return true;
+			}
+			if (a < 0) {
+				terrain_alphas.erase(terrain_id);
+			} else {
+				terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+			}
+		}
+
+		if (minimap) {
+			DrawMap();
+		}
+		return true;
+	}
+
+	if (func == "clear_terrain_alphas") {
+		terrain_alphas.clear();
 		if (minimap) {
 			DrawMap();
 		}

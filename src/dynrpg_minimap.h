@@ -116,6 +116,7 @@ private:
 	std::vector<uint8_t> tiles;
 	std::vector<int> terrains;
 	std::map<int, Color> terrain_colors;
+	std::map<int, int> terrain_alphas;
 	BitmapRef minimap;
 
 	MinimapShape shape = MinimapShape::Rectangle;
