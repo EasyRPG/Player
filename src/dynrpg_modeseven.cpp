@@ -27,6 +27,7 @@
 #include "game_map.h"
 #include "game_pictures.h"
 #include "game_player.h"
+#include "game_variables.h"
 #include "main_data.h"
 #include "options.h"
 #include "player.h"
@@ -445,8 +446,8 @@ bool ModeSeven::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yiel
 	}
 	if (func == "is_mode7_rendering") {
 		const int var_id = DynRpg::ParseArg<int>(func, args, 0, &okay);
-		if (okay) {
-			instance.SetVariable(var_id, render_mode7 ? 1 : 0);
+		if (okay && Main_Data::game_variables) {
+			Main_Data::game_variables->Set(var_id, render_mode7 ? 1 : 0);
 			Game_Map::SetNeedRefreshForVarChange(var_id);
 		}
 		return true;
