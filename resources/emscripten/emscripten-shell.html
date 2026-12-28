@@ -253,8 +253,8 @@
         position: fixed;
         inset: 0;
         margin: auto;
-        width: min(20rem, calc(100vw - 2rem));
-        padding: 1.05rem 1.1rem 1.1rem;
+        width: 22rem;
+        padding: 0;
         color: white;
         background: hsl(0 0% 10%);
         border: 1px solid var(--save-line);
@@ -306,6 +306,11 @@
         #save-dialog::backdrop {
           transition: none;
         }
+      }
+
+      /* The padding sits here, so a click into it misses the dialog. */
+      .save-panel {
+        padding: 1.05rem 1.1rem 1.1rem;
       }
 
       .save-header {
@@ -542,21 +547,23 @@
       <canvas id="canvas" tabindex="-1"></canvas>
 
       <dialog id="save-dialog" aria-labelledby="save-title">
-        <div class="save-header">
-          <h2 id="save-title" class="save-title">Saves</h2>
-          <button
-            id="save-close"
-            class="save-button"
-            type="button"
-            aria-label="Close"
-          >
-            <svg width="18" height="18" aria-hidden="true">
-              <use href="#icon-close" />
-            </svg>
-          </button>
-        </div>
+        <div class="save-panel">
+          <div class="save-header">
+            <h2 id="save-title" class="save-title">Saves</h2>
+            <button
+              id="save-close"
+              class="save-button"
+              type="button"
+              aria-label="Close"
+            >
+              <svg width="18" height="18" aria-hidden="true">
+                <use href="#icon-close" />
+              </svg>
+            </button>
+          </div>
 
-        <div id="save-list"></div>
+          <div id="save-list"></div>
+        </div>
       </dialog>
 
       <button id="save-toast" type="button">
