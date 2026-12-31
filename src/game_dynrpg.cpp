@@ -39,6 +39,7 @@
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_gameclock.h"
 #include "dynrpg_textplugin.h"
+#include "dynrpg_keyboard_mouse_input.h"
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
 #include "dynrpg_params.h"
@@ -246,6 +247,10 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
+	}
+
+	if (Player::IsPatchDynRpg()) {
+		plugins.emplace_back(new DynRpg::KeyboardMouseInput(*this));
 	}
 
 	plugins_loaded = true;
@@ -694,6 +699,13 @@ void Game_DynRpg::Save(int slot) {
 }
 
 void Game_DynRpg::Update() {
+
+	if (!Player::IsPatchDynRpg() && !Player::HasEasyRpgExtensions()) {
+		return;
+	}
+
+	InitPlugins();
+
 	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->Update();
