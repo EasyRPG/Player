@@ -77,13 +77,18 @@ private:
 		int id = 0;
 		int alpha = -1; // -1 = inherit global target_alpha
 		bool outline = false;
-		Color outline_color = Color(255, 0, 0, 255); // Default red outline
+		Color outline_color = Color(255, 0, 0, 255);
 		int outline_alpha = -1; // -1 = follow target's effective alpha
 		bool flash = false;
-		int flash_period = 30; // Full blink cycle in frames (30 = 0.5s at 60 FPS)
+		int flash_period = 30;
+		BitmapRef texture; // Optional custom icon (e.g. red X)
 		TargetType type = TargetType::Coordinates;
 		Color color = Color(255, 255, 255, 255);
 	};
+
+	BitmapRef map_texture;
+	BitmapRef hero_texture;
+	std::map<int, BitmapRef> terrain_textures;
 
 	void DrawTargetMarker(Bitmap& dst, int dx, int dy, const Target& target, uint8_t eff_target_alpha, const Rect& clip_rect) const;
 
@@ -101,7 +106,11 @@ private:
 
 	void DrawMinimapRect(Bitmap& dst);
 
-	void LoadMap();
+	int loaded_map_id = 0;
+	bool map_loop_h = false;
+	bool map_loop_v = false;
+
+	void LoadMap(int map_id = 0);
 	void DrawMap();
 	void DestroyMinimap();
 	void BuildGlobeLut();
@@ -131,6 +140,10 @@ private:
 	int ynull = 5;
 	int wsize = 40;
 	int hsize = 30;
+
+	bool custom_center = false;
+	int custom_center_x = 0; // In tiles
+	int custom_center_y = 0; // In tiles
 
 	Color fgcolor = Color(100, 140, 235, 255);
 	Color bgcolor = Color(100, 215, 235, 255);
