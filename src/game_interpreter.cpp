@@ -77,6 +77,7 @@
 #include "algo.h"
 #include "sprite_picture.h"
 #include "bitmap.h"
+#include "scene_load.h"
 
 using namespace Game_Interpreter_Shared;
 
@@ -95,6 +96,7 @@ Game_Interpreter::~Game_Interpreter() {
 
 // Clear.
 void Game_Interpreter::Clear() {
+	ResetDynRpgFrames(0);
 	_state = {};
 	_keyinput = {};
 	_async_op = {};
@@ -148,6 +150,7 @@ void Game_Interpreter::PushInternal(
 		Main_Data::game_player->SetEncounterCalling(false);
 	}
 
+	ResetDynRpgFrames(_state.stack.size());
 	_state.stack.push_back(std::move(frame));
 }
 
@@ -611,8 +614,39 @@ void Game_Interpreter::SkipToNextConditional(std::initializer_list<Cmd> codes, i
 // Execute Command.
 bool Game_Interpreter::ExecuteCommand() {
 	auto& frame = GetFrame();
-	const auto& com = frame.commands[frame.current_command];
-	return ExecuteCommand(com);
+	const int frame_index = static_cast<int>(_state.stack.size()) - 1;
+	const int index = frame.current_command;
+
+	// DynRPG plugins (DynParams) may rewrite the command. Like DynRPG in RPG_RT,
+	// the original is restored once the command was executed, i.e. when another
+	// command runs: a command repeated until it is done stays rewritten.
+	if (_dynrpg_restore && (_dynrpg_restore->frame != frame_index || _dynrpg_restore->index != index)) {
+		RestoreDynRpgCommand();
+	}
+	auto original = Main_Data::game_dynrpg->OnEventCommand(*this, frame);
+	if (original && !_dynrpg_restore) {
+		_dynrpg_restore = DynRpgRestore{frame_index, index, std::move(*original)};
+	}
+
+	return ExecuteCommand(frame.commands[index]);
+}
+
+void Game_Interpreter::RestoreDynRpgCommand() {
+	auto restore = std::move(*_dynrpg_restore);
+	_dynrpg_restore.reset();
+
+	if (restore.frame < static_cast<int>(_state.stack.size())) {
+		auto& commands = _state.stack[restore.frame].commands;
+		if (restore.index < static_cast<int>(commands.size())) {
+			commands[restore.index] = std::move(restore.original);
+		}
+	}
+}
+
+void Game_Interpreter::ResetDynRpgFrames(int first_frame) {
+	if (_dynrpg_restore && _dynrpg_restore->frame >= first_frame) {
+		_dynrpg_restore.reset();
+	}
 }
 
 bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
@@ -2106,6 +2140,17 @@ bool Game_Interpreter::CommandPlaySound(lcf::rpg::EventCommand const& com) { // 
 }
 
 bool Game_Interpreter::CommandEndEventProcessing(lcf::rpg::EventCommand const& /* com */) { // code 12310
+	if (auto var_id = Player::game_config.patch_better_aep.Get()) {
+		switch (Main_Data::game_variables->Get(var_id)) {
+			case 1:
+				Scene::instance->SetRequestedScene(std::make_shared<Scene_Load>());
+				return true;
+			case 2:
+				_async_op = AsyncOp::MakeExitGame();
+				return true;
+		}
+	}
+
 	EndEventProcessing();
 	return true;
 }
@@ -2124,6 +2169,13 @@ std::optional<bool> Game_Interpreter::HandleDynRpgScript(const lcf::rpg::EventCo
 			}
 		}
 
+		// DynRPG reads a comment as a whole: its other lines are appended after a
+		// line break and are never commands of their own, even starting with @
+		const bool dynrpg = Player::IsPatchDynRpg();
+		if (dynrpg && com.code == static_cast<int32_t>(Cmd::Comment_2)) {
+			return {};
+		}
+
 		auto& frame = GetFrame();
 		const auto& list = frame.commands;
 		auto& index = frame.current_command;
@@ -2133,12 +2185,15 @@ std::optional<bool> Game_Interpreter::HandleDynRpgScript(const lcf::rpg::EventCo
 		// Concat everything that is not another command or a new comment block
 		for (size_t i = index + 1; i < list.size(); ++i) {
 			const auto& cmd = ResolveEventCommand(list[i]);
-			if (cmd.code == static_cast<uint32_t>(Cmd::Comment_2) &&
-					!cmd.string.empty() && cmd.string[0] != '@') {
-				command += ToString(cmd.string);
-			} else {
+			if (cmd.code != static_cast<uint32_t>(Cmd::Comment_2)) {
 				break;
 			}
+			if (dynrpg) {
+				command += "\r\n";
+			} else if (cmd.string.empty() || cmd.string[0] == '@') {
+				break;
+			}
+			command += ToString(cmd.string);
 		}
 
 		return Main_Data::game_dynrpg->Invoke(command, this);
@@ -2161,10 +2216,10 @@ std::optional<bool> Game_Interpreter::HandleDestinyScript(const lcf::rpg::EventC
 
 bool Game_Interpreter::CommandComment(const lcf::rpg::EventCommand &com) {
 	if (auto handled = HandleDynRpgScript(com); handled.has_value()) {
-		return handled.value();
+		return *handled;
 	}
 	if (auto handled = HandleDestinyScript(com); handled.has_value()) {
-		return handled.value();
+		return *handled;
 	}
 
 	return true;
@@ -4662,6 +4717,8 @@ bool Game_Interpreter::CommandManiacShowStringPicture(lcf::rpg::EventCommand con
 	params.position_y = ValueOrVariableBitfield(com.parameters[0], 1, com.parameters[3]);
 	params.magnify_width = ValueOrVariableBitfield(com.parameters[0], 2, com.parameters[4]);
 	params.top_trans = ValueOrVariableBitfield(com.parameters[0], 3, com.parameters[5]);
+	// one transparency for the whole picture: the lower half stayed opaque
+	params.bottom_trans = params.top_trans;
 	params.red = com.parameters[6];
 	params.green = com.parameters[7];
 	params.blue = com.parameters[8];
@@ -5918,8 +5975,10 @@ bool Game_Interpreter::CommandManiacWritePicture(lcf::rpg::EventCommand const& c
 		auto img_out = FileFinder::OpenWrite(filename);
 		if (img_out) {
 			bitmap->WritePNG(img_out, src_rect);
-			// Not ideal but figuring out the exact cache entry is complicated
-			Cache::Invalidate("Picture");
+			// Not ideal (uses first folder in the path) but figuring out the
+			// exact cache entry is complicated
+			std::string cache_prefix = FileFinder::SplitPath(FileFinder::MakeCanonical(filename)).front();
+			Cache::Invalidate(cache_prefix);
 		} else {
 			Output::Warning("ManiacSaveImage: Failed to open file for writing: {}", filename);
 		}
@@ -6022,12 +6081,17 @@ bool Game_Interpreter::CommandManiacCallCommand(lcf::rpg::EventCommand const& co
 
 	switch (static_cast<Cmd>(cmd.code)) {
 		case Cmd::JumpToLabel:
-		case Cmd::Label:
 		case Cmd::Loop:
 		case Cmd::BreakLoop:
 		case Cmd::EndLoop:
 		case Cmd::EndEventProcessing:
 		case Cmd::EraseEvent:
+		case Cmd::ConditionalBranch:
+		case Cmd::ConditionalBranch_B:
+		case Cmd::ShowChoice:
+		case Cmd::EnemyEncounter:
+		case Cmd::OpenShop:
+		case Cmd::ShowInn:
 			// Everything that is flow control must (unfortunately) run inside
 			// current frame
 			return ExecuteCommand(cmd);

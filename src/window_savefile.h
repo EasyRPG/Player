@@ -34,6 +34,14 @@ public:
 	Window_SaveFile(int ix, int iy, int iwidth, int iheight);
 
 	/**
+	 * Draws the window clipped to the scrollable area of the file scenes.
+	 * The background stays visible in the space reserved for the scroll arrows.
+	 *
+	 * @param dst bitmap to draw on
+	 */
+	void Draw(Bitmap& dst) override;
+
+	/**
 	 * Renders the current save on the window.
 	 */
 	void Refresh();

@@ -19,18 +19,31 @@
 #include "game_dynrpg.h"
 #include "filefinder.h"
 #include "game_actors.h"
+#include "game_interpreter.h"
+#include "game_interpreter_shared.h"
+#include "game_map.h"
 #include "game_strings.h"
+#include "game_switches.h"
 #include "game_variables.h"
 #include "main_data.h"
+#include "options.h"
 #include "output.h"
 #include "player.h"
+#include "rect.h"
 
 #include <cstring>
 #include <fstream>
+#include <lcf/inireader.h>
+#include <lcf/rpg/saveeventexecframe.h>
 
 #include "dynrpg_easyrpg.h"
+#include "dynrpg_gameclock.h"
 #include "dynrpg_textplugin.h"
 #include "dynrpg_animated_monsters.h"
+#include "dynrpg_particle_v1.h"
+#include "dynrpg_particle_v2.h"
+#include "dynrpg_params.h"
+
 
 enum DynRpg_ParseMode {
 	ParseMode_Function,
@@ -125,7 +138,7 @@ static std::string ParseToken(std::string token, std::string_view function_name)
 				return token;
 			}
 
-			// Convert backwards
+			// Convert backwards (var_part is stored uppercase)
 			for (std::string::reverse_iterator it = tmp.rbegin(); it != tmp.rend(); ++it) {
 				if (*it == 'N') {
 					if (!Main_Data::game_actors->ActorExists(number)) {
@@ -150,18 +163,19 @@ static std::string ParseToken(std::string token, std::string_view function_name)
 		} else if (number_encountered || (chr >= '0' && chr <= '9')) {
 			number_encountered = true;
 			number_part << chr;
-		} else if (chr == 'N') {
+		} else if (chr == 'N' || chr == 'n') {
+			// DynRPG tokens are case-insensitive ("v12" == "V12")
 			if (!first) {
 				break;
 			}
-			var_part << chr;
-		} else if (chr == 'V') {
-			var_part << chr;
-		} else if (chr == 'T' && Player::IsPatchManiac()) {
+			var_part << 'N';
+		} else if (chr == 'V' || chr == 'v') {
+			var_part << 'V';
+		} else if ((chr == 'T' || chr == 't') && Player::IsPatchManiac()) {
 			if (!first) {
 				break;
 			}
-			var_part << chr;
+			var_part << 'T';
 		} else {
 			break;
 		}
@@ -175,6 +189,48 @@ static std::string ParseToken(std::string token, std::string_view function_name)
 	return token;
 }
 
+namespace {
+	/**
+	 * Must be active while plugin code runs (RAII).
+	 *
+	 * Switches and variables set by a plugin then behave as in DynRPG: They don't
+	 * trigger OnSetVariable and the event pages are not refreshed until the next
+	 * event command changes a switch or variable.
+	 */
+	class PluginCall {
+	public:
+		PluginCall() {
+			if (Main_Data::game_switches) {
+				switch_hook = Main_Data::game_switches->SetWriteHook([](int id) {
+					Game_Map::SetNeedDelayedRefreshForSwitchChange(id);
+				});
+			}
+			if (Main_Data::game_variables) {
+				variable_hook = Main_Data::game_variables->SetWriteHook([](int id, Game_Variables::Var_t) {
+					Game_Map::SetNeedDelayedRefreshForVarChange(id);
+					return true;
+				});
+			}
+		}
+
+		~PluginCall() {
+			if (Main_Data::game_switches) {
+				Main_Data::game_switches->SetWriteHook(switch_hook);
+			}
+			if (Main_Data::game_variables) {
+				Main_Data::game_variables->SetWriteHook(variable_hook);
+			}
+		}
+
+		PluginCall(const PluginCall&) = delete;
+		PluginCall& operator=(const PluginCall&) = delete;
+
+	private:
+		Game_Switches::WriteHook switch_hook = nullptr;
+		Game_Variables::WriteHook variable_hook = nullptr;
+	};
+}
+
 void Game_DynRpg::InitPlugins() {
 	if (plugins_loaded) {
 		return;
@@ -185,7 +241,12 @@ void Game_DynRpg::InitPlugins() {
 	}
 
 	if (Player::IsPatchDynRpg()) {
-		plugins.emplace_back(new DynRpg::TextPlugin(*this));
+		// true: plugins called by comments, on unless DynRPG.ini turns them off
+		AddPlugin<DynRpg::TextPlugin>(true);
+		AddPlugin<DynRpg::ParticleV1>(true);
+		AddPlugin<DynRpg::ParticleV2>(true);
+		AddPlugin<DynRpg::ParamsPlugin>(true);
+		AddPlugin<DynRpg::GameClockPlugin>();
 	}
 	if (Player::IsPatchDynRpg()) {
 	auto anim = std::make_unique<DynRpg::AnimatedMonsters>(*this);
@@ -194,6 +255,98 @@ void Game_DynRpg::InitPlugins() {
 	}
 
 	plugins_loaded = true;
+}
+
+Game_DynRpg::Game_DynRpg() {
+	if (Player::IsPatchDynRpg() && Main_Data::game_variables) {
+		Main_Data::game_variables->SetWriteHook([](int id, Game_Variables::Var_t value) {
+			return !Main_Data::game_dynrpg || Main_Data::game_dynrpg->OnSetVariable(id, value);
+		});
+	}
+}
+
+void Game_DynRpg::OnNewGame() {
+	if (!Player::IsPatchDynRpg()) {
+		return;
+	}
+	InitPlugins();
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		plugin->OnNewGame();
+	}
+}
+
+bool Game_DynRpg::HasPlugin(std::string_view name, bool by_comment) {
+	auto fs = FileFinder::Game();
+	if (!fs) {
+		return by_comment;
+	}
+
+	if (auto is = fs.OpenFile("DynRPG.ini")) {
+		lcf::INIReader ini(is);
+		if (ini.HasSection(name)) {
+			return ini.GetBoolean(name, "Enabled", true);
+		}
+	}
+
+	// As RPG_RT, which loads the DLLs of DynPlugins
+	return by_comment || !fs.FindFile("DynPlugins", ToString(name) + ".dll").empty();
+}
+
+bool Game_DynRpg::OnSetVariable(int id, int value) {
+	InitPlugins();
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		if (!plugin->OnSetVariable(id, value)) {
+			return false;
+		}
+	}
+	return true;
+}
+
+int Game_DynRpg::GetBattleSpeed() {
+	InitPlugins();
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		if (auto speed = plugin->GetBattleSpeed()) {
+			return *speed;
+		}
+	}
+	return 100;
+}
+
+void Game_DynRpg::OnFrame(Scene::SceneType scene) {
+	if (!Player::IsPatchDynRpg() || !Main_Data::game_variables) {
+		return;
+	}
+	InitPlugins();
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		plugin->OnFrame(scene);
+	}
+}
+
+void Game_DynRpg::OnSystemBackgroundDrawn(Bitmap& dst) {
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		plugin->OnSystemBackgroundDrawn(dst);
+	}
+}
+
+lcf::rpg::SaveEventExecFrame& Game_DynRpg::GetFrame(Game_Interpreter& interpreter) {
+	return interpreter.GetFrame();
+}
+
+int Game_DynRpg::GetEventId(Game_Interpreter& interpreter) {
+	const auto& frame = GetFrame(interpreter);
+	if (frame.event_id > 0) {
+		return frame.event_id;
+	}
+	using EventType = Game_Interpreter_Shared::EventType;
+	if ((frame.maniac_event_info >> 4) == static_cast<int>(EventType::CommonEvent)) {
+		return -frame.maniac_event_id;
+	}
+	return 0;
 }
 
 std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& args) {
@@ -322,6 +475,8 @@ std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& 
 					token.str("");
 					break;
 			}
+		} else if ((chr == '\r' || chr == '\n') && mode != ParseMode_Function) {
+			// DynRPG skips the line breaks between comment lines, even in strings
 		} else {
 			// Anything else that isn't special purpose
 			switch (mode) {
@@ -373,6 +528,17 @@ std::string DynRpg::ParseCommand(std::string command, std::vector<std::string>& 
 	return function_name;
 }
 
+std::string DynRpg::StripImageExtension(std::string file_name) {
+	const std::string lower = Utils::LowerCase(file_name);
+	for (std::string_view ext : FileFinder::IMG_TYPES) {
+		if (lower.size() > ext.size() && lower.compare(lower.size() - ext.size(), ext.size(), ext) == 0) {
+			file_name.erase(file_name.size() - ext.size());
+			break;
+		}
+	}
+	return file_name;
+}
+
 bool Game_DynRpg::Invoke(std::string_view command, Game_Interpreter* interpreter) {
 	InitPlugins();
 
@@ -383,7 +549,10 @@ bool Game_DynRpg::Invoke(std::string_view command, Game_Interpreter* interpreter
 		return true;
 	}
 
-	return Invoke(function_name, args, interpreter);
+	current_comment = ToString(command);
+	bool result = Invoke(function_name, args, interpreter);
+	current_comment.clear();
+	return result;
 }
 
 bool Game_DynRpg::Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter) {
@@ -391,6 +560,7 @@ bool Game_DynRpg::Invoke(std::string_view func, dyn_arg_list args, Game_Interpre
 
 	bool yield = false;
 
+	PluginCall call;
 	for (auto& plugin: plugins) {
 		if (plugin->Invoke(func, args, yield, interpreter)) {
 			return !yield;
@@ -421,13 +591,23 @@ void Game_DynRpg::Load(int slot) {
 	}
 
 	InitPlugins();
+	PluginCall call;
+	LoadPluginData(slot);
 
+	for (auto& plugin : plugins) {
+		plugin->OnLoadGame();
+	}
+}
+
+void Game_DynRpg::LoadPluginData(int slot) {
 	std::string filename = get_filename(slot);
 
 	auto in = FileFinder::Save().OpenInputStream(filename);
 
 	if (!in) {
-		Output::Warning("Couldn't read DynRPG save: {}", filename);
+		// Normal for saves made before DynRPG state was stored (e.g. by RPG_RT)
+		Output::Debug("No DynRPG save data: {}", filename);
+		return;
 	}
 
 	std::vector<uint8_t> in_buffer;
@@ -502,6 +682,7 @@ void Game_DynRpg::Save(int slot) {
 
 	out.write(header.c_str(), 8);
 
+	PluginCall call;
 	for (auto &plugin : plugins) {
 		uint32_t len = plugin->GetIdentifier().size();
 		Utils::SwapByteOrder(len);
@@ -520,6 +701,7 @@ void Game_DynRpg::Save(int slot) {
 
 void Game_DynRpg::Update() {
 	InitPlugins();
+	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->Update();
 	}
@@ -545,3 +727,19 @@ void Game_DynRpg::OnBattleEnd() {
 		plugin->OnBattleEnd();
 	}
 }
+std::optional<lcf::rpg::EventCommand> Game_DynRpg::OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame) {
+	std::optional<lcf::rpg::EventCommand> original;
+	PluginCall call;
+	for (auto& plugin : plugins) {
+		auto rewritten = plugin->OnEventCommand(interpreter, frame);
+		if (rewritten) {
+			auto& com = frame.commands[frame.current_command];
+			if (!original) {
+				original = std::move(com);
+			}
+			com = std::move(*rewritten);
+		}
+	}
+	return original;
+}
+

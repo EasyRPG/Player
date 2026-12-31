@@ -34,6 +34,8 @@ uint32_t GetRandomU32() { return rng(); }
 
 int32_t rng_lock_value = 0;
 bool rng_locked= false;
+
+constexpr int32_t float_scale = 0x1000000;
 }
 
 /** Generate a random number in the range [0,max] */
@@ -74,6 +76,14 @@ int32_t Rand::GetRandomNumber(int32_t from, int32_t to) {
 	return int32_t(ures);
 }
 
+float Rand::GetRandomFloat() {
+	return static_cast<float>(GetRandomNumber(0, float_scale - 1)) * (1.0f / float_scale);
+}
+
+float Rand::GetRandomFloat(float from, float to) {
+	return from + (to - from) * GetRandomFloat();
+}
+
 Rand::RNG& Rand::GetRNG() {
 	return rng;
 }
@@ -84,8 +94,7 @@ bool Rand::ChanceOf(int32_t n, int32_t m) {
 }
 
 bool Rand::PercentChance(float rate) {
-	constexpr auto scale = 0x1000000;
-	return GetRandomNumber(0, scale-1) < int32_t(rate * scale);
+	return GetRandomNumber(0, float_scale - 1) < int32_t(rate * float_scale);
 }
 
 bool Rand::PercentChance(int rate) {
