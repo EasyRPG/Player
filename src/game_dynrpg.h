@@ -29,11 +29,18 @@
 #include "output.h"
 #include "scene.h"
 #include "utils.h"
+#include "memory_management.h"
 #include <lcf/rpg/eventcommand.h>
 
 // Headers
 namespace lcf::rpg {
 	class SaveEventExecFrame;
+}
+
+class Game_Enemy;
+
+namespace DynRpg {
+class AnimatedMonsters;
 }
 
 class Bitmap;
@@ -184,6 +191,9 @@ public:
 	 */
 	void Load(int slot);
 	void Save(int slot);
+	BitmapRef GetAnimatedMonsterBitmap(const Game_Enemy& enemy) const;
+	void OnBattleStart();
+	void OnBattleEnd();
 
 	/** DynRPG onNewGame: a new game was started. */
 	void OnNewGame();
@@ -292,6 +302,8 @@ private:
 
 	// DynRpg Function table
 	dyn_rpg_func dyn_rpg_functions;
+
+	DynRpg::AnimatedMonsters* animated_monsters = nullptr;
 };
 
 /**
@@ -311,6 +323,8 @@ public:
 	virtual void Update() {}
 	virtual void Load(const std::vector<uint8_t>&) {}
 	virtual std::vector<uint8_t> Save() { return {}; }
+	virtual void OnBattleStart() {}
+	virtual void OnBattleEnd() {}
 	/**
 	 * DynRPG onEventCommand, see Game_DynRpg::OnEventCommand
 	 *

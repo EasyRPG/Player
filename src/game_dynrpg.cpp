@@ -39,6 +39,7 @@
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_gameclock.h"
 #include "dynrpg_textplugin.h"
+#include "dynrpg_animated_monsters.h"
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
 #include "dynrpg_params.h"
@@ -246,6 +247,11 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
+	}
+	if (Player::IsPatchDynRpg()) {
+	auto anim = std::make_unique<DynRpg::AnimatedMonsters>(*this);
+	animated_monsters = anim.get();
+	plugins.push_back(std::move(anim));
 	}
 
 	plugins_loaded = true;
@@ -694,12 +700,33 @@ void Game_DynRpg::Save(int slot) {
 }
 
 void Game_DynRpg::Update() {
+	InitPlugins();
 	PluginCall call;
 	for (auto& plugin : plugins) {
 		plugin->Update();
 	}
 }
 
+BitmapRef Game_DynRpg::GetAnimatedMonsterBitmap(const Game_Enemy& enemy) const {
+	if (animated_monsters) {
+		return animated_monsters->GetMonsterBitmap(enemy);
+	}
+	return nullptr;
+}
+
+void Game_DynRpg::OnBattleStart() {
+	InitPlugins();
+
+	for (auto& plugin : plugins) {
+		plugin->OnBattleStart();
+	}
+}
+
+void Game_DynRpg::OnBattleEnd() {
+	for (auto& plugin : plugins) {
+		plugin->OnBattleEnd();
+	}
+}
 std::optional<lcf::rpg::EventCommand> Game_DynRpg::OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame) {
 	std::optional<lcf::rpg::EventCommand> original;
 	PluginCall call;
