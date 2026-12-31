@@ -184,6 +184,7 @@ public:
 	 */
 	void Load(int slot);
 	void Save(int slot);
+	void OnBattleStart();
 
 	/** DynRPG onNewGame: a new game was started. */
 	void OnNewGame();
@@ -311,6 +312,7 @@ public:
 	virtual void Update() {}
 	virtual void Load(const std::vector<uint8_t>&) {}
 	virtual std::vector<uint8_t> Save() { return {}; }
+	virtual void OnBattleStart() {}
 	/**
 	 * DynRPG onEventCommand, see Game_DynRpg::OnEventCommand
 	 *

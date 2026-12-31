@@ -39,6 +39,7 @@
 #include "dynrpg_easyrpg.h"
 #include "dynrpg_gameclock.h"
 #include "dynrpg_textplugin.h"
+#include "dynrpg_battlerchange.h"
 #include "dynrpg_particle_v1.h"
 #include "dynrpg_particle_v2.h"
 #include "dynrpg_params.h"
@@ -246,6 +247,9 @@ void Game_DynRpg::InitPlugins() {
 		AddPlugin<DynRpg::ParticleV2>(true);
 		AddPlugin<DynRpg::ParamsPlugin>(true);
 		AddPlugin<DynRpg::GameClockPlugin>();
+	}
+	if (Player::IsPatchDynRpg()) {
+		plugins.emplace_back(new DynRpg::BattlerChange(*this));
 	}
 
 	plugins_loaded = true;
@@ -700,6 +704,12 @@ void Game_DynRpg::Update() {
 	}
 }
 
+void Game_DynRpg::OnBattleStart() {
+	InitPlugins();
+	for (auto& plugin : plugins) {
+		plugin->OnBattleStart();
+	}
+}
 std::optional<lcf::rpg::EventCommand> Game_DynRpg::OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame) {
 	std::optional<lcf::rpg::EventCommand> original;
 	PluginCall call;
