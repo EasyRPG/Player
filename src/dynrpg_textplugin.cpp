@@ -156,8 +156,8 @@ public:
 		}
 	}
 
-	std::vector<uint8_t> Save(const std::string& id) {
-		std::stringstream ss;
+	/** Writes the text as DynTextPlugin.dll does: x, y, text, color, 255, fixed, picture and ID, each followed by a comma */
+	void Save(std::stringstream& ss, const std::string& id) {
 		ss << x << "," << y << ",";
 		for (int i = 0; i < static_cast<int>(texts.size()); ++i) {
 			std::string t = texts[i];
@@ -169,19 +169,7 @@ public:
 			}
 
 		}
-		ss << "," << color << "," << id;
-
-		ss << "," << 255 << "," << (fixed ? "1" : "0") << "," << pic_id;
-
-		std::vector<uint8_t> data;
-
-		std::string s = ss.str();
-		size_t slen = s.size();
-
-		data.resize(slen);
-		data.insert(data.end(), s.begin(), s.end());
-
-		return data;
+		ss << "," << color << "," << 255 << "," << (fixed ? "1" : "0") << "," << pic_id << "," << id << ",";
 	}
 
 	/** @return the text with its escapes (\v[1], \i[1]...) replaced, the IDs too are parsed */
@@ -547,17 +535,12 @@ void DynRpg::TextPlugin::Load(const std::vector<uint8_t>& in_buffer) {
 }
 
 std::vector<uint8_t> DynRpg::TextPlugin::Save() {
-	std::vector<uint8_t> save_data;
 	std::stringstream ss;
 
 	for (auto& g : graphics) {
-		std::vector<uint8_t> res = g.second->Save(g.first);
-		save_data.reserve(save_data.size() + res.size() + 1);
-		save_data.insert(save_data.end(), res.begin(), res.end());
-
-		save_data.push_back(',');
+		g.second->Save(ss, g.first);
 	}
-	save_data.pop_back();
 
-	return DynRpgPlugin::Save();
+	std::string s = ss.str();
+	return std::vector<uint8_t>(s.begin(), s.end());
 }
