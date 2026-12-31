@@ -71,6 +71,7 @@ public:
 	void SetData(const std::vector<lcf::DBString>& s);
 	const Strings_t& GetData() const;
 	std::vector<lcf::DBString> GetLcfData() const;
+	void Clear();
 
 	std::string_view Get(int id) const;
 	std::string_view GetIndirect(int id, const Game_Variables& variables) const;
@@ -154,15 +155,14 @@ inline void Game_Strings::Set(Str_Params params, std::string_view string) {
 }
 
 inline void Game_Strings::SetData(Strings_t s) {
-	_strings = std::move(s);
-	_size = -1;
+	Clear();
 
-#ifdef HAVE_NLOHMANN_JSON
-	_json_cache.clear();
-#endif
+	_strings = std::move(s);
 }
 
 inline void Game_Strings::SetData(const std::vector<lcf::DBString>& s) {
+	Clear();
+
 	int i = 1;
 	for (const auto& string: s) {
 		if (!s.empty()) {
@@ -173,9 +173,6 @@ inline void Game_Strings::SetData(const std::vector<lcf::DBString>& s) {
 	if ((i - 1) > _size) {
 		_size = i - 1;
 	}
-#ifdef HAVE_NLOHMANN_JSON
-	_json_cache.clear();
-#endif
 }
 
 inline const Game_Strings::Strings_t& Game_Strings::GetData() const {
@@ -194,6 +191,15 @@ inline std::vector<lcf::DBString> Game_Strings::GetLcfData() const {
 	}
 
 	return lcf_data;
+}
+
+inline void Game_Strings::Clear() {
+	_strings = {};
+	_size = -1;
+
+#ifdef HAVE_NLOHMANN_JSON
+	_json_cache.clear();
+#endif
 }
 
 inline bool Game_Strings::ShouldWarn(int id) const {

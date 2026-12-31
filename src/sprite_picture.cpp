@@ -40,7 +40,7 @@ Sprite_Picture::Sprite_Picture(int pic_id, Drawable::Flags flags)
 }
 
 void Sprite_Picture::OnPictureShow() {
-	last_spritesheet_frame = -1;
+	last_spritesheet_frame = std::numeric_limits<int>::min();
 
 	const bool is_battle = Game_Battle::IsBattleRunning();
 	const auto& pic = Main_Data::game_pictures->GetPicture(pic_id);

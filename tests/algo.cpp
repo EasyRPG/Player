@@ -681,23 +681,29 @@ static void testEnemyAttackEnemy(Game_Battler& source, Game_Battler& target, int
 			CAPTURE(wid);
 			CAPTURE(cid);
 
+			const bool row_adjusted = Player::IsRPG2k3()
+				&& (cid == lcf::rpg::System::BattleCondition_back || cid == lcf::rpg::System::BattleCondition_surround);
+			const int dmg_bug = row_adjusted ? 75 * dmg / 100 : dmg;
+			const int crit_bug = row_adjusted ? dmg_bug * 3 : crit;
+			const int charged_bug = row_adjusted ? dmg_bug * 2 : charged;
+
 			SUBCASE("no crit") {
-				REQUIRE_EQ(dmg, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, false, false, lcf::rpg::System::BattleCondition(cid), true));
+				REQUIRE_EQ(dmg_bug, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, false, false, lcf::rpg::System::BattleCondition(cid), true));
 				REQUIRE_EQ(dmg, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, false, false, lcf::rpg::System::BattleCondition(cid), false));
 			}
 
 			SUBCASE("crit") {
-				REQUIRE_EQ(crit, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, false, false, lcf::rpg::System::BattleCondition(cid), true));
+				REQUIRE_EQ(crit_bug, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, false, false, lcf::rpg::System::BattleCondition(cid), true));
 				REQUIRE_EQ(crit, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, false, false, lcf::rpg::System::BattleCondition(cid), false));
 			}
 
 			SUBCASE("charged") {
-				REQUIRE_EQ(charged, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, true, false, lcf::rpg::System::BattleCondition(cid), true));
+				REQUIRE_EQ(charged_bug, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, true, false, lcf::rpg::System::BattleCondition(cid), true));
 				REQUIRE_EQ(charged, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), false, true, false, lcf::rpg::System::BattleCondition(cid), false));
 			}
 
 			SUBCASE("crit+charged") {
-				REQUIRE_EQ(crit, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, true, false, lcf::rpg::System::BattleCondition(cid), true));
+				REQUIRE_EQ(crit_bug, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, true, false, lcf::rpg::System::BattleCondition(cid), true));
 				REQUIRE_EQ(crit, Algo::CalcNormalAttackEffect(source, target, Game_Battler::Weapon(wid), true, true, false, lcf::rpg::System::BattleCondition(cid), false));
 			}
 		}

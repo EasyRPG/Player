@@ -2,7 +2,13 @@ name: Stable Compilation
 
 on:
   push:
+    # documentation only: nothing to compile
+    paths-ignore: &docs
+      - 'docs/**'
+      - '**.md'
+      - '**.adoc'
   pull_request:
+    paths-ignore: *docs
   workflow_dispatch:
     inputs:
       git-ref:
@@ -21,8 +27,14 @@ jobs:
   docker:
     name: ${{ matrix.image }} (${{ matrix.os.arch }})
     runs-on: ${{ matrix.os.name }}
+    # a crashing sanitizer can loop forever instead of failing
+    timeout-minutes: 40
     container:
       image: ${{ matrix.image }}
+    env:
+      # compiled files kept between runs, outside of the checkout
+      CCACHE_DIR: /ccache
+      CCACHE_COMPILERCHECK: content
 
     strategy:
       fail-fast: false
@@ -54,7 +66,7 @@ jobs:
           export DEBIAN_FRONTEND="noninteractive"
           apt-get update
           apt-get install -yqq --no-install-recommends --no-install-suggests \
-            ca-certificates build-essential cmake ninja-build git \
+            ca-certificates build-essential cmake ninja-build git ccache \
             libicu-dev libexpat1-dev libinih-dev nlohmann-json3-dev libpng-dev libpixman-1-dev \
             libfmt-dev libfreetype6-dev libharfbuzz-dev libmpg123-dev libsndfile-dev \
             libvorbis-dev libopusfile-dev libspeexdsp-dev liblhasa-dev $SDLPKG
@@ -68,10 +80,18 @@ jobs:
         with:
           ref: ${{ github.event.inputs.git-ref }}
 
+      - name: Restore ccache
+        uses: actions/cache/restore@v6
+        with:
+          path: /ccache
+          key: ccache-${{ matrix.image }}-${{ matrix.os.arch }}-${{ github.sha }}
+          restore-keys: ccache-${{ matrix.image }}-${{ matrix.os.arch }}-
+
       - name: Use gcc problem matcher
         run: echo "::add-matcher::.github/gcc_comment_matcher.json"
 
       - name: Compile
+        id: compile
         run: |
           VER="(GA-`uname -m`, `date +%Y-%m-%d`)"
           SDLTARGET=$(grep -q "26.04" /etc/os-release && echo "SDL3" || echo "SDL2")
@@ -79,16 +99,31 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
             -DCMAKE_CXX_FLAGS="-Wall -Wextra -Wdeprecated -fsanitize=address,undefined" \
             -DPLAYER_TARGET_PLATFORM="$SDLTARGET" \
-            -DPLAYER_BUILD_LIBLCF=ON -DPLAYER_VERSION_APPEND="$VER"
+            -DPLAYER_BUILD_LIBLCF=ON -DPLAYER_VERSION_APPEND="$VER" \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          ccache -z
           cmake --build build
+          # drop what no build used for 14 days
+          ccache --evict-older-than 14d
+          ccache -s
 
       - name: Install
         run: |
           cmake --install build
 
       - name: Test
+        # about 4 minutes without ccache: a sanitizer crash loop stops here
+        timeout-minutes: 5
         run: |
           # make sure executable runs
           build/easyrpg-player --version
           # run unit tests
           cmake --build build --target check
+
+      # also when the build or the tests failed: what compiled is kept
+      - name: Save ccache
+        if: ${{ !cancelled() && steps.compile.outcome != 'skipped' }}
+        uses: actions/cache/save@v6
+        with:
+          path: /ccache
+          key: ccache-${{ matrix.image }}-${{ matrix.os.arch }}-${{ github.sha }}
