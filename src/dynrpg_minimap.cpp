@@ -19,7 +19,9 @@
 
 // Headers
 #include "dynrpg_minimap.h"
+#include "cache.h"
 #include "drawable_mgr.h"
+#include "filefinder.h"
 #include "game_character.h"
 #include "game_map.h"
 #include "game_player.h"
@@ -28,12 +30,10 @@
 #include "game_variables.h"
 #include "main_data.h"
 #include "map_data.h"
-#include "cache.h"
 #include "output.h"
+#include "player.h"
 #include "utils.h"
 
-#include "filefinder.h"
-#include "player.h"
 #include <lcf/data.h>
 #include <lcf/lmu/reader.h>
 #include <lcf/reader_util.h>
@@ -50,46 +50,188 @@ DynRpg::MinimapPlugin::MinimapPlugin(Game_DynRpg& instance) :
 
 DynRpg::MinimapPlugin::~MinimapPlugin() = default;
 
+DynRpg::MinimapPlugin::MinimapInstance& DynRpg::MinimapPlugin::Active() {
+	return minimaps[active_minimap];
+}
+
+void DynRpg::MinimapPlugin::DestroyAllMinimaps() {
+	minimaps.clear();
+	active_minimap = "default";
+}
+
+void DynRpg::MinimapPlugin::DestroyMinimap(const std::string& name) {
+	minimaps.erase(name);
+}
+
 void DynRpg::MinimapPlugin::OnNewGame() {
-	DestroyMinimap();
+	DestroyAllMinimaps();
+	explored_maps.clear();
+	last_fog_map_id = 0;
+	last_fog_x = -1;
+	last_fog_y = -1;
 }
 
 void DynRpg::MinimapPlugin::OnLoadGame() {
-	DestroyMinimap();
+	DestroyAllMinimaps();
+	last_fog_map_id = 0;
+	last_fog_x = -1;
+	last_fog_y = -1;
+}
+
+void DynRpg::MinimapPlugin::RevealFog(MinimapInstance& m, int cx, int cy) {
+	if (!m.fog_enabled || m.map_width <= 0 || m.map_height <= 0) {
+		return;
+	}
+
+	auto& explored = explored_maps[m.loaded_map_id];
+	const size_t total = static_cast<size_t>(m.map_width) * m.map_height;
+	if (explored.size() != total) {
+		explored.assign(total, 0);
+	}
+
+	const int r = std::max(0, m.fog_radius);
+	const int r_sq = r * r;
+	bool changed = false;
+
+	for (int dy = -r; dy <= r; ++dy) {
+		for (int dx = -r; dx <= r; ++dx) {
+			if (dx * dx + dy * dy > r_sq) {
+				continue;
+			}
+
+			int tx = cx + dx;
+			int ty = cy + dy;
+
+			if (m.map_loop_h) {
+				tx = Utils::PositiveModulo(tx, m.map_width);
+			} else if (tx < 0 || tx >= m.map_width) {
+				continue;
+			}
+
+			if (m.map_loop_v) {
+				ty = Utils::PositiveModulo(ty, m.map_height);
+			} else if (ty < 0 || ty >= m.map_height) {
+				continue;
+			}
+
+			const size_t idx = static_cast<size_t>(tx) + ty * m.map_width;
+			if (explored[idx] == 0) {
+				explored[idx] = 1;
+				changed = true;
+			}
+		}
+	}
+
+	if (changed && m.minimap) {
+		DrawMap(m);
+	}
 }
 
 void DynRpg::MinimapPlugin::OnFrame(Scene::SceneType scene) {
 	if (scene == Scene::Title) {
-		DestroyMinimap();
+		DestroyAllMinimaps();
+		return;
+	}
+
+	if (scene != Scene::Map || !Main_Data::game_player) {
+		return;
+	}
+
+	const int map_id = Game_Map::GetMapId();
+	const int px = Main_Data::game_player->GetX();
+	const int py = Main_Data::game_player->GetY();
+
+	if (map_id != last_fog_map_id || px != last_fog_x || py != last_fog_y) {
+		last_fog_map_id = map_id;
+		last_fog_x = px;
+		last_fog_y = py;
+
+		for (auto& [name, m] : minimaps) {
+			if (m.fog_enabled && m.loaded_map_id == map_id) {
+				RevealFog(m, px, py);
+			}
+		}
 	}
 }
 
-void DynRpg::MinimapPlugin::LoadMap(int map_id) {
+std::vector<uint8_t> DynRpg::MinimapPlugin::Save() {
+	std::vector<uint8_t> out;
+	auto write_u32 = [&](uint32_t v) {
+		out.push_back(static_cast<uint8_t>((v >> 24) & 0xFF));
+		out.push_back(static_cast<uint8_t>((v >> 16) & 0xFF));
+		out.push_back(static_cast<uint8_t>((v >> 8) & 0xFF));
+		out.push_back(static_cast<uint8_t>(v & 0xFF));
+	};
+
+	write_u32(static_cast<uint32_t>(explored_maps.size()));
+	for (const auto& [map_id, grid] : explored_maps) {
+		write_u32(static_cast<uint32_t>(map_id));
+		write_u32(static_cast<uint32_t>(grid.size()));
+		out.insert(out.end(), grid.begin(), grid.end());
+	}
+	return out;
+}
+
+void DynRpg::MinimapPlugin::Load(const std::vector<uint8_t>& data) {
+	explored_maps.clear();
+	size_t pos = 0;
+	auto read_u32 = [&](uint32_t& v) -> bool {
+		if (pos + 4 > data.size()) {
+			return false;
+		}
+		v = (static_cast<uint32_t>(data[pos]) << 24) |
+			(static_cast<uint32_t>(data[pos + 1]) << 16) |
+			(static_cast<uint32_t>(data[pos + 2]) << 8) |
+			static_cast<uint32_t>(data[pos + 3]);
+		pos += 4;
+		return true;
+	};
+
+	uint32_t count = 0;
+	if (!read_u32(count)) {
+		return;
+	}
+
+	for (uint32_t i = 0; i < count; ++i) {
+		uint32_t map_id = 0;
+		uint32_t size = 0;
+		if (!read_u32(map_id) || !read_u32(size) || pos + size > data.size()) {
+			break;
+		}
+		explored_maps[static_cast<int>(map_id)].assign(
+			data.begin() + static_cast<ptrdiff_t>(pos),
+			data.begin() + static_cast<ptrdiff_t>(pos + size)
+		);
+		pos += size;
+	}
+}
+
+void DynRpg::MinimapPlugin::LoadMap(MinimapInstance& m, int map_id) {
 	const int current_id = Game_Map::GetMapId();
 	if (map_id <= 0 || map_id == current_id) {
-		loaded_map_id = current_id;
-		map_loop_h = Game_Map::LoopHorizontal();
-		map_loop_v = Game_Map::LoopVertical();
-		map_width = Game_Map::GetTilesX();
-		map_height = Game_Map::GetTilesY();
-		tiles.assign(static_cast<size_t>(map_width) * map_height, 0);
-		terrains.assign(static_cast<size_t>(map_width) * map_height, 1);
+		m.loaded_map_id = current_id;
+		m.map_loop_h = Game_Map::LoopHorizontal();
+		m.map_loop_v = Game_Map::LoopVertical();
+		m.map_width = Game_Map::GetTilesX();
+		m.map_height = Game_Map::GetTilesY();
+		m.tiles.assign(static_cast<size_t>(m.map_width) * m.map_height, 0);
+		m.terrains.assign(static_cast<size_t>(m.map_width) * m.map_height, 1);
 
 		const auto& lower_layer = Game_Map::GetMapDataDown();
 		const auto& passages = Game_Map::GetPassagesDown();
 		const auto substitutions = Game_Map::GetTilesLayer(0);
 
-		for (int y = 0; y < map_height; ++y) {
-			for (int x = 0; x < map_width; ++x) {
-				const size_t idx = static_cast<size_t>(x) + y * map_width;
+		for (int y = 0; y < m.map_height; ++y) {
+			for (int x = 0; x < m.map_width; ++x) {
+				const size_t idx = static_cast<size_t>(x) + y * m.map_width;
 				int chip_index = ChipIdToIndex(lower_layer[idx]);
 				if (chip_index >= BLOCK_E_INDEX && chip_index < NUM_LOWER_TILES) {
 					chip_index = substitutions[chip_index - BLOCK_E_INDEX] + BLOCK_E_INDEX;
 				}
 				if (chip_index >= 0 && chip_index < static_cast<int>(passages.size())) {
-					tiles[idx] = passages[chip_index];
+					m.tiles[idx] = passages[chip_index];
 				}
-				terrains[idx] = Game_Map::GetTerrainTag(x, y);
+				m.terrains[idx] = Game_Map::GetTerrainTag(x, y);
 			}
 		}
 		return;
@@ -109,16 +251,16 @@ void DynRpg::MinimapPlugin::LoadMap(int map_id) {
 		return;
 	}
 
-	loaded_map_id = map_id;
-	map_width = ext_map->width;
-	map_height = ext_map->height;
-	map_loop_h = (ext_map->scroll_type == lcf::rpg::Map::ScrollType_horizontal ||
+	m.loaded_map_id = map_id;
+	m.map_width = ext_map->width;
+	m.map_height = ext_map->height;
+	m.map_loop_h = (ext_map->scroll_type == lcf::rpg::Map::ScrollType_horizontal ||
 		ext_map->scroll_type == lcf::rpg::Map::ScrollType_both);
-	map_loop_v = (ext_map->scroll_type == lcf::rpg::Map::ScrollType_vertical ||
+	m.map_loop_v = (ext_map->scroll_type == lcf::rpg::Map::ScrollType_vertical ||
 		ext_map->scroll_type == lcf::rpg::Map::ScrollType_both);
 
-	tiles.assign(static_cast<size_t>(map_width) * map_height, 0);
-	terrains.assign(static_cast<size_t>(map_width) * map_height, 1);
+	m.tiles.assign(static_cast<size_t>(m.map_width) * m.map_height, 0);
+	m.terrains.assign(static_cast<size_t>(m.map_width) * m.map_height, 1);
 
 	const auto* chipset = lcf::ReaderUtil::GetElement(lcf::Data::chipsets, ext_map->chipset_id);
 	if (!chipset) {
@@ -128,26 +270,26 @@ void DynRpg::MinimapPlugin::LoadMap(int map_id) {
 	const auto& passages = chipset->passable_data_lower;
 	const auto& terrain_data = chipset->terrain_data;
 
-	for (int y = 0; y < map_height; ++y) {
-		for (int x = 0; x < map_width; ++x) {
-			const size_t idx = static_cast<size_t>(x) + y * map_width;
+	for (int y = 0; y < m.map_height; ++y) {
+		for (int x = 0; x < m.map_width; ++x) {
+			const size_t idx = static_cast<size_t>(x) + y * m.map_width;
 			const int chip_index = ChipIdToIndex(ext_map->lower_layer[idx]);
 			if (chip_index >= 0 && chip_index < static_cast<int>(passages.size())) {
-				tiles[idx] = passages[chip_index];
+				m.tiles[idx] = passages[chip_index];
 			}
 			if (chip_index >= 0 && chip_index < static_cast<int>(terrain_data.size())) {
-				terrains[idx] = terrain_data[chip_index];
+				m.terrains[idx] = terrain_data[chip_index];
 			}
 		}
 	}
 }
 
-Color DynRpg::MinimapPlugin::GetTileColor(int x, int y, bool blocked) const {
-	int terrain_id = terrains[static_cast<size_t>(x) + y * map_width];
-	Color col = blocked ? bgcolor : fgcolor;
+Color DynRpg::MinimapPlugin::GetTileColor(const MinimapInstance& m, int x, int y, bool blocked) const {
+	const int terrain_id = m.terrains[static_cast<size_t>(x) + y * m.map_width];
+	Color col = blocked ? m.bgcolor : m.fgcolor;
 
-	auto cit = terrain_colors.find(terrain_id);
-	if (cit != terrain_colors.end()) {
+	auto cit = m.terrain_colors.find(terrain_id);
+	if (cit != m.terrain_colors.end()) {
 		if (!blocked) {
 			col = cit->second;
 		} else {
@@ -161,33 +303,33 @@ Color DynRpg::MinimapPlugin::GetTileColor(int x, int y, bool blocked) const {
 		}
 	}
 
-	auto ait = terrain_alphas.find(terrain_id);
-	if (ait != terrain_alphas.end()) {
+	auto ait = m.terrain_alphas.find(terrain_id);
+	if (ait != m.terrain_alphas.end()) {
 		col.alpha = static_cast<uint8_t>(std::clamp(ait->second, 0, 255));
 	}
 
 	return col;
 }
 
-void DynRpg::MinimapPlugin::DrawMap() {
-	if (map_width <= 0 || map_height <= 0) {
+void DynRpg::MinimapPlugin::DrawMap(MinimapInstance& m) {
+	if (m.map_width <= 0 || m.map_height <= 0) {
 		return;
 	}
 
-	minimap = Bitmap::Create(map_width * 2, map_height * 2, true);
+	m.minimap = Bitmap::Create(m.map_width * 2, m.map_height * 2, true);
 
 	// Full artistic map texture override
-	if (map_texture && map_texture->GetWidth() > 0 && map_texture->GetHeight() > 0) {
-		minimap->Clear();
-		minimap->StretchBlit(minimap->GetRect(), *map_texture, map_texture->GetRect(), Opacity::Opaque());
+	if (!m.fog_enabled && m.map_texture && m.map_texture->GetWidth() > 0 && m.map_texture->GetHeight() > 0) {
+		m.minimap->Clear();
+		m.minimap->StretchBlit(m.minimap->GetRect(), *m.map_texture, m.map_texture->GetRect(), Opacity::Opaque());
 		return;
 	}
 
-	auto* px = reinterpret_cast<uint32_t*>(minimap->pixels());
-	const int stride = minimap->pitch() / sizeof(uint32_t);
+	auto* px = reinterpret_cast<uint32_t*>(m.minimap->pixels());
+	const int stride = m.minimap->pitch() / sizeof(uint32_t);
 
 	auto tile_at = [&](int x, int y) -> uint8_t {
-		return tiles[static_cast<size_t>(x) + y * map_width];
+		return m.tiles[static_cast<size_t>(x) + y * m.map_width];
 	};
 
 	auto to_uint32 = [](const Color& c) -> uint32_t {
@@ -205,18 +347,36 @@ void DynRpg::MinimapPlugin::DrawMap() {
 		);
 	};
 
-	for (int i = 0; i < map_height; ++i) {
+	const std::vector<uint8_t>* explored = nullptr;
+	if (m.fog_enabled) {
+		auto eit = explored_maps.find(m.loaded_map_id);
+		if (eit != explored_maps.end() && eit->second.size() == static_cast<size_t>(m.map_width) * m.map_height) {
+			explored = &eit->second;
+		}
+	}
+	const uint32_t fog_px = to_uint32(m.fog_color);
+
+	for (int i = 0; i < m.map_height; ++i) {
 		uint32_t* row0 = px + (i * 2) * stride;
 		uint32_t* row1 = px + (i * 2 + 1) * stride;
 
-		for (int j = 0; j < map_width; ++j) {
-			const size_t idx = static_cast<size_t>(j) + i * map_width;
-			const int terrain_id = terrains[idx];
+		for (int j = 0; j < m.map_width; ++j) {
+			const size_t idx = static_cast<size_t>(j) + i * m.map_width;
 			const int px_x = j * 2;
 
+			if (m.fog_enabled && (!explored || (*explored)[idx] == 0)) {
+				row0[px_x] = fog_px;
+				row0[px_x + 1] = fog_px;
+				row1[px_x] = fog_px;
+				row1[px_x + 1] = fog_px;
+				continue;
+			}
+
+			const int terrain_id = m.terrains[idx];
+
 			// Per-terrain repeating texture override
-			auto tit = terrain_textures.find(terrain_id);
-			if (tit != terrain_textures.end() && tit->second && tit->second->GetWidth() > 0 && tit->second->GetHeight() > 0) {
+			auto tit = m.terrain_textures.find(terrain_id);
+			if (tit != m.terrain_textures.end() && tit->second && tit->second->GetWidth() > 0 && tit->second->GetHeight() > 0) {
 				const auto& tex = tit->second;
 				const auto* tex_px = reinterpret_cast<const uint32_t*>(tex->pixels());
 				const int tex_stride = tex->pitch() / sizeof(uint32_t);
@@ -228,8 +388,8 @@ void DynRpg::MinimapPlugin::DrawMap() {
 				const int ty0 = (i * 2) % th;
 				const int ty1 = (i * 2 + 1) % th;
 
-				auto ait = terrain_alphas.find(terrain_id);
-				const uint8_t t_alpha = (ait != terrain_alphas.end())
+				auto ait = m.terrain_alphas.find(terrain_id);
+				const uint8_t t_alpha = (ait != m.terrain_alphas.end())
 					? static_cast<uint8_t>(std::clamp(ait->second, 0, 255))
 					: 255;
 
@@ -243,7 +403,7 @@ void DynRpg::MinimapPlugin::DrawMap() {
 			const uint8_t t = tile_at(j, i);
 			if (t & Passable::Wall) {
 				const bool is_top_edge = (i > 0 && !(tile_at(j, i - 1) & Passable::Wall));
-				const uint32_t col = to_uint32(GetTileColor(j, i, !is_top_edge));
+				const uint32_t col = to_uint32(GetTileColor(m, j, i, !is_top_edge));
 				row0[px_x] = col;
 				row0[px_x + 1] = col;
 				row1[px_x] = col;
@@ -254,45 +414,35 @@ void DynRpg::MinimapPlugin::DrawMap() {
 				const bool left_blocked = !(t & Passable::Left);
 				const bool right_blocked = !(t & Passable::Right);
 
-				row0[px_x] = to_uint32(GetTileColor(j, i, up_blocked || left_blocked));
-				row0[px_x + 1] = to_uint32(GetTileColor(j, i, up_blocked || right_blocked));
-				row1[px_x] = to_uint32(GetTileColor(j, i, down_blocked || left_blocked));
-				row1[px_x + 1] = to_uint32(GetTileColor(j, i, down_blocked || right_blocked));
+				row0[px_x] = to_uint32(GetTileColor(m, j, i, up_blocked || left_blocked));
+				row0[px_x + 1] = to_uint32(GetTileColor(m, j, i, up_blocked || right_blocked));
+				row1[px_x] = to_uint32(GetTileColor(m, j, i, down_blocked || left_blocked));
+				row1[px_x + 1] = to_uint32(GetTileColor(m, j, i, down_blocked || right_blocked));
 			}
 		}
 	}
 }
 
-void DynRpg::MinimapPlugin::DestroyMinimap() {
-	minimap.reset();
-	rect_surface.reset();
-	targets.clear();
-	tiles.clear();
-	terrains.clear();
-	map_width = 0;
-	map_height = 0;
-}
+void DynRpg::MinimapPlugin::BuildGlobeLut(MinimapInstance& m) {
+	const int diameter = m.radius * 2;
+	m.globe_lut.assign(static_cast<size_t>(diameter) * diameter, GlobeLutEntry{});
+	m.globe_surface = Bitmap::Create(diameter, diameter, true);
 
-void DynRpg::MinimapPlugin::BuildGlobeLut() {
-	const int diameter = radius * 2;
-	globe_lut.assign(static_cast<size_t>(diameter) * diameter, GlobeLutEntry{});
-	globe_surface = Bitmap::Create(diameter, diameter, true);
-
-	const float rad = static_cast<float>(radius);
+	const float rad = static_cast<float>(m.radius);
 	const float rad_sq = rad * rad;
 
-	const float safe_zoom = std::clamp(zoom, 0.05f, 16.0f);
-	float span_u = static_cast<float>(wsize * 2) / safe_zoom;
-	float span_v = static_cast<float>(hsize * 2) / safe_zoom;
+	const float safe_zoom = std::clamp(m.zoom, 0.05f, 16.0f);
+	float span_u = static_cast<float>(m.wsize * 2) / safe_zoom;
+	float span_v = static_cast<float>(m.hsize * 2) / safe_zoom;
 
-	if (zoom_fit && map_width > 0 && map_height > 0) {
-		// Fit half the world map across the visible hemisphere
-		span_u = static_cast<float>(map_width) / 2.0f;
-		span_v = static_cast<float>(map_height) / 2.0f;
+	if (m.zoom_fit && m.map_width > 0 && m.map_height > 0) {
+		// Fit half the width (180Åã longitude) and the full height (pole-to-pole)
+		span_u = static_cast<float>(m.map_width) / 2.0f;
+		span_v = static_cast<float>(m.map_height);
 	}
 
-	globe_scale_u = span_u / static_cast<float>(M_PI / 2.0);
-	globe_scale_v = span_v / static_cast<float>(M_PI / 2.0);
+	m.globe_scale_u = span_u / static_cast<float>(M_PI / 2.0);
+	m.globe_scale_v = span_v / static_cast<float>(M_PI / 2.0);
 
 	for (int y = 0; y < diameter; ++y) {
 		const float dy = y - rad;
@@ -305,19 +455,60 @@ void DynRpg::MinimapPlugin::BuildGlobeLut() {
 				const float lon = std::atan2(dx, dz);
 				const float lat = std::asin(-dy / rad);
 
-				GlobeLutEntry& entry = globe_lut[y * diameter + x];
-				entry.du = static_cast<int16_t>(lon * globe_scale_u);
-				entry.dv = static_cast<int16_t>(-lat * globe_scale_v);
+				GlobeLutEntry& entry = m.globe_lut[y * diameter + x];
+				entry.du = static_cast<int16_t>(lon * m.globe_scale_u);
+				entry.dv = static_cast<int16_t>(-lat * m.globe_scale_v);
 				entry.valid = true;
 			}
 		}
 	}
 }
 
-uint8_t DynRpg::MinimapPlugin::CalcAlpha(int part_alpha) const {
-	const int m = std::clamp(alpha, 0, 255);
-	const int p = std::clamp(part_alpha, 0, 255);
-	return static_cast<uint8_t>((m * p) / 255);
+bool DynRpg::MinimapPlugin::IsTargetInViewRadius(const MinimapInstance& m, const Target& target, int hero_tx, int hero_ty) const {
+	if (m.target_view_radius < 0 || target.ignore_radius) {
+		return true;
+	}
+
+	int tx = 0;
+	int ty = 0;
+	switch (target.type) {
+		case TargetType::Coordinates:
+			tx = target.x / 2;
+			ty = target.y / 2;
+			break;
+		case TargetType::Id: {
+			auto* ev = (m.loaded_map_id == Game_Map::GetMapId()) ? Game_Map::GetEvent(target.id) : nullptr;
+			if (!ev) {
+				return false;
+			}
+			tx = ev->GetX();
+			ty = ev->GetY();
+			break;
+		}
+		case TargetType::Var:
+			tx = Main_Data::game_variables->Get(target.x);
+			ty = Main_Data::game_variables->Get(target.y);
+			break;
+		case TargetType::Hero:
+			return true;
+	}
+
+	int dx = std::abs(tx - hero_tx);
+	int dy = std::abs(ty - hero_ty);
+	if (m.map_loop_h && m.map_width > 0) {
+		dx = std::min(dx, m.map_width - dx);
+	}
+	if (m.map_loop_v && m.map_height > 0) {
+		dy = std::min(dy, m.map_height - dy);
+	}
+
+	return (dx * dx + dy * dy) <= (m.target_view_radius * m.target_view_radius);
+}
+
+uint8_t DynRpg::MinimapPlugin::CalcAlpha(const MinimapInstance& m, int part_alpha) const {
+	const int master = std::clamp(m.alpha, 0, 255);
+	const int part = std::clamp(part_alpha, 0, 255);
+	return static_cast<uint8_t>((master * part) / 255);
 }
 
 uint32_t DynRpg::MinimapPlugin::ApplyPremultipliedAlpha(uint32_t src_pixel, uint8_t eff_alpha) {
@@ -342,50 +533,50 @@ uint32_t DynRpg::MinimapPlugin::ApplyPremultipliedAlpha(uint32_t src_pixel, uint
 	return fmt.rgba_to_uint32_t(out_r, out_g, out_b, out_a);
 }
 
-void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
-	if (!globe_surface || globe_lut.empty()) {
-		BuildGlobeLut();
+void DynRpg::MinimapPlugin::DrawGlobe(MinimapInstance& m, Bitmap& dst) {
+	if (!m.globe_surface || m.globe_lut.empty()) {
+		BuildGlobeLut(m);
 	}
 
-	const uint8_t eff_map_alpha = CalcAlpha(map_alpha);
-	const uint8_t eff_hero_alpha = CalcAlpha(hero_alpha);
-	const uint8_t eff_box_alpha = CalcAlpha(box_alpha);
-	const int base_void_alpha = (void_alpha >= 0) ? void_alpha : map_alpha;
-	const uint8_t eff_void_alpha = CalcAlpha((base_void_alpha * void_color.alpha) / 255);
+	const uint8_t eff_map_alpha = CalcAlpha(m, m.map_alpha);
+	const uint8_t eff_hero_alpha = CalcAlpha(m, m.hero_alpha);
+	const uint8_t eff_box_alpha = CalcAlpha(m, m.box_alpha);
+	const int base_void_alpha = (m.void_alpha >= 0) ? m.void_alpha : m.map_alpha;
+	const uint8_t eff_void_alpha = CalcAlpha(m, (base_void_alpha * m.void_color.alpha) / 255);
 
-	globe_surface->Clear();
+	m.globe_surface->Clear();
 
-	const int diameter = radius * 2;
-	const int center_x = radius;
-	const int center_y = radius;
-	const bool is_current_map = (loaded_map_id == Game_Map::GetMapId());
+	const int diameter = m.radius * 2;
+	const int center_x = m.radius;
+	const int center_y = m.radius;
+	const bool is_current_map = (m.loaded_map_id == Game_Map::GetMapId());
 	const int hero_u = (Main_Data::game_player->GetSpriteX() / TILE_SIZE + 8) >> 3;
 	const int hero_v = (Main_Data::game_player->GetSpriteY() / TILE_SIZE + 16) >> 3;
 
-	const int cam_u = custom_center ? (custom_center_x * 2) : hero_u;
-	const int cam_v = custom_center ? (custom_center_y * 2) : hero_v;
+	const int cam_u = m.custom_center ? (m.custom_center_x * 2) : hero_u;
+	const int cam_v = m.custom_center ? (m.custom_center_y * 2) : hero_v;
 
-	const int src_w = minimap->GetWidth();
-	const int src_h = minimap->GetHeight();
-	const bool loop_h = map_loop_h;
-	const bool loop_v = map_loop_v;
+	const int src_w = m.minimap->GetWidth();
+	const int src_h = m.minimap->GetHeight();
+	const bool loop_h = m.map_loop_h;
+	const bool loop_v = m.map_loop_v;
 
 	// 1. Project terrain (skip completely if both terrain and void are invisible)
 	if (eff_map_alpha > 0 || eff_void_alpha > 0) {
-		const auto* src_px = reinterpret_cast<const uint32_t*>(minimap->pixels());
-		const int src_stride = minimap->pitch() / sizeof(uint32_t);
-		auto* dst_px = reinterpret_cast<uint32_t*>(globe_surface->pixels());
-		const int dst_stride = globe_surface->pitch() / sizeof(uint32_t);
+		const auto* src_px = reinterpret_cast<const uint32_t*>(m.minimap->pixels());
+		const int src_stride = m.minimap->pitch() / sizeof(uint32_t);
+		auto* dst_px = reinterpret_cast<uint32_t*>(m.globe_surface->pixels());
+		const int dst_stride = m.globe_surface->pitch() / sizeof(uint32_t);
 
 		const uint32_t void_px = Bitmap::pixel_format.rgba_to_uint32_t(
-			static_cast<uint8_t>((void_color.red * eff_void_alpha) / 255),
-			static_cast<uint8_t>((void_color.green * eff_void_alpha) / 255),
-			static_cast<uint8_t>((void_color.blue * eff_void_alpha) / 255),
+			static_cast<uint8_t>((m.void_color.red * eff_void_alpha) / 255),
+			static_cast<uint8_t>((m.void_color.green * eff_void_alpha) / 255),
+			static_cast<uint8_t>((m.void_color.blue * eff_void_alpha) / 255),
 			eff_void_alpha
 		);
 
 		for (int y = 0; y < diameter; ++y) {
-			const auto* lut_row = &globe_lut[y * diameter];
+			const auto* lut_row = &m.globe_lut[y * diameter];
 			auto* out_row = dst_px + y * dst_stride;
 
 			for (int x = 0; x < diameter; ++x) {
@@ -419,40 +610,45 @@ void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
 	}
 
 	// 2. Camera viewport box in center (if enabled)
-	if (show_view_box && eff_box_alpha > 0) {
+	if (m.show_view_box && eff_box_alpha > 0) {
 		const float screen_px_w = (static_cast<float>(Player::screen_width) / TILE_SIZE) * 2.0f;
 		const float screen_px_h = (static_cast<float>(Player::screen_height) / TILE_SIZE) * 2.0f;
 
-		const float angle_w = screen_px_w / globe_scale_u;
-		const float angle_h = screen_px_h / globe_scale_v;
+		const float angle_w = screen_px_w / m.globe_scale_u;
+		const float angle_h = screen_px_h / m.globe_scale_v;
 
-		const int box_w = std::max(2, static_cast<int>(2.0f * radius * std::sin(std::min(angle_w / 2.0f, static_cast<float>(M_PI / 2.0)))));
-		const int box_h = std::max(2, static_cast<int>(2.0f * radius * std::sin(std::min(angle_h / 2.0f, static_cast<float>(M_PI / 2.0)))));
+		const int box_w = std::max(2, static_cast<int>(2.0f * m.radius * std::sin(std::min(angle_w / 2.0f, static_cast<float>(M_PI / 2.0)))));
+		const int box_h = std::max(2, static_cast<int>(2.0f * m.radius * std::sin(std::min(angle_h / 2.0f, static_cast<float>(M_PI / 2.0)))));
 
 		const Rect box_rect(center_x - box_w / 2, center_y - box_h / 2, box_w, box_h);
-		Color bcol = box_color;
+		Color bcol = m.box_color;
 		bcol.alpha = eff_box_alpha;
 
-		globe_surface->FillRect(Rect(box_rect.x, box_rect.y, box_w, 1), bcol);
-		globe_surface->FillRect(Rect(box_rect.x, box_rect.y + box_h - 1, box_w, 1), bcol);
-		globe_surface->FillRect(Rect(box_rect.x, box_rect.y, 1, box_h), bcol);
-		globe_surface->FillRect(Rect(box_rect.x + box_w - 1, box_rect.y, 1, box_h), bcol);
+		m.globe_surface->FillRect(Rect(box_rect.x, box_rect.y, box_w, 1), bcol);
+		m.globe_surface->FillRect(Rect(box_rect.x, box_rect.y + box_h - 1, box_w, 1), bcol);
+		m.globe_surface->FillRect(Rect(box_rect.x, box_rect.y, 1, box_h), bcol);
+		m.globe_surface->FillRect(Rect(box_rect.x + box_w - 1, box_rect.y, 1, box_h), bcol);
 	}
 
 	// 3. Projected target markers
 	const int frame = Main_Data::game_system ? Main_Data::game_system->GetFrameCounter() : 0;
 	const Rect globe_clip(0, 0, diameter, diameter);
+	const int hero_tx = Main_Data::game_player->GetX();
+	const int hero_ty = Main_Data::game_player->GetY();
 
-	for (const auto& [name, target] : targets) {
+	for (const auto& [name, target] : m.targets) {
+		if (!IsTargetInViewRadius(m, target, hero_tx, hero_ty)) {
+			continue;
+		}
 		if (target.flash && target.flash_period > 1) {
 			if ((frame % target.flash_period) >= (target.flash_period / 2)) {
 				continue;
 			}
 		}
 
-		const uint8_t eff_target_alpha = CalcAlpha(target.alpha >= 0 ? target.alpha : target_alpha);
+		const uint8_t eff_target_alpha = CalcAlpha(m, target.alpha >= 0 ? target.alpha : m.target_alpha);
 		const uint8_t eff_outline_alpha = target.outline
-			? ((target.outline_alpha >= 0) ? CalcAlpha(target.outline_alpha) : eff_target_alpha)
+			? ((target.outline_alpha >= 0) ? CalcAlpha(m, target.outline_alpha) : eff_target_alpha)
 			: 0;
 		if (eff_target_alpha == 0 && eff_outline_alpha == 0) {
 			continue;
@@ -500,15 +696,15 @@ void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
 			dv = Utils::PositiveModulo(dv + src_h / 2, src_h) - src_h / 2;
 		}
 
-		const float lon = du / globe_scale_u;
-		const float lat = -dv / globe_scale_v;
+		const float lon = du / m.globe_scale_u;
+		const float lat = -dv / m.globe_scale_v;
 
 		if (std::abs(lon) < static_cast<float>(M_PI / 2.0) && std::abs(lat) < static_cast<float>(M_PI / 2.0)) {
-			const int gx = static_cast<int>(radius + radius * std::sin(lon) * std::cos(lat));
-			const int gy = static_cast<int>(radius - radius * std::sin(lat));
+			const int gx = static_cast<int>(m.radius + m.radius * std::sin(lon) * std::cos(lat));
+			const int gy = static_cast<int>(m.radius - m.radius * std::sin(lat));
 
 			if (gx >= 0 && gx < diameter && gy >= 0 && gy < diameter) {
-				DrawTargetMarker(*globe_surface, gx - 1, gy - 1, target, eff_target_alpha, globe_clip);
+				DrawTargetMarker(*m.globe_surface, m, gx - 1, gy - 1, target, eff_target_alpha, globe_clip);
 			}
 		}
 	}
@@ -516,18 +712,18 @@ void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
 	// 4. Hero marker (only on current map; project if custom_center is active)
 	if (is_current_map && eff_hero_alpha > 0) {
 		auto draw_hero_at = [&](int px, int py) {
-			if (hero_texture && hero_texture->GetWidth() > 0 && hero_texture->GetHeight() > 0) {
-				const int hw = hero_texture->GetWidth();
-				const int hh = hero_texture->GetHeight();
-				globe_surface->Blit(px - hw / 2, py - hh / 2, *hero_texture, hero_texture->GetRect(), Opacity(eff_hero_alpha));
+			if (m.hero_texture && m.hero_texture->GetWidth() > 0 && m.hero_texture->GetHeight() > 0) {
+				const int hw = m.hero_texture->GetWidth();
+				const int hh = m.hero_texture->GetHeight();
+				m.globe_surface->Blit(px - hw / 2, py - hh / 2, *m.hero_texture, m.hero_texture->GetRect(), Opacity(eff_hero_alpha));
 			} else {
-				Color hcol = hero_color;
+				Color hcol = m.hero_color;
 				hcol.alpha = eff_hero_alpha;
-				globe_surface->FillRect(Rect(px - 1, py - 1, 2, 2), hcol);
+				m.globe_surface->FillRect(Rect(px - 1, py - 1, 2, 2), hcol);
 			}
 		};
 
-		if (!custom_center) {
+		if (!m.custom_center) {
 			draw_hero_at(center_x, center_y);
 		} else {
 			int du = hero_u - cam_u;
@@ -539,12 +735,12 @@ void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
 				dv = Utils::PositiveModulo(dv + src_h / 2, src_h) - src_h / 2;
 			}
 
-			const float lon = du / globe_scale_u;
-			const float lat = -dv / globe_scale_v;
+			const float lon = du / m.globe_scale_u;
+			const float lat = -dv / m.globe_scale_v;
 
 			if (std::abs(lon) < static_cast<float>(M_PI / 2.0) && std::abs(lat) < static_cast<float>(M_PI / 2.0)) {
-				const int gx = static_cast<int>(radius + radius * std::sin(lon) * std::cos(lat));
-				const int gy = static_cast<int>(radius - radius * std::sin(lat));
+				const int gx = static_cast<int>(m.radius + m.radius * std::sin(lon) * std::cos(lat));
+				const int gy = static_cast<int>(m.radius - m.radius * std::sin(lat));
 
 				if (gx >= 0 && gx < diameter && gy >= 0 && gy < diameter) {
 					draw_hero_at(gx, gy);
@@ -554,36 +750,36 @@ void DynRpg::MinimapPlugin::DrawGlobe(Bitmap& dst) {
 	}
 
 	// 5. Blit with Opacity::Opaque() so master alpha is not applied twice
-	const int offset_x = (wsize * 2 - diameter) / 2;
-	const int offset_y = (hsize * 2 - diameter) / 2;
-	dst.Blit(xnull + offset_x, ynull + offset_y, *globe_surface, globe_surface->GetRect(), Opacity::Opaque());
+	const int offset_x = (m.wsize * 2 - diameter) / 2;
+	const int offset_y = (m.hsize * 2 - diameter) / 2;
+	dst.Blit(m.xnull + offset_x, m.ynull + offset_y, *m.globe_surface, m.globe_surface->GetRect(), Opacity::Opaque());
 }
 
-void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
-	const int view_w = wsize * 2;
-	const int view_h = hsize * 2;
+void DynRpg::MinimapPlugin::DrawMinimapRect(MinimapInstance& m, Bitmap& dst) {
+	const int view_w = m.wsize * 2;
+	const int view_h = m.hsize * 2;
 	if (view_w <= 0 || view_h <= 0) {
 		return;
 	}
 
-	const uint8_t eff_map_alpha = CalcAlpha(map_alpha);
-	const uint8_t eff_hero_alpha = CalcAlpha(hero_alpha);
+	const uint8_t eff_map_alpha = CalcAlpha(m, m.map_alpha);
+	const uint8_t eff_hero_alpha = CalcAlpha(m, m.hero_alpha);
 
-	const bool is_current_map = (loaded_map_id == Game_Map::GetMapId());
-	const bool loop_h = map_loop_h;
-	const bool loop_v = map_loop_v;
+	const bool is_current_map = (m.loaded_map_id == Game_Map::GetMapId());
+	const bool loop_h = m.map_loop_h;
+	const bool loop_v = m.map_loop_v;
 
-	const int map_px_w = minimap->GetWidth();
-	const int map_px_h = minimap->GetHeight();
+	const int map_px_w = m.minimap->GetWidth();
+	const int map_px_h = m.minimap->GetHeight();
 	if (map_px_w <= 0 || map_px_h <= 0) {
 		return;
 	}
 
-	double eff_zoom = std::clamp(static_cast<double>(zoom), 0.05, 16.0);
+	double eff_zoom = std::clamp(static_cast<double>(m.zoom), 0.05, 16.0);
 	double src_span_w = static_cast<double>(view_w) / eff_zoom;
 	double src_span_h = static_cast<double>(view_h) / eff_zoom;
 
-	if (zoom_fit) {
+	if (m.zoom_fit) {
 		const double zx = static_cast<double>(view_w) / static_cast<double>(map_px_w);
 		const double zy = static_cast<double>(view_h) / static_cast<double>(map_px_h);
 		if (zx <= zy) {
@@ -597,15 +793,15 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 		}
 	}
 
-	const bool fits_h = zoom_fit || src_span_w >= static_cast<double>(map_px_w) - 1e-4;
-	const bool fits_v = zoom_fit || src_span_h >= static_cast<double>(map_px_h) - 1e-4;
+	const bool fits_h = m.zoom_fit || src_span_w >= static_cast<double>(map_px_w) - 1e-4;
+	const bool fits_v = m.zoom_fit || src_span_h >= static_cast<double>(map_px_h) - 1e-4;
 
 	// Subtract the RPG_RT sprite center offset in map space before scaling by eff_zoom
 	const int hero_mx = ((Main_Data::game_player->GetSpriteX() / TILE_SIZE + 8) >> 3) - 1;
 	const int hero_my = ((Main_Data::game_player->GetSpriteY() / TILE_SIZE + 16) >> 3) - 2;
 
-	const int cam_mx = custom_center ? (custom_center_x * 2) : hero_mx;
-	const int cam_my = custom_center ? (custom_center_y * 2) : hero_my;
+	const int cam_mx = m.custom_center ? (m.custom_center_x * 2) : hero_mx;
+	const int cam_my = m.custom_center ? (m.custom_center_y * 2) : hero_my;
 
 	double srcx = 0.0;
 	double srcy = 0.0;
@@ -633,7 +829,7 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 	}
 
 	if (eff_map_alpha > 0) {
-		if (!zoom_fit && eff_zoom == 1.0) {
+		if (!m.zoom_fit && eff_zoom == 1.0) {
 			const int isrcx = static_cast<int>(srcx);
 			const int isrcy = static_cast<int>(srcy);
 
@@ -642,7 +838,7 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 					return;
 				}
 				const Rect srect(sx, sy, dw, dh);
-				dst.Blit(xnull + dx, ynull + dy, *minimap, srect, Opacity(eff_map_alpha));
+				dst.Blit(m.xnull + dx, m.ynull + dy, *m.minimap, srect, Opacity(eff_map_alpha));
 			};
 
 			const int w1 = (loop_h && !fits_h && isrcx + view_w > map_px_w) ? (map_px_w - isrcx) : std::min(view_w, map_px_w - std::max(0, isrcx));
@@ -664,15 +860,15 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 				}
 			}
 		} else {
-			if (!rect_surface || rect_surface->GetWidth() != view_w || rect_surface->GetHeight() != view_h) {
-				rect_surface = Bitmap::Create(view_w, view_h, true);
+			if (!m.rect_surface || m.rect_surface->GetWidth() != view_w || m.rect_surface->GetHeight() != view_h) {
+				m.rect_surface = Bitmap::Create(view_w, view_h, true);
 			}
-			rect_surface->Clear();
+			m.rect_surface->Clear();
 
-			const auto* src_px = reinterpret_cast<const uint32_t*>(minimap->pixels());
-			const int src_stride = minimap->pitch() / sizeof(uint32_t);
-			auto* dst_px = reinterpret_cast<uint32_t*>(rect_surface->pixels());
-			const int dst_stride = rect_surface->pitch() / sizeof(uint32_t);
+			const auto* src_px = reinterpret_cast<const uint32_t*>(m.minimap->pixels());
+			const int src_stride = m.minimap->pitch() / sizeof(uint32_t);
+			auto* dst_px = reinterpret_cast<uint32_t*>(m.rect_surface->pixels());
+			const int dst_stride = m.rect_surface->pitch() / sizeof(uint32_t);
 			const double inv_zoom = 1.0 / eff_zoom;
 
 			for (int y = 0; y < view_h; ++y) {
@@ -698,7 +894,7 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 				}
 			}
 
-			dst.Blit(xnull, ynull, *rect_surface, rect_surface->GetRect(), Opacity(eff_map_alpha));
+			dst.Blit(m.xnull, m.ynull, *m.rect_surface, m.rect_surface->GetRect(), Opacity(eff_map_alpha));
 		}
 	}
 
@@ -723,18 +919,23 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 
 	// Markers
 	const int frame = Main_Data::game_system ? Main_Data::game_system->GetFrameCounter() : 0;
-	const Rect view_clip(xnull, ynull, view_w, view_h);
+	const Rect view_clip(m.xnull, m.ynull, view_w, view_h);
+	const int hero_tx = Main_Data::game_player->GetX();
+	const int hero_ty = Main_Data::game_player->GetY();
 
-	for (const auto& [name, target] : targets) {
+	for (const auto& [name, target] : m.targets) {
+		if (!IsTargetInViewRadius(m, target, hero_tx, hero_ty)) {
+			continue;
+		}
 		if (target.flash && target.flash_period > 1) {
 			if ((frame % target.flash_period) >= (target.flash_period / 2)) {
 				continue;
 			}
 		}
 
-		const uint8_t eff_target_alpha = CalcAlpha(target.alpha >= 0 ? target.alpha : target_alpha);
+		const uint8_t eff_target_alpha = CalcAlpha(m, target.alpha >= 0 ? target.alpha : m.target_alpha);
 		const uint8_t eff_outline_alpha = target.outline
-			? ((target.outline_alpha >= 0) ? CalcAlpha(target.outline_alpha) : eff_target_alpha)
+			? ((target.outline_alpha >= 0) ? CalcAlpha(m, target.outline_alpha) : eff_target_alpha)
 			: 0;
 		if (eff_target_alpha == 0 && eff_outline_alpha == 0) {
 			continue;
@@ -778,7 +979,7 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 		map_to_view(tx, ty, draw_x, draw_y);
 
 		if (draw_x >= 0 && draw_x < view_w && draw_y >= 0 && draw_y < view_h) {
-			DrawTargetMarker(dst, xnull + draw_x, ynull + draw_y, target, eff_target_alpha, view_clip);
+			DrawTargetMarker(dst, m, m.xnull + draw_x, m.ynull + draw_y, target, eff_target_alpha, view_clip);
 		}
 	}
 
@@ -788,24 +989,25 @@ void DynRpg::MinimapPlugin::DrawMinimapRect(Bitmap& dst) {
 		int hy = 0;
 		map_to_view(hero_mx, hero_my, hx, hy);
 
-		if (hero_texture && hero_texture->GetWidth() > 0 && hero_texture->GetHeight() > 0) {
-			const int hw = hero_texture->GetWidth();
-			const int hh = hero_texture->GetHeight();
+		if (m.hero_texture && m.hero_texture->GetWidth() > 0 && m.hero_texture->GetHeight() > 0) {
+			const int hw = m.hero_texture->GetWidth();
+			const int hh = m.hero_texture->GetHeight();
 			dst.SetClipRect(view_clip);
-			dst.Blit(xnull + hx + 1 - hw / 2, ynull + hy + 1 - hh / 2, *hero_texture, hero_texture->GetRect(), Opacity(eff_hero_alpha));
+			dst.Blit(m.xnull + hx + 1 - hw / 2, m.ynull + hy + 1 - hh / 2, *m.hero_texture, m.hero_texture->GetRect(), Opacity(eff_hero_alpha));
 			dst.ResetClipRect();
 		} else {
-			Rect hrect(xnull + hx, ynull + hy, 2, 2);
+			Rect hrect(m.xnull + hx, m.ynull + hy, 2, 2);
 			hrect.Adjust(view_clip);
 			if (!hrect.IsEmpty()) {
-				Color hcol = hero_color;
+				Color hcol = m.hero_color;
 				hcol.alpha = eff_hero_alpha;
 				dst.FillRect(hrect, hcol);
 			}
 		}
 	}
 }
-void DynRpg::MinimapPlugin::DrawTargetMarker(Bitmap& dst, int dx, int dy, const Target& target, uint8_t eff_target_alpha, const Rect& clip_rect) const {
+
+void DynRpg::MinimapPlugin::DrawTargetMarker(Bitmap& dst, const MinimapInstance& m, int dx, int dy, const Target& target, uint8_t eff_target_alpha, const Rect& clip_rect) const {
 	auto draw_clipped = [&](Rect r, const Color& col) {
 		r.Adjust(clip_rect);
 		if (!r.IsEmpty()) {
@@ -827,7 +1029,7 @@ void DynRpg::MinimapPlugin::DrawTargetMarker(Bitmap& dst, int dx, int dy, const 
 
 		if (target.outline) {
 			const uint8_t eff_outline_alpha = (target.outline_alpha >= 0)
-				? CalcAlpha(target.outline_alpha)
+				? CalcAlpha(m, target.outline_alpha)
 				: eff_target_alpha;
 			if (eff_outline_alpha > 0) {
 				Color ocol = target.outline_color;
@@ -852,7 +1054,7 @@ void DynRpg::MinimapPlugin::DrawTargetMarker(Bitmap& dst, int dx, int dy, const 
 	// Single pixel-wide border around the 2x2 marker (no overlapping corners)
 	if (target.outline) {
 		const uint8_t eff_outline_alpha = (target.outline_alpha >= 0)
-			? CalcAlpha(target.outline_alpha)
+			? CalcAlpha(m, target.outline_alpha)
 			: eff_target_alpha;
 		if (eff_outline_alpha > 0) {
 			Color ocol = target.outline_color;
@@ -865,7 +1067,6 @@ void DynRpg::MinimapPlugin::DrawTargetMarker(Bitmap& dst, int dx, int dy, const 
 		}
 	}
 }
-
 
 Color DynRpg::MinimapPlugin::ParseNamedColor(std::string_view col) {
 	std::string lower = Utils::LowerCase(col);
@@ -881,10 +1082,6 @@ Color DynRpg::MinimapPlugin::ParseNamedColor(std::string_view col) {
 }
 
 void DynRpg::MinimapPlugin::Draw(Bitmap& dst) {
-	if (!minimap) {
-		return;
-	}
-
 	if (Scene::instance && Scene::instance->type == Scene::Map) {
 		map_scene = Scene::instance;
 	}
@@ -893,15 +1090,77 @@ void DynRpg::MinimapPlugin::Draw(Bitmap& dst) {
 		return;
 	}
 
-	if (shape == MinimapShape::Globe) {
-		DrawGlobe(dst);
-	} else {
-		DrawMinimapRect(dst);
+	for (auto& [name, m] : minimaps) {
+		if (!m.minimap) {
+			continue;
+		}
+		if (m.shape == MinimapShape::Globe) {
+			DrawGlobe(m, dst);
+		} else {
+			DrawMinimapRect(m, dst);
+		}
 	}
 }
 
 bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, bool& /*do_yield*/, Game_Interpreter* /*interpreter*/) {
 	bool okay = false;
+
+	if (func == "select_minimap") {
+		if (args.empty() || args[0].empty()) {
+			active_minimap = "default";
+		} else {
+			active_minimap = Utils::LowerCase(Utils::TrimWhitespace(args[0]));
+		}
+		minimaps[active_minimap];
+		return true;
+	}
+
+	if (func == "destroy_all_minimaps") {
+		DestroyAllMinimaps();
+		return true;
+	}
+
+	if (func == "destroy_minimap") {
+		std::string name = active_minimap;
+		if (!args.empty() && !args[0].empty()) {
+			name = Utils::LowerCase(Utils::TrimWhitespace(args[0]));
+		}
+		DestroyMinimap(name);
+		return true;
+	}
+
+	if (func == "is_minimap") {
+		int switch_id = DynRpg::ParseArg<int>(func, args, 0, &okay);
+		if (okay) {
+			std::string name = active_minimap;
+			if (args.size() >= 2 && !args[1].empty()) {
+				name = Utils::LowerCase(Utils::TrimWhitespace(args[1]));
+			}
+			auto it = minimaps.find(name);
+			const bool exists = (it != minimaps.end() && static_cast<bool>(it->second.minimap));
+			Main_Data::game_switches->Set(switch_id, exists);
+		}
+		return true;
+	}
+
+	if (func == "make_minimap") {
+		if (!args.empty() && !args[0].empty()) {
+			active_minimap = Utils::LowerCase(Utils::TrimWhitespace(args[0]));
+		}
+		auto& m = Active();
+		if (!m.minimap) {
+			if (m.tiles.empty()) {
+				LoadMap(m);
+			}
+			DrawMap(m);
+			if (m.zoom_fit && m.shape == MinimapShape::Globe) {
+				BuildGlobeLut(m);
+			}
+		}
+		return true;
+	}
+
+	auto& m = Active();
 
 	if (func == "load_map") {
 		int map_id = 0;
@@ -911,11 +1170,11 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 				return true;
 			}
 		}
-		LoadMap(map_id);
-		if (minimap) {
-			DrawMap();
-			if (zoom_fit && shape == MinimapShape::Globe) {
-				BuildGlobeLut();
+		LoadMap(m, map_id);
+		if (m.minimap) {
+			DrawMap(m);
+			if (m.zoom_fit && m.shape == MinimapShape::Globe) {
+				BuildGlobeLut(m);
 			}
 		}
 		return true;
@@ -923,8 +1182,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 
 	if (func == "make_target") {
 		auto name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
-		if (okay && targets.find(name) == targets.end()) {
-			targets.emplace(std::move(name), Target{});
+		if (okay && m.targets.find(name) == m.targets.end()) {
+			m.targets.emplace(std::move(name), Target{});
 		}
 		return true;
 	}
@@ -932,33 +1191,31 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "destroy_target") {
 		auto name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 		if (okay) {
-			targets.erase(name);
+			m.targets.erase(name);
 		}
 		return true;
 	}
 
 	if (func == "set_hero_color") {
-		// Original DLL erroneously read parameters[1..3] instead of [0..2];
-		// support both forms and trailing commas cleanly.
 		if (args.size() >= 4 && !args[3].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 1, &okay);
 			if (okay) {
-				hero_color = Color(r, g, b, 255);
+				m.hero_color = Color(r, g, b, 255);
 			}
 		} else if (args.size() >= 3 && !args[2].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 0, &okay);
 			if (okay) {
-				hero_color = Color(r, g, b, 255);
+				m.hero_color = Color(r, g, b, 255);
 			}
 		} else if (args.size() >= 2 && args[0].empty() && !args[1].empty()) {
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 1, &okay);
 			if (okay) {
-				hero_color = ParseNamedColor(col_name);
+				m.hero_color = ParseNamedColor(col_name);
 			}
 		} else if (!args.empty()) {
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 			if (okay) {
-				hero_color = ParseNamedColor(col_name);
+				m.hero_color = ParseNamedColor(col_name);
 			}
 		}
 		return true;
@@ -970,16 +1227,14 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			return true;
 		}
 
-		// Supports RGB (+ optional alpha): @set_terrain_color 1, 34, 177, 76[, 180]
-		// Supports Name (+ optional alpha): @set_terrain_color 1, "green"[, 180]
 		if (args.size() >= 4 && !args[3].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 1, &okay);
 			if (okay) {
-				terrain_colors[terrain_id] = Color(r, g, b, 255);
+				m.terrain_colors[terrain_id] = Color(r, g, b, 255);
 				if (args.size() >= 5 && !args[4].empty()) {
 					int a = DynRpg::ParseArg<int>(func, args, 4, &okay);
 					if (okay) {
-						terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+						m.terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
 					}
 				}
 			}
@@ -987,21 +1242,29 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 1, &okay);
 			if (okay) {
 				if (Utils::LowerCase(col_name) == "transparent") {
-					terrain_alphas[terrain_id] = 0;
+					m.terrain_alphas[terrain_id] = 0;
 				} else {
-					terrain_colors[terrain_id] = ParseNamedColor(col_name);
+					m.terrain_colors[terrain_id] = ParseNamedColor(col_name);
 					if (args.size() >= 3 && !args[2].empty()) {
 						int a = DynRpg::ParseArg<int>(func, args, 2, &okay);
 						if (okay) {
-							terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+							m.terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
 						}
 					}
 				}
 			}
 		}
 
-		if (minimap) {
-			DrawMap();
+		if (m.minimap) {
+			DrawMap(m);
+		}
+		return true;
+	}
+
+	if (func == "clear_terrain_colors") {
+		m.terrain_colors.clear();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
@@ -1014,29 +1277,29 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 
 		const std::string val = Utils::LowerCase(Utils::TrimWhitespace(args[1]));
 		if (val == "default" || val == "reset") {
-			terrain_alphas.erase(terrain_id);
+			m.terrain_alphas.erase(terrain_id);
 		} else {
 			int a = DynRpg::ParseArg<int>(func, args, 1, &okay);
 			if (!okay) {
 				return true;
 			}
 			if (a < 0) {
-				terrain_alphas.erase(terrain_id);
+				m.terrain_alphas.erase(terrain_id);
 			} else {
-				terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
+				m.terrain_alphas[terrain_id] = std::clamp(a, 0, 255);
 			}
 		}
 
-		if (minimap) {
-			DrawMap();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
 
 	if (func == "clear_terrain_alphas") {
-		terrain_alphas.clear();
-		if (minimap) {
-			DrawMap();
+		m.terrain_alphas.clear();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
@@ -1046,8 +1309,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (!okay) {
 			return true;
 		}
-		auto it = targets.find(name);
-		if (it == targets.end()) {
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
 			return true;
 		}
 		if (args.size() >= 4) {
@@ -1069,8 +1332,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (!okay) {
 			return true;
 		}
-		auto it = targets.find(name);
-		if (it == targets.end()) {
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
 			return true;
 		}
 
@@ -1114,8 +1377,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (!okay) {
 			return true;
 		}
-		auto it = targets.find(name);
-		if (it == targets.end()) {
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
 			return true;
 		}
 
@@ -1145,7 +1408,6 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			}
 		}
 
-		// Optional 3rd arg overrides blink cycle length in frames
 		if (args.size() >= 3 && !args[2].empty()) {
 			int period = DynRpg::ParseArg<int>(func, args, 2, &okay);
 			if (okay && period >= 2) {
@@ -1160,8 +1422,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (!okay) {
 			return true;
 		}
-		auto it = targets.find(name);
-		if (it == targets.end()) {
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
 			return true;
 		}
 
@@ -1200,15 +1462,15 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (args.size() >= 3 && !args[2].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 0, &okay);
 			if (okay) {
-				void_color = Color(r, g, b, 255);
+				m.void_color = Color(r, g, b, 255);
 			}
 		} else if (!args.empty()) {
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 			if (okay) {
 				if (Utils::LowerCase(col_name) == "transparent") {
-					void_color = Color(0, 0, 0, 0);
+					m.void_color = Color(0, 0, 0, 0);
 				} else {
-					void_color = ParseNamedColor(col_name);
+					m.void_color = ParseNamedColor(col_name);
 				}
 			}
 		}
@@ -1218,7 +1480,7 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "set_alpha") {
 		int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 		if (okay) {
-			alpha = std::clamp(a, 0, 255);
+			m.alpha = std::clamp(a, 0, 255);
 		}
 		return true;
 	}
@@ -1228,43 +1490,41 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			return true;
 		}
 
-		// Handle accidental typos like "40.30" where a dot was used instead of a comma
 		const auto dot_pos = args[0].find('.');
 		if (args.size() == 1 && dot_pos != std::string::npos) {
-			wsize = std::max(1, std::atoi(args[0].substr(0, dot_pos).c_str()));
-			hsize = std::max(1, std::atoi(args[0].substr(dot_pos + 1).c_str()));
+			m.wsize = std::max(1, std::atoi(args[0].substr(0, dot_pos).c_str()));
+			m.hsize = std::max(1, std::atoi(args[0].substr(dot_pos + 1).c_str()));
 		} else {
 			bool w_okay = false;
 			int w = DynRpg::ParseArg<int>(func, args, 0, &w_okay);
 			if (!w_okay) {
 				return true;
 			}
-			wsize = std::max(1, w);
+			m.wsize = std::max(1, w);
 
 			if (args.size() > 1 && !args[1].empty()) {
 				bool h_okay = false;
 				int h = DynRpg::ParseArg<int>(func, args, 1, &h_okay);
 				if (h_okay) {
-					hsize = std::max(1, h);
+					m.hsize = std::max(1, h);
 				} else {
-					hsize = wsize;
+					m.hsize = m.wsize;
 				}
 			} else {
-				hsize = wsize;
+				m.hsize = m.wsize;
 			}
 		}
 
-		// Update radius and rebuild look-up table and surface bitmap
-		radius = std::min(wsize, hsize);
-		BuildGlobeLut();
+		m.radius = std::min(m.wsize, m.hsize);
+		BuildGlobeLut(m);
 		return true;
 	}
 
 	if (func == "set_position") {
 		auto [x, y] = DynRpg::ParseArgs<int, int>(func, args, 0, &okay);
 		if (okay) {
-			xnull = x;
-			ynull = y;
+			m.xnull = x;
+			m.ynull = y;
 		}
 		return true;
 	}
@@ -1279,58 +1539,32 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 			if (!okay) {
 				return true;
 			}
-			fgcolor = Color(fr, fg, fb, 255);
-			bgcolor = Color(br, bg, bb, 255);
+			m.fgcolor = Color(fr, fg, fb, 255);
+			m.bgcolor = Color(br, bg, bb, 255);
 		} else {
 			auto [fg_name, bg_name] = DynRpg::ParseArgs<std::string, std::string>(func, args, 0, &okay);
 			if (!okay) {
 				return true;
 			}
-			fgcolor = ParseNamedColor(fg_name);
-			bgcolor = ParseNamedColor(bg_name);
+			m.fgcolor = ParseNamedColor(fg_name);
+			m.bgcolor = ParseNamedColor(bg_name);
 		}
 
-		if (minimap) {
-			DrawMap();
-		}
-		return true;
-	}
-
-	if (func == "make_minimap") {
-		if (!minimap) {
-			if (tiles.empty() || map_width != Game_Map::GetTilesX() || map_height != Game_Map::GetTilesY()) {
-				LoadMap();
-			}
-			DrawMap();
-			if (zoom_fit && shape == MinimapShape::Globe) {
-				BuildGlobeLut();
-			}
-		}
-		return true;
-	}
-	if (func == "destroy_minimap") {
-		if (minimap) {
-			DestroyMinimap();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
 
-	if (func == "is_minimap") {
-		int switch_id = DynRpg::ParseArg<int>(func, args, 0, &okay);
-		if (okay) {
-			Main_Data::game_switches->Set(switch_id, static_cast<bool>(minimap));
-		}
-		return true;
-	}
 	if (func == "set_shape") {
 		auto shape_name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 		if (okay) {
 			std::string lower = Utils::LowerCase(shape_name);
 			if (lower == "globe" || lower == "sphere") {
-				shape = MinimapShape::Globe;
-				BuildGlobeLut();
+				m.shape = MinimapShape::Globe;
+				BuildGlobeLut(m);
 			} else {
-				shape = MinimapShape::Rectangle;
+				m.shape = MinimapShape::Rectangle;
 			}
 		}
 		return true;
@@ -1339,17 +1573,18 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "set_radius") {
 		int r = DynRpg::ParseArg<int>(func, args, 0, &okay);
 		if (okay && r > 0) {
-			radius = r;
-			BuildGlobeLut();
+			m.radius = r;
+			BuildGlobeLut(m);
 		}
 		return true;
 	}
+
 	if (func == "set_view_box" || func == "show_view_box") {
 		if (args.empty()) {
-			show_view_box = true;
+			m.show_view_box = true;
 		} else {
 			auto val = Utils::LowerCase(DynRpg::ParseArg<std::string>(func, args, 0, &okay));
-			show_view_box = (val == "1" || val == "true" || val == "on");
+			m.show_view_box = (val == "1" || val == "true" || val == "on");
 		}
 		return true;
 	}
@@ -1358,20 +1593,21 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (args.size() >= 3 && !args[2].empty()) {
 			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 0, &okay);
 			if (okay) {
-				box_color = Color(r, g, b, 255);
+				m.box_color = Color(r, g, b, 255);
 			}
 		} else if (!args.empty()) {
 			auto col_name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 			if (okay) {
-				box_color = ParseNamedColor(col_name);
+				m.box_color = ParseNamedColor(col_name);
 			}
 		}
 		return true;
 	}
+
 	if (func == "set_map_alpha") {
 		int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 		if (okay) {
-			map_alpha = std::clamp(a, 0, 255);
+			m.map_alpha = std::clamp(a, 0, 255);
 		}
 		return true;
 	}
@@ -1379,21 +1615,19 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "set_hero_alpha") {
 		int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 		if (okay) {
-			hero_alpha = std::clamp(a, 0, 255);
+			m.hero_alpha = std::clamp(a, 0, 255);
 		}
 		return true;
 	}
 
 	if (func == "set_target_alpha") {
-		// 2 args: per-target override -> @set_target_alpha "monster", 255
-		// 1 arg:  global target alpha -> @set_target_alpha 128
 		if (args.size() >= 2 && !args[1].empty()) {
 			auto name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
 			if (!okay) {
 				return true;
 			}
-			auto it = targets.find(name);
-			if (it == targets.end()) {
+			auto it = m.targets.find(name);
+			if (it == m.targets.end()) {
 				return true;
 			}
 			if (Utils::LowerCase(args[1]) == "default") {
@@ -1407,7 +1641,7 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		} else {
 			int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 			if (okay) {
-				target_alpha = std::clamp(a, 0, 255);
+				m.target_alpha = std::clamp(a, 0, 255);
 			}
 		}
 		return true;
@@ -1416,18 +1650,18 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "set_box_alpha") {
 		int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 		if (okay) {
-			box_alpha = std::clamp(a, 0, 255);
+			m.box_alpha = std::clamp(a, 0, 255);
 		}
 		return true;
 	}
 
 	if (func == "set_void_alpha") {
 		if (!args.empty() && Utils::LowerCase(args[0]) == "default") {
-			void_alpha = -1;
+			m.void_alpha = -1;
 		} else {
 			int a = DynRpg::ParseArg<int>(func, args, 0, &okay);
 			if (okay) {
-				void_alpha = (a < 0) ? -1 : std::clamp(a, 0, 255);
+				m.void_alpha = (a < 0) ? -1 : std::clamp(a, 0, 255);
 			}
 		}
 		return true;
@@ -1440,67 +1674,69 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 
 		const std::string mode = Utils::LowerCase(Utils::TrimWhitespace(args[0]));
 		if (mode == "fit") {
-			zoom_fit = true;
+			m.zoom_fit = true;
 		} else if (mode == "reset" || mode == "default") {
-			zoom_fit = false;
-			zoom = 1.0f;
+			m.zoom_fit = false;
+			m.zoom = 1.0f;
 		} else {
 			float z = DynRpg::ParseArg<float>(func, args, 0, &okay);
 			if (!okay || z <= 0.0f) {
 				return true;
 			}
-			zoom_fit = false;
-			zoom = std::clamp(z, 0.05f, 16.0f);
+			m.zoom_fit = false;
+			m.zoom = std::clamp(z, 0.05f, 16.0f);
 		}
 
-		if (shape == MinimapShape::Globe) {
-			BuildGlobeLut();
+		if (m.shape == MinimapShape::Globe) {
+			BuildGlobeLut(m);
 		}
 		return true;
-		}
-		if (func == "shift_map") {
-			if (!args.empty() && Utils::LowerCase(Utils::TrimWhitespace(args[0])) == "reset") {
-				custom_center = false;
-				return true;
-			}
+	}
 
-			auto [dx, dy] = DynRpg::ParseArgs<int, int>(func, args, 0, &okay);
-			if (okay) {
-				if (!custom_center) {
-					custom_center_x = Main_Data::game_player->GetX();
-					custom_center_y = Main_Data::game_player->GetY();
-					custom_center = true;
-				}
-				custom_center_x += dx;
-				custom_center_y += dy;
-			}
+	if (func == "shift_map") {
+		if (!args.empty() && Utils::LowerCase(Utils::TrimWhitespace(args[0])) == "reset") {
+			m.custom_center = false;
 			return true;
 		}
 
-		if (func == "center_map") {
-			auto [cx, cy] = DynRpg::ParseArgs<int, int>(func, args, 0, &okay);
-			if (okay) {
-				custom_center = true;
-				custom_center_x = cx;
-				custom_center_y = cy;
+		auto [dx, dy] = DynRpg::ParseArgs<int, int>(func, args, 0, &okay);
+		if (okay) {
+			if (!m.custom_center) {
+				m.custom_center_x = Main_Data::game_player->GetX();
+				m.custom_center_y = Main_Data::game_player->GetY();
+				m.custom_center = true;
 			}
-			return true;
+			m.custom_center_x += dx;
+			m.custom_center_y += dy;
 		}
+		return true;
+	}
 
-		if (func == "snap_to_player" || func == "reset_map_center") {
-			custom_center = false;
-			return true;
+	if (func == "center_map") {
+		auto [cx, cy] = DynRpg::ParseArgs<int, int>(func, args, 0, &okay);
+		if (okay) {
+			m.custom_center = true;
+			m.custom_center_x = cx;
+			m.custom_center_y = cy;
 		}
-		if (func == "set_map_texture" || func == "clear_map_texture") {
+		return true;
+	}
+
+	if (func == "snap_to_player" || func == "reset_map_center") {
+		m.custom_center = false;
+		return true;
+	}
+
+	if (func == "set_map_texture" || func == "clear_map_texture") {
 		if (func == "clear_map_texture" || args.empty() || args[0].empty() ||
 			Utils::LowerCase(args[0]) == "none" || Utils::LowerCase(args[0]) == "false") {
-			map_texture.reset();
+			m.map_texture.reset();
 		} else {
-			map_texture = Cache::Picture(args[0], true);
+			m.map_texture = Cache::Picture(args[0], true);
 		}
 
-		if (minimap) {
-			DrawMap();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
@@ -1508,9 +1744,9 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 	if (func == "set_hero_texture" || func == "clear_hero_texture") {
 		if (func == "clear_hero_texture" || args.empty() || args[0].empty() ||
 			Utils::LowerCase(args[0]) == "none" || Utils::LowerCase(args[0]) == "false") {
-			hero_texture.reset();
+			m.hero_texture.reset();
 		} else {
-			hero_texture = Cache::Picture(args[0], true);
+			m.hero_texture = Cache::Picture(args[0], true);
 		}
 		return true;
 	}
@@ -1520,8 +1756,8 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 		if (!okay) {
 			return true;
 		}
-		auto it = targets.find(name);
-		if (it == targets.end()) {
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
 			return true;
 		}
 
@@ -1542,23 +1778,100 @@ bool DynRpg::MinimapPlugin::Invoke(std::string_view func, dyn_arg_list args, boo
 
 		if (args.size() < 2 || args[1].empty() ||
 			Utils::LowerCase(args[1]) == "none" || Utils::LowerCase(args[1]) == "false") {
-			terrain_textures.erase(terrain_id);
+			m.terrain_textures.erase(terrain_id);
 		} else {
-			terrain_textures[terrain_id] = Cache::Picture(args[1], true);
+			m.terrain_textures[terrain_id] = Cache::Picture(args[1], true);
 		}
 
-		if (minimap) {
-			DrawMap();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
 
 	if (func == "clear_terrain_textures") {
-		terrain_textures.clear();
-		if (minimap) {
-			DrawMap();
+		m.terrain_textures.clear();
+		if (m.minimap) {
+			DrawMap(m);
 		}
 		return true;
 	}
-		return false;
+
+	if (func == "set_fog") {
+		if (args.empty()) {
+			m.fog_enabled = true;
+		} else {
+			const std::string mode = Utils::LowerCase(Utils::TrimWhitespace(args[0]));
+			m.fog_enabled = (mode == "true" || mode == "on" || mode == "1");
+		}
+		if (m.fog_enabled && m.loaded_map_id == Game_Map::GetMapId() && Main_Data::game_player) {
+			RevealFog(m, Main_Data::game_player->GetX(), Main_Data::game_player->GetY());
+		} else if (m.minimap) {
+			DrawMap(m);
+		}
+		return true;
+	}
+
+	if (func == "set_fog_radius") {
+		int r = DynRpg::ParseArg<int>(func, args, 0, &okay);
+		if (okay && r >= 0) {
+			m.fog_radius = r;
+			if (m.fog_enabled && m.loaded_map_id == Game_Map::GetMapId() && Main_Data::game_player) {
+				RevealFog(m, Main_Data::game_player->GetX(), Main_Data::game_player->GetY());
+			}
+		}
+		return true;
+	}
+
+	if (func == "set_fog_color") {
+		if (args.size() >= 3 && !args[2].empty()) {
+			auto [r, g, b] = DynRpg::ParseArgs<int, int, int>(func, args, 0, &okay);
+			if (okay) {
+				m.fog_color = Color(r, g, b, 255);
+			}
+		} else if (!args.empty()) {
+			auto col_name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
+			if (okay) {
+				m.fog_color = (Utils::LowerCase(col_name) == "transparent")
+					? Color(0, 0, 0, 0)
+					: ParseNamedColor(col_name);
+			}
+		}
+		if (m.minimap && m.fog_enabled) {
+			DrawMap(m);
+		}
+		return true;
+	}
+
+	if (func == "set_target_radius") {
+		if (!args.empty() && Utils::LowerCase(Utils::TrimWhitespace(args[0])) == "none") {
+			m.target_view_radius = -1;
+		} else {
+			int r = DynRpg::ParseArg<int>(func, args, 0, &okay);
+			if (okay) {
+				m.target_view_radius = (r < 0) ? -1 : r;
+			}
+		}
+		return true;
+	}
+
+	if (func == "set_target_ignore_radius") {
+		auto name = DynRpg::ParseArg<std::string>(func, args, 0, &okay);
+		if (!okay) {
+			return true;
+		}
+		auto it = m.targets.find(name);
+		if (it == m.targets.end()) {
+			return true;
+		}
+		if (args.size() < 2 || args[1].empty()) {
+			it->second.ignore_radius = true;
+		} else {
+			const std::string val = Utils::LowerCase(Utils::TrimWhitespace(args[1]));
+			it->second.ignore_radius = (val == "true" || val == "on" || val == "1");
+		}
+		return true;
+	}
+
+	return false;
 }

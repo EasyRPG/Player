@@ -557,7 +557,9 @@ std::vector<uint8_t> DynRpg::TextPlugin::Save() {
 
 		save_data.push_back(',');
 	}
-	save_data.pop_back();
+	if (!save_data.empty()) {
+		save_data.pop_back();
+	}
 
 	return DynRpgPlugin::Save();
 }
