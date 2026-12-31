@@ -195,8 +195,7 @@ void Transition::Draw(Bitmap& dst) {
 
 	std::vector<int> z_pos(2), z_size(2), z_length(2);
 	int z_min, z_max, z_frame, z_fixed_pos, z_fixed_size;
-	uint8_t m_r, m_g, m_b, m_a;
-	uint32_t *m_pointer, blocks_to_print;
+	uint32_t blocks_to_print;
 	int m_size;
 
 	BitmapRef screen_pointer1, screen_pointer2;
@@ -389,16 +388,20 @@ void Transition::Draw(Bitmap& dst) {
 		// in this case the nearest pixel of the image is choosen (edge handling = extend)
 		int off = (m_size / 2);
 
-		for (int row = 0; row < h + rand; ++row) {
+		auto* src_pixels = static_cast<uint8_t*>(screen_pointer1->pixels());
+		auto* dst_pixels = static_cast<uint8_t*>(dst.pixels());
+		int src_pitch = screen_pointer1->pitch();
+		int dst_pitch = dst.pitch();
+
+		// Only the visible area (row/col >= rand) is drawn
+		for (int row = rand; row < h + rand; ++row) {
 			int src_row = std::clamp(((row + off) / m_size) * m_size - off, 0, h - 1);
+			auto* src_line = reinterpret_cast<uint32_t*>(src_pixels + src_row * src_pitch);
+			auto* dst_line = reinterpret_cast<uint32_t*>(dst_pixels + (row - rand) * dst_pitch);
 
-			for (int col = 0; col < w + rand; ++col) {
+			for (int col = rand; col < w + rand; ++col) {
 				int src_col = std::clamp(((col + off) / m_size) * m_size - off, 0, w - 1);
-				m_pointer = static_cast<uint32_t*>(screen_pointer1->pixels()) + src_row * w + src_col;
-				dst.pixel_format.uint32_to_rgba(*m_pointer, m_r, m_g, m_b, m_a);
-
-				Rect r(col - rand, row - rand, 1, 1);
-				dst.FillRect(r, Color(m_r, m_g, m_b, 255));
+				dst_line[col - rand] = src_line[src_col];
 			}
 		}
 		break;

@@ -31,6 +31,7 @@
 #include "game_pictures.h"
 #include "battle_animation.h"
 #include "game_battle.h"
+#include "game_dynrpg.h"
 #include <lcf/reader_util.h>
 #include "spriteset_battle.h"
 #include "output.h"
@@ -207,6 +208,9 @@ void Game_Battle::UpdateAtbGauges() {
 
 	const int max_atb = Game_Battler::GetMaxAtbGauge();
 
+	// RPG::battleSpeed of the DynRPG patch (ApplyBattleSpeedSetting)
+	const int battle_speed = Player::IsPatchDynRpg() ? Main_Data::game_dynrpg->GetBattleSpeed() : 100;
+
 	for (auto* bat: battlers) {
 		// RPG_RT always updates atb for non-hidden enemies, even if they can't act.
 		// We don't update ATB for battlers with a pending battle algo
@@ -218,6 +222,10 @@ void Game_Battle::UpdateAtbGauges() {
 				const auto cur_atb = bat->GetAtbGauge();
 				const auto multiplier = std::max(1.0, static_cast<double>(275000 - cur_atb) / 55000.0);
 				increment = Utils::RoundTo<int>(multiplier * increment);
+			}
+
+			if (battle_speed != 100) {
+				increment = increment * battle_speed / 100;
 			}
 
 			ManiacBattleHook(

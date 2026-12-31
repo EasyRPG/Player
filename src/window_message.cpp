@@ -16,6 +16,7 @@
  */
 
 // Headers
+#include <algorithm>
 #include <cctype>
 #include <sstream>
 #include <iterator>
@@ -234,6 +235,10 @@ void Window_Message::StartChoiceProcessing() {
 
 void Window_Message::StartNumberInputProcessing() {
 	number_input_window->SetMaxDigits(pending_message.GetNumberInputDigits());
+	if (Player::IsPatchDynRpg()) {
+		// DynRPG patch: Input Number starts at the value of the variable instead of 0
+		number_input_window->SetNumber(std::max<int>(0, Main_Data::game_variables->Get(pending_message.GetNumberInputVariable())));
+	}
 	if (IsFaceEnabled() && !Main_Data::game_system->IsMessageFaceRightPosition()) {
 		number_input_window->SetX(Player::message_box_offset_x + LeftMargin + FaceSize + RightFaceMargin);
 	} else {

@@ -76,8 +76,6 @@ void TarFilesystem::Entry::invalidate() {
 }
 
 bool TarFilesystem::Entry::add(Entry &&entry) {
-	assert(!std::get_if<std::monostate>(&entry.data));
-
 	auto slashloc = entry.name.rfind('/');
 	auto dirname = slashloc == std::string::npos ? "" : entry.name.substr(0, slashloc);
 	entry.name = entry.name.substr(slashloc + 1);
@@ -94,7 +92,10 @@ bool TarFilesystem::Entry::add(Entry &&entry) {
 		return true;
 	}
 
-	std::get<Children>(parent_entry->data)[entry.name] = std::move(entry);
+	auto* children = std::get_if<Children>(&parent_entry->data);
+	assert(children);
+	(*children)[entry.name] = std::move(entry);
+
 	return true;
 }
 

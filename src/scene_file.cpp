@@ -42,18 +42,6 @@ Scene_File::Scene_File(std::string message) :
 	message(message) {
 }
 
-std::unique_ptr<Sprite> Scene_File::MakeBorderSprite(int y) {
-	int border_height = 8;
-	auto bitmap = Bitmap::Create(MENU_WIDTH, border_height, Cache::System()->GetBackgroundColor());
-	auto sprite = std::unique_ptr<Sprite>(new Sprite());
-	sprite->SetVisible(true);
-	sprite->SetZ(Priority_Window + 1);
-	sprite->SetBitmap(bitmap);
-	sprite->SetX(Player::menu_offset_x);
-	sprite->SetY(y);
-	return sprite;
-}
-
 std::unique_ptr<Sprite> Scene_File::MakeArrowSprite(bool down) {
 	int sprite_width = 8;
 	int sprite_height = 8;
@@ -117,7 +105,6 @@ void Scene_File::PopulateSaveWindow(Window_SaveFile& win, int id) {
 
 void Scene_File::Start() {
 	CreateHelpWindow();
-	border_top = Scene_File::MakeBorderSprite(32);
 
 	// Refresh File Finder Save Folder
 	fs = FileFinder::Save();
@@ -132,8 +119,6 @@ void Scene_File::Start() {
 
 		file_windows.push_back(w);
 	}
-
-	border_bottom = Scene_File::MakeBorderSprite(Player::screen_height - 8);
 
 	up_arrow = Scene_File::MakeArrowSprite(false);
 	down_arrow = Scene_File::MakeArrowSprite(true);

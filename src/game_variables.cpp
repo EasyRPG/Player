@@ -157,6 +157,11 @@ Game_Variables::Var_t Game_Variables::SetOp(int variable_id, Var_t value, F&& op
 	if (EP_UNLIKELY(variable_id > static_cast<int>(_variables.size()))) {
 		_variables.resize(variable_id, 0);
 	}
+	if (EP_UNLIKELY(write_hook)) {
+		value = op(_variables[variable_id - 1], value);
+		Write(variable_id - 1, Utils::Clamp(value, _min, _max));
+		return _variables[variable_id - 1];
+	}
 	auto& v = _variables[variable_id - 1];
 	value = op(v, value);
 	v = Utils::Clamp(value, _min, _max);
@@ -193,6 +198,10 @@ void Game_Variables::PrepareArray(const int first_id_a, const int last_id_a, con
 
 template <typename V, typename F>
 void Game_Variables::WriteRange(const int first_id, const int last_id, V&& value, F&& op) {
+	if (EP_UNLIKELY(write_hook)) {
+		WriteRangeHook(first_id, last_id, std::forward<V>(value), std::forward<F>(op));
+		return;
+	}
 	// Copy the limits into locals: Prevents reloading _min and _max every loop
 	// due to aliasing rules
 	const Var_t minv = _min;
@@ -204,8 +213,22 @@ void Game_Variables::WriteRange(const int first_id, const int last_id, V&& value
 	}
 }
 
+template <typename V, typename F>
+void Game_Variables::WriteRangeHook(const int first_id, const int last_id, V&& value, F&& op) {
+	const Var_t minv = _min;
+	const Var_t maxv = _max;
+	auto& vv = _variables;
+	for (int i = std::max(0, first_id - 1); i < last_id; ++i) {
+		Write(i, Utils::Clamp(op(vv[i], value()), minv, maxv));
+	}
+}
+
 template <typename F>
 void Game_Variables::WriteArray(const int first_id_a, const int last_id_a, const int first_id_b, F&& op) {
+	if (EP_UNLIKELY(write_hook)) {
+		WriteArrayHook(first_id_a, last_id_a, first_id_b, std::forward<F>(op));
+		return;
+	}
 	const Var_t minv = _min;
 	const Var_t maxv = _max;
 	auto& vv = _variables;
@@ -213,6 +236,19 @@ void Game_Variables::WriteArray(const int first_id_a, const int last_id_a, const
 	for (int id_a = first_id_a; id_a <= last_id_a; ++id_a, ++id_b) {
 		if (id_a > 0 && id_a <= static_cast<int>(vv.size())) {
 			vv[id_a - 1] = Utils::Clamp(op(vv[id_a - 1], Get(id_b)), minv, maxv);
+		}
+	}
+}
+
+template <typename F>
+void Game_Variables::WriteArrayHook(const int first_id_a, const int last_id_a, const int first_id_b, F&& op) {
+	const Var_t minv = _min;
+	const Var_t maxv = _max;
+	auto& vv = _variables;
+	int id_b = first_id_b;
+	for (int id_a = first_id_a; id_a <= last_id_a; ++id_a, ++id_b) {
+		if (id_a > 0 && id_a <= static_cast<int>(vv.size())) {
+			Write(id_a - 1, Utils::Clamp(op(vv[id_a - 1], Get(id_b)), minv, maxv));
 		}
 	}
 }
@@ -273,6 +309,11 @@ Game_Variables::Var_t Game_Variables::BitShiftRight(int variable_id, Var_t value
 
 void Game_Variables::SetRange(int first_id, int last_id, Var_t value) {
 	PrepareRange(first_id, last_id, "Invalid write var[{},{}] = {}!", value);
+	if (EP_UNLIKELY(write_hook)) {
+		// The hook sees each write
+		WriteRange(first_id, last_id, [value](){ return value; }, VarSet);
+		return;
+	}
 	// Use much faster std::fill instead of WriteRange as the value is constant
 	// and must be only clamped once
 	const int first = std::max(0, first_id - 1);

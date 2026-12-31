@@ -18,8 +18,8 @@ Building requirements:
 
 Step-by-step instructions:
 
-    tar xf easyrpg-player-0.8.1.tar.xz    # unpack the tarball
-    cd easyrpg-player-0.8.1               # enter in the package directory
+    tar xf easyrpg-player-0.8.2.tar.xz    # unpack the tarball
+    cd easyrpg-player-0.8.2               # enter in the package directory
     cmake . -DCMAKE_BUILD_TYPE=Release    # configure project
     cmake --build .                       # compile the executable
     sudo cmake --build . --target install # install system-wide
@@ -51,8 +51,8 @@ Building requirements:
 
 Step-by-step instructions:
 
-    tar xf easyrpg-player-0.8.1.tar.xz     # unpack the tarball
-    cd easyrpg-player-0.8.1/builds/android # enter in the android directory
+    tar xf easyrpg-player-0.8.2.tar.xz     # unpack the tarball
+    cd easyrpg-player-0.8.2/builds/android # enter in the android directory
     ./gradlew -PtoolchainDirs="DIR1;DIR2" assembleRelease # create the APK
 
 Replace ``DIR1`` etc. with the path to the player dependencies. You can use

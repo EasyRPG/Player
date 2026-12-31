@@ -19,6 +19,27 @@ TEST_CASE("GetRandomNumber") {
 	testGetRandomNumber(-5, -2);
 }
 
+TEST_CASE("GetRandomFloat") {
+	auto x = Rand::GetRandomFloat();
+	REQUIRE(x >= 0.0f);
+	REQUIRE(x < 1.0f);
+
+	auto y = Rand::GetRandomFloat(-2.5f, 4.0f);
+	REQUIRE(y >= -2.5f);
+	REQUIRE(y < 4.0f);
+
+	{
+		Rand::LockGuard fg(0);
+		REQUIRE(Rand::GetRandomFloat() == 0.0f);
+	}
+
+	{
+		// Largest possible draw must stay below 1.0
+		Rand::LockGuard fg(INT32_MAX);
+		REQUIRE(Rand::GetRandomFloat() < 1.0f);
+	}
+}
+
 TEST_CASE("Lock") {
 	REQUIRE_FALSE(Rand::GetRandomLocked().first);
 

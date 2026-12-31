@@ -20,21 +20,26 @@
 
 #include <cstdint>
 #include <locale>
+#include <optional>
 #include <vector>
 #include <sstream>
 #include <string>
 #include <tuple>
 #include <unordered_map>
 #include "output.h"
+#include "scene.h"
 #include "utils.h"
+#include <lcf/rpg/eventcommand.h>
 
 // Headers
 namespace lcf::rpg {
-	class EventCommand;
+	class SaveEventExecFrame;
 }
 
+class Bitmap;
 class DynRpgPlugin;
 class Game_Interpreter;
+class Rect;
 
 using dyn_arg_list = const Span<std::string>;
 using dynfunc = bool(*)(dyn_arg_list);
@@ -45,6 +50,18 @@ namespace DynRpg {
 
 	std::string ParseVarArg(std::string_view func_name, dyn_arg_list args, int index, bool& parse_okay);
 	std::string ParseCommand(std::string command, std::vector<std::string>& params);
+
+	/**
+	 * Strips the file extension from a path passed to a plugin.
+	 *
+	 * Plugins load their assets with RPG::Image::loadFromFile, which expects a
+	 * complete file name including the extension, while our FileFinder
+	 * looks the name up without one and adds the extension itself.
+	 *
+	 * @param file_name file name as passed to the plugin
+	 * @return file_name without an image extension
+	 */
+	std::string StripImageExtension(std::string file_name);
 
 	namespace detail {
 		template <typename T>
@@ -101,26 +118,48 @@ namespace DynRpg {
 		}
 
 		template <typename Tuple, std::size_t... I>
-		inline void parse_args(std::string_view func_name, dyn_arg_list in, Tuple& value, bool& parse_okay, std::index_sequence<I...>) {
-			(void)std::initializer_list<bool>{parse_arg(func_name, in, I, std::get<I>(value), parse_okay)...};
+		inline void parse_args(std::string_view func_name, dyn_arg_list in, int start_index, Tuple& value, bool& parse_okay, std::index_sequence<I...>) {
+			(void)std::initializer_list<bool>{parse_arg(func_name, in, start_index + static_cast<int>(I), std::get<I>(value), parse_okay)...};
 		}
 	}
 
-
 	template <typename... Targs>
-	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, bool* parse_okay = nullptr) {
+	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, int start_index, bool* parse_okay = nullptr) {
 		std::tuple<Targs...> t;
-		if (args.size() < sizeof...(Targs)) {
+		const size_t available = (start_index >= 0 && static_cast<size_t>(start_index) <= args.size())
+			? args.size() - static_cast<size_t>(start_index) : 0;
+		if (available < sizeof...(Targs)) {
 			if (parse_okay)
 				*parse_okay = false;
-			Output::Warning("{}: Got {} args (needs {} or more)", func_name, args.size(), sizeof...(Targs));
+			Output::Warning("{}: Got {} args (needs {} or more)", func_name, available, sizeof...(Targs));
 			return t;
 		}
 		bool okay = true;
-		detail::parse_args(func_name, args, t, okay, std::make_index_sequence<sizeof...(Targs)>{});
+		detail::parse_args(func_name, args, start_index, t, okay, std::make_index_sequence<sizeof...(Targs)>{});
 		if (parse_okay)
 			*parse_okay = okay;
 		return t;
+	}
+
+	template <typename... Targs>
+	std::tuple<Targs...> ParseArgs(std::string_view func_name, dyn_arg_list args, bool* parse_okay = nullptr) {
+		return ParseArgs<Targs...>(func_name, args, 0, parse_okay);
+	}
+
+	template <typename Targ>
+	Targ ParseArg(std::string_view func_name, dyn_arg_list args, int index, bool* parse_okay = nullptr) {
+		Targ value{};
+		if (index < 0 || index >= static_cast<int>(args.size())) {
+			Output::Warning("{}: Argument index {} out of range", func_name, index);
+			if (parse_okay)
+				*parse_okay = false;
+			return value;
+		}
+		bool okay = true;
+		detail::parse_arg(func_name, args, index, value, okay);
+		if (parse_okay)
+			*parse_okay = okay;
+		return value;
 	}
 }
 
@@ -129,16 +168,120 @@ namespace DynRpg {
  */
 class Game_DynRpg {
 public:
+	/**
+	 * With the DynRPG patch, the plugins see the writes of the variables of
+	 * Main_Data::game_variables (see OnSetVariable): create it after them.
+	 */
+	Game_DynRpg();
+
 	bool Invoke(std::string_view command, Game_Interpreter* interpreter = nullptr);
 	void Update();
+
+	/**
+	 * Loads the DynRPG data of a save, then calls DynRPG onLoadGame.
+	 *
+	 * @param slot save slot
+	 */
 	void Load(int slot);
 	void Save(int slot);
+
+	/** DynRPG onNewGame: a new game was started. */
+	void OnNewGame();
+
+	/**
+	 * Whether a plugin runs for the game.
+	 * DynRPG.ini decides when it has the section of the plugin: [<name>]
+	 * turns it on, unless the section has Enabled=0.
+	 * Without the section, a plugin that changes the game without being
+	 * called by a comment is on when the game has DynPlugins/<name>.dll, as
+	 * with RPG_RT, and a plugin that only acts when a comment calls it
+	 * (by_comment) is on.
+	 * So a new game doesn't need a DLL file, and a game can turn a plugin off.
+	 *
+	 * @param name name of the DLL without extension, also the section
+	 * @param by_comment the plugin only acts when a comment calls it
+	 */
+	static bool HasPlugin(std::string_view name, bool by_comment = false);
+
+	/**
+	 * DynRPG onSetVariable: Called before a variable is changed.
+	 * Not called when the plugin itself changes a variable.
+	 *
+	 * @param id variable id
+	 * @param value new value
+	 * @return false to keep the old value
+	 */
+	bool OnSetVariable(int id, int value);
+
+	/**
+	 * RPG::battleSpeed of the DynRPG patch: the ATB gauges of all battlers
+	 * fill at this percentage of their speed. 100 unless a plugin sets it.
+	 * Loads the plugins.
+	 */
+	int GetBattleSpeed();
+
+	/**
+	 * DynRPG onFrame: called once per frame, in every scene.
+	 *
+	 * @param scene the current scene
+	 */
+	void OnFrame(Scene::SceneType scene);
+
+	/**
+	 * DynRPG onSystemBackgroundDrawn: Called after the scene background was drawn.
+	 * Plugins can draw their own background here.
+	 *
+	 * @param dst the screen
+	 */
+	void OnSystemBackgroundDrawn(Bitmap& dst);
+
+	/**
+	 * DynRPG onEventCommand: called before each event command is executed.
+	 * Plugins (e.g. DynParams) may rewrite the command, like DynRPG plugins
+	 * rewrite the script line in RPG_RT. The rewritten command replaces the
+	 * current command of the frame.
+	 *
+	 * @param interpreter interpreter running the command
+	 * @param frame its current frame, at the command about to be executed
+	 * @return the command as it was before a plugin rewrote it, none when
+	 *   unchanged. DynRPG restores it once the command was executed.
+	 */
+	std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter& interpreter, lcf::rpg::SaveEventExecFrame& frame);
+
+	/** @return raw text of the DynRPG comment being invoked (e.g. "@func 1, 2") */
+	std::string_view GetCurrentComment() const { return current_comment; }
+
+	/**
+	 * @return the frame of the event running a plugin call, at the comment
+	 *   (RPG::EventScriptData of DynRPG: plugins may read the next commands
+	 *   and move to another one)
+	 */
+	static lcf::rpg::SaveEventExecFrame& GetFrame(Game_Interpreter& interpreter);
+
+	/**
+	 * @return eventId of the DynRPG callbacks for the event running a plugin
+	 *   call: the map event, minus the ID of a common event, 0 for a battle event
+	 */
+	static int GetEventId(Game_Interpreter& interpreter);
 
 private:
 	friend DynRpg::EasyRpgPlugin;
 
+	std::string current_comment;
+
 	bool Invoke(std::string_view func, dyn_arg_list args, Game_Interpreter* interpreter = nullptr);
 	void InitPlugins();
+
+	/**
+	 * Adds a plugin when the game uses it (see HasPlugin).
+	 *
+	 * @tparam T the plugin: T::dll_name is the name of its DLL and of its
+	 *   section in DynRPG.ini
+	 * @param by_comment the plugin only acts when a comment calls it
+	 */
+	template <typename T>
+	void AddPlugin(bool by_comment = false);
+	void LoadPluginData(int slot);
 
 	using dyn_rpg_func = std::unordered_map<std::string, dynfunc>;
 
@@ -151,7 +294,12 @@ private:
 	dyn_rpg_func dyn_rpg_functions;
 };
 
-/** Base class for implementing a DynRpg Plugins */
+/**
+ * Base class for DynRPG plugins.
+ *
+ * Plugins don't have to refresh the event pages when they set a switch or variable.
+ * As in DynRPG the next event command that changes a switch or variable does this.
+ */
 class DynRpgPlugin {
 public:
 	explicit DynRpgPlugin(std::string identifier, Game_DynRpg& instance) : instance(instance), identifier(std::move(identifier)) {}
@@ -163,6 +311,24 @@ public:
 	virtual void Update() {}
 	virtual void Load(const std::vector<uint8_t>&) {}
 	virtual std::vector<uint8_t> Save() { return {}; }
+	/**
+	 * DynRPG onEventCommand, see Game_DynRpg::OnEventCommand
+	 *
+	 * @return the rewritten command, none to leave it unchanged
+	 */
+	virtual std::optional<lcf::rpg::EventCommand> OnEventCommand(const Game_Interpreter&, lcf::rpg::SaveEventExecFrame&) { return {}; }
+	/** See Game_DynRpg::OnSetVariable, false prevents the write */
+	virtual bool OnSetVariable(int, int) { return true; }
+	/** See Game_DynRpg::GetBattleSpeed, none to leave it */
+	virtual std::optional<int> GetBattleSpeed() { return {}; }
+	/** See Game_DynRpg::OnNewGame */
+	virtual void OnNewGame() {}
+	/** DynRPG onLoadGame: a game was loaded, after Load() got the plugin's save data */
+	virtual void OnLoadGame() {}
+	/** See Game_DynRpg::OnFrame */
+	virtual void OnFrame(Scene::SceneType) {}
+	/** See Game_DynRpg::OnSystemBackgroundDrawn */
+	virtual void OnSystemBackgroundDrawn(Bitmap&) {}
 
 protected:
 	Game_DynRpg& instance;
@@ -170,5 +336,12 @@ protected:
 private:
 	std::string identifier;
 };
+
+template <typename T>
+void Game_DynRpg::AddPlugin(bool by_comment) {
+	if (HasPlugin(T::dll_name, by_comment)) {
+		plugins.emplace_back(new T(*this));
+	}
+}
 
 #endif

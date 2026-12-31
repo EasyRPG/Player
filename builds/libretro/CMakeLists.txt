@@ -16,9 +16,10 @@ add_library(retro_common STATIC
 target_include_directories(retro_common PUBLIC
 	libretro-common/include)
 
-find_library(PTHREAD_LIBRARY pthread)
-if(PTHREAD_LIBRARY)
-	target_link_libraries(retro_common "${PTHREAD_LIBRARY}")
+set(THREADS_PREFER_PTHREAD_FLAG ON)
+find_package(Threads)
+if(Threads_FOUND)
+	target_link_libraries(retro_common Threads::Threads)
 endif()
 
 if(BUILD_SHARED_LIBS)

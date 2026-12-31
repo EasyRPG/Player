@@ -43,6 +43,17 @@ namespace Cache {
 	BitmapRef Battlecharset(std::string_view filename);
 	BitmapRef Battleweapon(std::string_view filename);
 	BitmapRef Charset(std::string_view filename);
+
+	/**
+	 * Loads an image of a DynRPG plugin. Plugins name images by their path in
+	 * the game folder (e.g. "Picture\\clock.png"), with or without extension.
+	 * A missing image gives a warning and an empty image.
+	 *
+	 * @param filename path from the game folder
+	 * @param transparent use the transparent color
+	 */
+	BitmapRef DynRpgAsset(std::string_view filename, bool transparent = true);
+
 	BitmapRef Exfont();
 	BitmapRef Faceset(std::string_view filename);
 	BitmapRef Frame(std::string_view filename, bool transparent = true);
