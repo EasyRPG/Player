@@ -19,6 +19,8 @@
 #include <fstream>
 #include <functional>
 #include "game_system.h"
+#include "multiplayer/chat_panel.h"
+#include "multiplayer/mp_client.h"
 #include "async_handler.h"
 #include "game_battle.h"
 #include "audio.h"
@@ -263,6 +265,8 @@ std::string_view Game_System::GetSystemName() {
 void Game_System::OnChangeSystemGraphicReady(FileRequestResult* result) {
 	Cache::SetSystemName(result->file);
 	bg_color = Cache::SystemOrBlack()->GetBackgroundColor();
+	ChatOverlay().Refresh();
+	MP().RefreshBadges();
 
 	Scene_Map* scene = (Scene_Map*)Scene::Find(Scene::Map).get();
 	if (!scene || !scene->spriteset)

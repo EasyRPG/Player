@@ -34,6 +34,7 @@
 #include "audio.h"
 #include "audio_midi.h"
 #include "audio_generic_midiout.h"
+#include "multiplayer/mp_client.h"
 
 #ifdef __EMSCRIPTEN__
 #  include "platform/emscripten/interface.h"
@@ -158,6 +159,7 @@ void Window_Settings::Refresh() {
 		case eInputListButtonsGame:
 		case eInputListButtonsEngine:
 		case eInputListButtonsDeveloper:
+		case eInputListButtonsMultiplayer:
 			RefreshButtonList();
 			break;
 		default:
@@ -428,6 +430,19 @@ void Window_Settings::RefreshEngine() {
 	AddOption(cfg.settings_autosave, [&cfg](){ cfg.settings_autosave.Toggle(); });
 	AddOption(cfg.settings_in_title, [&cfg](){ cfg.settings_in_title.Toggle(); });
 	AddOption(cfg.settings_in_menu, [&cfg](){ cfg.settings_in_menu.Toggle(); });
+	{
+		auto mpcfg = MP().GetConfig();
+		AddOption(mpcfg.mp_in_title, []() {
+			auto c = MP().GetConfig();
+			c.mp_in_title.Toggle();
+			MP().SetConfig(c);
+		});
+		AddOption(mpcfg.mp_in_menu, []() {
+			auto c = MP().GetConfig();
+			c.mp_in_menu.Toggle();
+			MP().SetConfig(c);
+		});
+	}
 	AddOption(cfg.lang_select_on_start, [this, &cfg]() { cfg.lang_select_on_start.Set(static_cast<ConfigEnum::StartupLangSelect>(GetCurrentOption().current_value)); });
 	AddOption(cfg.lang_select_in_title, [&cfg](){ cfg.lang_select_in_title.Toggle(); });
 	AddOption(cfg.log_enabled, [&cfg]() { cfg.log_enabled.Toggle(); });
@@ -644,6 +659,8 @@ void Window_Settings::RefreshButtonCategory() {
 		[this]() { Push(eInputListButtonsEngine, 1); });
 	AddOption(MenuItem("Developer", "Buttons useful for developers", ""),
 		[this]() { Push(eInputListButtonsDeveloper, 2); });
+	AddOption(MenuItem("Multiplayer", "Buttons used for multiplayer", ""),
+		[this]() { Push(eInputListButtonsMultiplayer, 3); });
 }
 
 void Window_Settings::RefreshButtonList() {
@@ -661,11 +678,14 @@ void Window_Settings::RefreshButtonList() {
 		case 1:
 			buttons = {Input::SETTINGS_MENU, Input::TOGGLE_FPS, Input::TOGGLE_FULLSCREEN, Input::TOGGLE_ZOOM,
 				Input::TAKE_SCREENSHOT, Input::RESET, Input::FAST_FORWARD_A, Input::FAST_FORWARD_B,
-				Input::PAGE_UP, Input::PAGE_DOWN };
+				Input::PAGE_UP, Input::PAGE_DOWN};
 			break;
 		case 2:
 			buttons = {	Input::DEBUG_MENU, Input::DEBUG_THROUGH, Input::DEBUG_SAVE, Input::DEBUG_ABORT_EVENT,
 				Input::DEBUG_MESSAGE_FAST_FORWARD, Input::SHOW_LOG };
+			break;
+		case 3:
+			buttons = {Input::TOGGLE_CHAT, Input::TOGGLE_NOTIFICATIONS};
 			break;
 	}
 

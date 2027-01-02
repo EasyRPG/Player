@@ -26,11 +26,13 @@
 #include "main_data.h"
 #include "options.h"
 #include "player.h"
+#include "multiplayer/mp_client.h"
 #include "baseui.h"
 #include "output.h"
 #include "utils.h"
 #include "scene_language.h"
 #include "scene_end.h"
+#include "scene_multiplayer.h"
 #include "window_about.h"
 #include "window_command_horizontal.h"
 #include "window_help.h"
@@ -66,6 +68,7 @@ void Scene_Settings::CreateMainWindow() {
 		{ Window_Settings::eVideo,	"Video" },
 		{ Window_Settings::eAudio,	"Audio" },
 		{ Window_Settings::eInput,	"Input"},
+		{ Window_Settings::eMultiplayer,	"Multiplayer"},
 		{ Window_Settings::eEngine,	"Engine"},
 		{ Window_Settings::eLicense,"License"},
 		{ Window_Settings::eSave,	"<Save Settings>"}
@@ -276,6 +279,7 @@ void Scene_Settings::vUpdate() {
 		case Window_Settings::eInputListButtonsGame:
 		case Window_Settings::eInputListButtonsEngine:
 		case Window_Settings::eInputListButtonsDeveloper:
+		case Window_Settings::eInputListButtonsMultiplayer:
 			UpdateOptions();
 			break;
 		case Window_Settings::eEngineFont1:
@@ -326,6 +330,10 @@ void Scene_Settings::UpdateMain() {
 
 		auto mode = root_options[idx].first;
 
+		if (mode == Window_Settings::eMultiplayer) {
+			Scene::Push(std::make_shared<Scene_Multiplayer>());
+			return;
+		}
 		if (mode == Window_Settings::eLanguage) {
 			Scene::Push(std::make_shared<Scene_Language>());
 			return;
@@ -667,6 +675,7 @@ bool Scene_Settings::SaveConfig(bool silent) {
 	cfg.audio = Audio().GetConfig();
 	cfg.input = Input::GetInputSource()->GetConfig();
 	cfg.player = Player::player_config;
+	cfg.multiplayer = MP().GetConfig();
 
 	cfg.WriteToStream(cfg_out);
 

@@ -22,6 +22,7 @@
 #include "graphics.h"
 #include "input.h"
 #include "player.h"
+#include "multiplayer/mp_client.h"
 #include "output.h"
 #include "audio.h"
 #include "filefinder.h"
@@ -70,7 +71,8 @@ const char Scene::scene_names[SceneMax][12] =
 	"GameBrowser",
 	"Teleport",
 	"Settings",
-	"Language"
+	"Language",
+	"Multiplayer"
 };
 
 enum PushPopOperation {
@@ -102,6 +104,7 @@ lcf::rpg::SaveSystem::Scene Scene::rpgRtSceneFromSceneType(SceneType t) {
 		case End:
 		case Settings:
 		case LanguageMenu:
+		case Multiplayer:
 			return lcf::rpg::SaveSystem::Scene_menu;
 		case File:
 		case Save:
@@ -400,6 +403,7 @@ bool Scene::ReturnToTitleScene() {
 		return false;
 	}
 
+	MP().OnReturnToTitle();
 	title_scene->SetDelayFrames(Scene::kReturnTitleDelayFrames);
 	Scene::PopUntil(Scene::Title);
 	return true;

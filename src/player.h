@@ -166,6 +166,7 @@ namespace Player {
 	 * Loads the default fonts for text rendering.
 	 */
 	void LoadFonts();
+	void ReloadChatFont();
 
 	/**
 	 * Loads savegame data.

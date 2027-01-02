@@ -21,6 +21,7 @@
 #include <vector>
 #include "game_config.h"
 #include "options.h"
+#include "scene_multiplayer.h"
 #include "scene_settings.h"
 #include "scene_title.h"
 #include "scene_language.h"
@@ -35,6 +36,7 @@
 #include "input.h"
 #include "main_data.h"
 #include "meta.h"
+#include "multiplayer/mp_client.h"
 #include "output.h"
 #include "player.h"
 #include "translation.h"
@@ -119,7 +121,7 @@ void Scene_Title::TransitionIn(SceneType prev_scene) {
 }
 
 void Scene_Title::Suspend(Scene::SceneType scene_type) {
-	if (scene_type == Scene::Settings || scene_type == Scene::LanguageMenu) {
+	if (scene_type == Scene::Settings || scene_type == Scene::LanguageMenu || scene_type == Scene::Multiplayer) {
 		restart_title_cache = true;
 	}
 
@@ -152,6 +154,8 @@ void Scene_Title::vUpdate() {
 			CommandContinue();
 		} else if (index == indices.import) {  // Import (multi-part games)
 			CommandImport();
+		} else if (index == indices.multiplayer) {
+			CommandMultiplayer();
 		} else if (index == indices.settings) {
 			CommandSettings();
 		} else if (index == indices.translate) { // Choose a Translation (Language)
@@ -222,6 +226,13 @@ void Scene_Title::CreateCommandWindow() {
 	if (Player::meta->IsImportEnabled()) {
 		options.push_back(Player::meta->GetExVocabImportSaveTitleText());
 		indices.import = indices.exit;
+		indices.exit++;
+	}
+
+	// Set "Multiplayer" based on the configuration
+	if (MP().GetConfig().mp_in_title.Get()) {
+		options.push_back("Multiplayer");
+		indices.multiplayer = indices.exit;
 		indices.exit++;
 	}
 
@@ -307,6 +318,12 @@ void Scene_Title::CommandImport() {
 	Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
 
 	Scene::Push(std::make_shared<Scene_Import>());
+}
+
+void Scene_Title::CommandMultiplayer() {
+	Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Main_Data::game_system->SFX_Decision));
+
+	Scene::Push(std::make_shared<Scene_Multiplayer>());
 }
 
 void Scene_Title::CommandSettings() {

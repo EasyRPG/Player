@@ -36,6 +36,14 @@ option(CMAKE_FIND_PACKAGE_PREFER_CONFIG
 option(PLAYER_NONFREE "For commercial usage disable libraries and fonts that are licensed under (L)GPL." OFF)
 
 # Source Files
+set(MP_SHARED_SOURCES
+	src/multiplayer/chat_filter.cpp
+	src/multiplayer/chat_filter.h
+	src/multiplayer/mp_config.cpp
+	src/multiplayer/net_address.cpp
+	src/multiplayer/protocol.cpp
+	src/multiplayer/whitelist.cpp
+)
 add_library(${PROJECT_NAME} OBJECT
 	src/lcf_data.cpp
 	src/lcf/data.h
@@ -341,6 +349,9 @@ add_library(${PROJECT_NAME} OBJECT
 	src/scene_map.h
 	src/scene_menu.cpp
 	src/scene_menu.h
+	src/multiplayer/ui/scene_mp_internal.h
+	src/multiplayer/ui/scene_multiplayer_core.cpp
+	src/scene_multiplayer.h
 	src/scene_name.cpp
 	src/scene_name.h
 	src/scene_order.cpp
@@ -462,6 +473,10 @@ add_library(${PROJECT_NAME} OBJECT
 	src/window_menustatus.cpp
 	src/window_menustatus.h
 	src/window_message.cpp
+	src/window_multiplayer.h
+	src/multiplayer/ui/window_mp_status.cpp
+	src/multiplayer/ui/window_mp_menu.cpp
+	src/multiplayer/ui/window_mp_text_input.cpp
 	src/window_message.h
 	src/window_name.cpp
 	src/window_name.h
@@ -499,6 +514,26 @@ add_library(${PROJECT_NAME} OBJECT
 	src/window_teleport.h
 	src/window_varlist.cpp
 	src/window_varlist.h
+	src/multiplayer/chat/chat_internal.h
+	src/multiplayer/chat/chat_spans.cpp
+	src/multiplayer/chat/chat_commands.cpp
+	src/multiplayer/chat/chat_panel_core.cpp
+	src/multiplayer/chat/chat_panel_render.cpp
+	src/multiplayer/chat_panel.h
+	src/multiplayer/client_session.h
+	src/multiplayer/client/mp_client_core.cpp
+	src/multiplayer/client/mp_client_frames.cpp
+	src/multiplayer/client/mp_client_peers.cpp
+	src/multiplayer/client/mp_client_pictures.cpp
+	src/multiplayer/mp_client.h
+	src/multiplayer/mp_exfont_data.h
+	src/multiplayer/remote_actor.cpp
+	src/multiplayer/remote_actor.h
+	src/multiplayer/overhead_badge.cpp
+	src/multiplayer/overhead_badge.h
+	src/multiplayer/text_input_buffer.cpp
+	src/multiplayer/text_input_buffer.h
+	${MP_SHARED_SOURCES}
 )
 
 # These are actually unused when building in CMake
@@ -934,6 +969,33 @@ player_find_package(NAME fmt TARGET fmt::fmt VERSION 5.2 REQUIRED)
 # Do not use player_find_package. enable_language used by pixman on Android does not work properly inside functions
 find_package(Pixman REQUIRED)
 target_link_libraries(${PROJECT_NAME} PIXMAN::PIXMAN)
+
+# Multiplayer networking dependencies
+set(_mp_default ON)
+if(PLAYER_CONSOLE_PORT OR PLAYER_TARGET_PLATFORM STREQUAL "libretro" OR LIBRETRO)
+	set(_mp_default OFF)
+endif()
+option(PLAYER_ENABLE_MULTIPLAYER "Enable multiplayer networking support." ${_mp_default})
+
+if(PLAYER_ENABLE_MULTIPLAYER)
+	if(EMSCRIPTEN)
+		target_sources(${PROJECT_NAME} PRIVATE
+			src/multiplayer/session/client_session_common.cpp
+			src/multiplayer/session/client_session_ws.cpp)
+		target_link_libraries(${PROJECT_NAME} -lwebsocket.js)
+	else()
+		target_sources(${PROJECT_NAME} PRIVATE
+			src/multiplayer/tcp_transport.cpp
+			src/multiplayer/session/client_session_common.cpp
+			src/multiplayer/session/client_session_tcp.cpp)
+		find_package(Threads REQUIRED)
+		target_link_libraries(${PROJECT_NAME} Threads::Threads)
+		if(WIN32)
+			target_link_libraries(${PROJECT_NAME} ws2_32)
+		endif()
+	endif()
+	target_compile_definitions(${PROJECT_NAME} PRIVATE EP_ENABLE_MULTIPLAYER)
+endif()
 
 # Always enable Wine registry support on non-Windows, but not for console ports
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Windows"
@@ -1484,6 +1546,25 @@ else() # library
 	endif()
 endif()
 
+if(BUILD_TESTING AND NOT EMSCRIPTEN AND PLAYER_ENABLE_MULTIPLAYER AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiplayer_tests.cpp")
+	add_executable(multiplayer_tests
+		tests/multiplayer_tests.cpp
+		${MP_SHARED_SOURCES}
+		src/multiplayer/tcp_transport.cpp
+		src/multiplayer/session/client_session_common.cpp
+		src/multiplayer/session/client_session_tcp.cpp
+		src/string_view.cpp
+		src/utils.cpp)
+	target_include_directories(multiplayer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+	target_compile_definitions(multiplayer_tests PRIVATE EP_MP_STANDALONE_TESTS)
+	set(MP_GOLDEN_VECTORS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../EasyRPG-Relay/internal/protocol/testdata" CACHE PATH "Path to Go golden wire vectors")
+	if(EXISTS "${MP_GOLDEN_VECTORS_DIR}/relay_limits.bin")
+		target_compile_definitions(multiplayer_tests PRIVATE MP_GOLDEN_VECTORS_DIR="${MP_GOLDEN_VECTORS_DIR}")
+	endif()
+	target_link_libraries(multiplayer_tests PRIVATE lcf fmt::fmt Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
+	add_test(NAME multiplayer_tests COMMAND multiplayer_tests)
+endif()
+
 # manpage
 # Handled as extra target "man"
 set(MAN_NAME easyrpg-player.6)
@@ -1552,6 +1633,7 @@ option(PLAYER_ENABLE_TESTS "Execute unit tests after compilation finishes" ON)
 
 if(PLAYER_ENABLE_TESTS)
 	file(GLOB TEST_FILES ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
+	list(REMOVE_ITEM TEST_FILES "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiplayer_tests.cpp")
 	add_executable(test_runner_player EXCLUDE_FROM_ALL ${TEST_FILES})
 	set_target_properties(test_runner_player PROPERTIES
 		OUTPUT_NAME "test_runner"
