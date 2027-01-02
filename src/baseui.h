@@ -263,6 +263,16 @@ public:
 		(void)scale;
 	}
 
+	/** Clipboard & text input helpers (used by multiplayer chat) */
+	virtual std::string ReadClipboard() { return {}; }
+	virtual void WriteClipboard(const std::string& /*text*/) {}
+	virtual void UpdateImePosition(int /*x*/, int /*y*/, int /*w*/ = 0, int /*h*/ = 0) {}
+	virtual void BeginImeInput() {}
+	virtual void EndImeInput() {}
+	virtual void SetOverlayClipboardActive(bool /*active*/) {}
+	virtual void SetOverlayCopyPreview(const std::string& /*text*/) {}
+	virtual std::string DrainTextInput();
+
 	/**
 	 * @return current video options.
 	 */
@@ -298,6 +308,7 @@ protected:
 	DisplayMode current_display_mode;
 
 	KeyStatus keys;
+	std::string pending_text_input;
 
 	/** Surface used for zoom. */
 	BitmapRef main_surface;
@@ -436,6 +447,12 @@ inline void BaseUi::SetFrameLimit(int fps_limit) {
 	vcfg.fps_limit.Set(fps_limit);
 
 	frame_limit = (fps_limit == 0 ? Game_Clock::duration(0) : Game_Clock::TimeStepFromFps(fps_limit));
+}
+
+inline std::string BaseUi::DrainTextInput() {
+	std::string out;
+	out.swap(pending_text_input);
+	return out;
 }
 
 #endif

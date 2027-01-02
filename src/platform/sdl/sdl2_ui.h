@@ -63,6 +63,14 @@ public:
 	void ToggleFullscreen() override;
 	void ToggleZoom() override;
 	void UpdateDisplay() override;
+	std::string ReadClipboard() override;
+	void WriteClipboard(const std::string& text) override;
+	void UpdateImePosition(int x, int y, int w = 0, int h = 0) override;
+	void BeginImeInput() override;
+	void EndImeInput() override;
+	void SetOverlayClipboardActive(bool active) override;
+	void SetOverlayCopyPreview(const std::string& text) override;
+	std::string DrainTextInput() override;
 	void SetTitle(const std::string &title) override;
 	bool ShowCursor(bool flag) override;
 	bool ProcessEvents() override;

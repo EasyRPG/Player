@@ -40,7 +40,8 @@ public:
 	enum Type {
 		Event,
 		Player,
-		Vehicle
+		Vehicle,
+		RemotePlayer
 	};
 
 	static std::string_view TypeToStr(Type t);
@@ -823,7 +824,7 @@ public:
 	 *
 	 * @return opacity (0 = Invisible, 255 = opaque)
 	 */
-	int GetOpacity() const;
+	virtual int GetOpacity() const;
 
 	/**
 	 * @return RPG_RT transparency
@@ -1423,6 +1424,7 @@ inline std::string_view Game_Character::TypeToStr(Game_Character::Type type) {
 		case Player: return "Player";
 		case Vehicle: return "Vehicle";
 		case Event: return "Event";
+		case RemotePlayer: return "RemotePlayer";
 	}
 	return "UnknownCharacter";
 }

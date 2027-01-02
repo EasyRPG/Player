@@ -21,6 +21,8 @@
 #include "game_config.h"
 #include "system.h"
 #include "sdl3_ui.h"
+#include "input.h"
+#include "sdl_overlay_input.h"
 
 #ifdef _WIN32
 #  include <windows.h>
@@ -693,11 +695,27 @@ bool Sdl3Ui::HandleErrorOutput(const std::string &message) {
 
 void Sdl3Ui::ProcessEvent(SDL_Event &evnt) {
 	switch (evnt.type) {
+		case SDL_EVENT_TEXT_EDITING:
+			if (Input::IsOverlayActive()) SdlOverlay::SetImeEditing(evnt.edit.text ? evnt.edit.text : "");
+			return;
+
+		case SDL_EVENT_TEXT_INPUT:
+			if (Input::IsOverlayActive() && evnt.text.text) {
+				SdlOverlay::SetImeEditing({});
+				SdlOverlay::OnTextInput(evnt.text.text);
+				if (pending_text_input.size() < 4096u) pending_text_input += evnt.text.text;
+			}
+			return;
+
 		case SDL_EVENT_QUIT:
 			Player::exit_flag = true;
 			return;
 
 		case SDL_EVENT_KEY_DOWN:
+			if (Input::IsOverlayActive() && SdlOverlay::HandleKeyDown(evnt.key.key, evnt.key.mod, evnt.key.repeat)) {
+				return;
+			}
+
 			ProcessKeyDownEvent(evnt);
 			return;
 
@@ -710,6 +728,11 @@ void Sdl3Ui::ProcessEvent(SDL_Event &evnt) {
 			return;
 
 		case SDL_EVENT_MOUSE_WHEEL:
+			if (Input::IsOverlayActive()) {
+				if (evnt.wheel.y > 0) Input::PushOverlayKey({Input::OverlayKey::ScrollUp, false, false});
+				else if (evnt.wheel.y < 0) Input::PushOverlayKey({Input::OverlayKey::ScrollDown, false, false});
+				return;
+			}
 			ProcessMouseWheelEvent(evnt);
 			return;
 
@@ -1283,4 +1306,40 @@ bool Sdl3Ui::OpenURL(std::string_view url) {
 	}
 
 	return true;
+}
+
+std::string Sdl3Ui::ReadClipboard() { return SdlOverlay::ReadClipboard(); }
+void Sdl3Ui::WriteClipboard(const std::string& text) { SdlOverlay::WriteClipboard(text); }
+
+void Sdl3Ui::UpdateImePosition(int x, int y, int w, int h) {
+	if (!sdl_window) {
+		return;
+	}
+	SDL_Rect r{x, y, w, h};
+	SDL_SetTextInputArea(sdl_window, &r, 0);
+}
+
+void Sdl3Ui::BeginImeInput() {
+	if (sdl_window) {
+		SDL_StartTextInput(sdl_window);
+	}
+}
+
+void Sdl3Ui::EndImeInput() {
+	if (sdl_window) {
+		SDL_StopTextInput(sdl_window);
+	}
+}
+
+void Sdl3Ui::SetOverlayClipboardActive(bool active) {
+	SdlOverlay::SetWebOverlayActive(active);
+}
+
+void Sdl3Ui::SetOverlayCopyPreview(const std::string& text) {
+	SdlOverlay::SetWebCopyPreview(text);
+}
+
+std::string Sdl3Ui::DrainTextInput() {
+	SdlOverlay::FlushWebTextInput(pending_text_input);
+	return BaseUi::DrainTextInput();
 }

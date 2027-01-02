@@ -37,6 +37,8 @@
 #include "game_clock.h"
 #include "game_dynrpg.h"
 #include "translation.h"
+#define EP_DEFINE_MP_EXFONT_DATA
+#include "multiplayer/mp_exfont_data.h"
 
 using namespace std::chrono_literals;
 
@@ -447,6 +449,24 @@ BitmapRef Cache::Exfont() {
 		it->second.last_access = Game_Clock::GetFrameTime();
 		return it->second.bitmap;
 	}
+}
+
+BitmapRef Cache::MpExfont() {
+	const auto key = MakeHashKey("Multiplayer", "ExFont", true);
+	auto it = cache.find(key);
+	if (it == cache.end()) {
+		BitmapRef img;
+		auto is = FileFinder::OpenImage("Multiplayer", "ExFont");
+		if (is) {
+			img = Bitmap::Create(std::move(is), true);
+		}
+		if (!img) {
+			img = Multiplayer::CreateEmbeddedMpExFont();
+		}
+		return AddToCache(key, img);
+	}
+	it->second.last_access = Game_Clock::GetFrameTime();
+	return it->second.bitmap;
 }
 
 BitmapRef Cache::Tile(std::string_view filename, int tile_id) {

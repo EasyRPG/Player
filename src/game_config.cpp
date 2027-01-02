@@ -686,6 +686,7 @@ void Game_Config::LoadFromStream(Filesystem_Stream::InputStream& is) {
 	player.automatic_screenshots.FromIni(ini);
 	player.automatic_screenshots_interval.FromIni(ini);
 	player.prefer_easyrpg_map_files.FromIni(ini);
+	multiplayer.FromIni(ini);
 }
 
 void Game_Config::WriteToStream(Filesystem_Stream::OutputStream& os) const {
@@ -782,4 +783,5 @@ void Game_Config::WriteToStream(Filesystem_Stream::OutputStream& os) const {
 	player.prefer_easyrpg_map_files.ToIni(os);
 
 	os << "\n";
+	multiplayer.ToIni(os);
 }

@@ -23,7 +23,9 @@
 #include "game_party.h"
 #include "game_system.h"
 #include "input.h"
+#include "multiplayer/mp_client.h"
 #include "player.h"
+#include "scene_multiplayer.h"
 #include "scene_settings.h"
 #include "scene_debug.h"
 #include "scene_end.h"
@@ -83,6 +85,9 @@ void Scene_Menu::CreateCommandWindow() {
 		command_options.push_back(Skill);
 		command_options.push_back(Equipment);
 		command_options.push_back(Save);
+		if (MP().GetConfig().mp_in_menu.Get()) {
+			command_options.push_back(Multiplayer);
+		}
 		if (Player::player_config.settings_in_menu.Get()) {
 			command_options.push_back(Settings);
 		}
@@ -108,6 +113,9 @@ void Scene_Menu::CreateCommandWindow() {
 					command_options.push_back((CommandOptionType)*it);
 					break;
 				}
+		}
+		if (MP().GetConfig().mp_in_menu.Get()) {
+			command_options.push_back(Multiplayer);
 		}
 		if (Player::player_config.settings_in_menu.Get()) {
 			command_options.push_back(Settings);
@@ -146,6 +154,9 @@ void Scene_Menu::CreateCommandWindow() {
 		case Wait:
 			options.push_back(ToString(Main_Data::game_system->GetAtbMode() == lcf::rpg::SaveSystem::AtbMode_atb_wait ? lcf::Data::terms.wait_on : lcf::Data::terms.wait_off));
 			break;
+		case Multiplayer:
+			options.push_back("Multiplayer");
+			break;
 		case Settings:
 			options.push_back("Settings");
 			break;
@@ -173,6 +184,7 @@ void Scene_Menu::CreateCommandWindow() {
 			}
 		case Wait:
 		case Quit:
+		case Multiplayer:
 		case Settings:
 		case Debug:
 			break;
@@ -240,6 +252,10 @@ void Scene_Menu::UpdateCommand() {
 			Main_Data::game_system->ToggleAtbMode();
 			command_window->SetItemText(menu_index,
 				Main_Data::game_system->GetAtbMode() == lcf::rpg::SaveSystem::AtbMode_atb_wait ? lcf::Data::terms.wait_on : lcf::Data::terms.wait_off);
+			break;
+		case Multiplayer:
+			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Game_System::SFX_Decision));
+			Scene::Push(std::make_shared<Scene_Multiplayer>());
 			break;
 		case Settings:
 			Main_Data::game_system->SePlay(Main_Data::game_system->GetSystemSE(Game_System::SFX_Decision));

@@ -17,6 +17,7 @@
 
 // Headers
 #include "game_player.h"
+#include "multiplayer/mp_client.h"
 #include "async_handler.h"
 #include "game_actor.h"
 #include "game_map.h"
@@ -673,6 +674,7 @@ bool Game_Player::Move(int dir) {
 		}
 		if ((!terrain->on_damage_se || red_flash) && Player::IsRPG2k3()) {
 			Main_Data::game_system->SePlay(terrain->footstep);
+			MP().OnSoundEffectPlayed(terrain->footstep);
 		}
 	} else {
 		Output::Warning("Player BeginMove: Invalid terrain ID {} at ({}, {})", terrain_id, GetX(), GetY());

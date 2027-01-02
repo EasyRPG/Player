@@ -18,6 +18,7 @@
 #ifndef EP_DRAWABLE_LIST_H
 #define EP_DRAWABLE_LIST_H
 
+#include <algorithm>
 #include "drawable.h"
 #include <memory>
 #include <vector>
@@ -60,6 +61,15 @@ class DrawableList {
 		 * @return drawable if drawable was in the list and removed.
 		 */
 		Drawable* Take(Drawable* drawable);
+
+		/** Removes all drawables for which pred(d) returns false in a single O(N) pass, preserving order. */
+		template <typename Pred>
+		void Retain(Pred&& keep) {
+			_list.erase(
+				std::remove_if(_list.begin(), _list.end(),
+					[&](Drawable* d) { return !keep(d); }),
+				_list.end());
+		}
 
 		/**
 		 * Searches for the given drawable, if found removes from the list and returns it.

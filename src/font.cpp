@@ -219,14 +219,19 @@ namespace {
 
 	FontRef default_gothic;
 	FontRef default_mincho;
+	FontRef default_chat_font;
 
-	struct ExFont final : public Font {
+	struct SheetFont final : public Font {
 		public:
 			enum { HEIGHT = 12, WIDTH = 12 };
-			ExFont();
-			Rect vGetSize(char32_t glyph) const override;
+			using SheetGetter = BitmapRef (*)();
+			SheetFont(const char* name, SheetGetter getter, bool strict_color = false)
+				: Font(name, HEIGHT, false, false), get_sheet(getter), strict_color_check(strict_color) {}
+			Rect vGetSize(char32_t) const override { return Rect(0, 0, WIDTH, HEIGHT); }
 			GlyphRet vRender(char32_t glyph) const override;
 		private:
+			SheetGetter get_sheet;
+			bool strict_color_check = false;
 			mutable BitmapRef bm;
 	};
 
@@ -845,9 +850,25 @@ void Font::ResetDefault() {
 #endif
 }
 
+FontRef Font::ChatFont() {
+	if (default_chat_font) {
+		return default_chat_font;
+	}
+	return Default();
+}
+
+void Font::SetChatFont(FontRef font) {
+	default_chat_font = std::move(font);
+}
+
+void Font::ResetChatFont() {
+	default_chat_font.reset();
+}
+
 void Font::Dispose() {
 	SetDefault(nullptr, true);
 	SetDefault(nullptr, false);
+	ResetChatFont();
 
 #ifdef HAVE_FREETYPE
 	if (library) {
@@ -1081,43 +1102,58 @@ Font::StyleScopeGuard Font::ApplyStyle(Style new_style) {
 	});
 }
 
-ExFont::ExFont() : Font("exfont", HEIGHT, false, false) {
-}
-
-FontRef Font::exfont = std::make_shared<ExFont>();
-
-Font::GlyphRet ExFont::vRender(char32_t glyph) const {
-	if (EP_UNLIKELY(!bm)) { bm = Bitmap::Create(WIDTH, HEIGHT, true); }
-	auto exfont = Cache::Exfont();
+namespace {
+Font::GlyphRet RenderSheetGlyph(const BitmapRef& sheet, BitmapRef& bm, int width, int height, char32_t glyph, bool strict_color_check) {
+	if (EP_UNLIKELY(!bm)) {
+		bm = Bitmap::Create(width, height, true);
+	}
 	bm->Clear();
 
 	// Glyph contains two packed coordinates (YX, 8 bits each)
-	int x = glyph & 0xFF;
-	int y = (glyph >> 8) & 0xFF;
-	Rect rect = Rect(x * WIDTH, y * HEIGHT, WIDTH, HEIGHT);
+	const int x = glyph & 0xFF;
+	const int y = (glyph >> 8) & 0xFF;
+	const Rect rect(x * width, y * height, width, height);
 
-	if (rect.x + rect.width > exfont->GetWidth() || rect.y + rect.height > exfont->GetHeight()) {
-		// Coordinates are out of bounds for the ExFont sheet
-		return { bm, {WIDTH, 0}, {0, 0}, false };
+	if (!sheet || rect.x + rect.width > sheet->GetWidth() || rect.y + rect.height > sheet->GetHeight()) {
+		return { bm, {width, 0}, {0, 0}, false };
 	}
 
-	bm->Blit(0, 0, *exfont, rect, Opacity::Opaque());
+	bm->Blit(0, 0, *sheet, rect, Opacity::Opaque());
 
-	// EasyRPG Extension: Support for colored ExFont
+	// Preserve legacy monochrome-mask detection for Font::exfont; use strict RGBA detection for mp_exfont.
 	bool has_color = false;
-	const auto* pixels = reinterpret_cast<uint8_t*>(bm->pixels());
-	// For performance reasons only check the red channel of every pixel for color
-	for (int i = 0; i < bm->pitch() * bm->height(); i += 4) {
-		auto pixel = pixels[i];
-		if (pixel != 0 && pixel != 255) {
-			has_color = true;
-			break;
+	if (strict_color_check) {
+		const auto* pixels = reinterpret_cast<const uint32_t*>(bm->pixels());
+		const int stride = bm->pitch() / static_cast<int>(sizeof(uint32_t));
+		for (int py = 0; py < height && !has_color; ++py) {
+			for (int px = 0; px < width; ++px) {
+				uint8_t r, g, b, a;
+				Bitmap::pixel_format.uint32_to_rgba(pixels[py * stride + px], r, g, b, a);
+				if (a == 0) continue;
+				if (a != 255 || !(r == g && g == b && (r == 0 || r == 255))) {
+					has_color = true;
+					break;
+				}
+			}
+		}
+	} else {
+		const auto* pixels = reinterpret_cast<const uint8_t*>(bm->pixels());
+		for (int i = 0; i < bm->pitch() * bm->height(); i += 4) {
+			auto pixel = pixels[i];
+			if (pixel != 0 && pixel != 255) {
+				has_color = true;
+				break;
+			}
 		}
 	}
 
-	return { bm, {WIDTH, 0}, {0, 0}, has_color };
+	return { bm, {width, 0}, {0, 0}, has_color };
+}
+} // anonymous namespace
+
+Font::GlyphRet SheetFont::vRender(char32_t glyph) const {
+	return RenderSheetGlyph(get_sheet(), bm, WIDTH, HEIGHT, glyph, strict_color_check);
 }
 
-Rect ExFont::vGetSize(char32_t) const {
-	return Rect(0, 0, WIDTH, HEIGHT);
-}
+FontRef Font::exfont = std::make_shared<SheetFont>("exfont", &Cache::Exfont, false);
+FontRef Font::mp_exfont = std::make_shared<SheetFont>("mp_exfont", &Cache::MpExfont, true);

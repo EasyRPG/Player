@@ -31,6 +31,7 @@
 #include "game_battle.h"
 #include "game_battler.h"
 #include "game_map.h"
+#include "multiplayer/mp_client.h"
 #include "game_interpreter_map.h"
 #include "game_switches.h"
 #include "game_player.h"
@@ -140,6 +141,7 @@ void Game_Map::Dispose() {
 }
 
 void Game_Map::Quit() {
+	MP().OnMapExit();
 	Dispose();
 	common_events.clear();
 	interpreter.reset();
@@ -212,6 +214,7 @@ void Game_Map::Setup(std::unique_ptr<lcf::rpg::Map> map_in) {
 	// Update the save counts so that if the player saves the game
 	// events will properly resume upon loading.
 	Main_Data::game_player->UpdateSaveCounts(lcf::Data::system.save_count, GetMapSaveCount());
+	MP().OnMapEnter(GetMapId());
 }
 
 void Game_Map::SetupFromSave(
@@ -321,6 +324,7 @@ void Game_Map::SetupFromSave(
 	// FIXME: RPG_RT compatibility bug: On async platforms, panorama async loading can
 	// cause panorama chunks to be out of sync.
 	Game_Map::Parallax::ChangeBG(GetParallaxParams());
+	MP().OnMapEnter(GetMapId());
 }
 
 std::unique_ptr<lcf::rpg::Map> Game_Map::LoadMapFile(int map_id) {
@@ -1309,6 +1313,7 @@ void Game_Map::Update(MapUpdateAsyncContext& actx, bool is_preupdate) {
 				vehicle.Update();
 			}
 		}
+		MP().OnMapTick();
 	}
 
 	if (!actx.IsActive() || actx.IsMessage()) {

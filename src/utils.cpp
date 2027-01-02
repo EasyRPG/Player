@@ -18,8 +18,10 @@
 // Headers
 #include "utils.h"
 #include "compiler.h"
+#ifndef EP_MP_STANDALONE_TESTS
 #include "game_message.h"
 #include "player.h"
+#endif
 
 #include <cassert>
 #include <cstdint>
@@ -28,7 +30,9 @@
 #include <algorithm>
 #include <cctype>
 #include <istream>
+#ifndef EP_MP_STANDALONE_TESTS
 #include <zlib.h>
+#endif
 
 namespace {
 	char Lower(char c) {
@@ -409,6 +413,7 @@ int Utils::UTF8Length(std::string_view str) {
 	return len;
 }
 
+#ifndef EP_MP_STANDALONE_TESTS
 Utils::ExFontRet Utils::ExFontNext(const char* iter, const char* end) {
 	ExFontRet ret;
 	if (end - iter < 2 || *iter != '$') {
@@ -494,6 +499,8 @@ Utils::TextRet Utils::TextNext(const char* iter, const char* end, char32_t escap
 
 	return ret;
 }
+
+#endif // !EP_MP_STANDALONE_TESTS
 
 // Please report an issue when you get a compile error here because your toolchain is broken and lacks wchar_t
 template<size_t WideSize>
@@ -639,6 +646,7 @@ std::vector<uint8_t> Utils::ReadStream(std::istream& stream) {
 	return outbuf;
 }
 
+#ifndef EP_MP_STANDALONE_TESTS
 uint32_t Utils::CRC32(std::istream& stream) {
 	uLong crc = crc32(0L, Z_NULL, 0);
 	std::array<uint8_t, 8192> buffer = {};
@@ -648,6 +656,8 @@ uint32_t Utils::CRC32(std::istream& stream) {
 	} while (stream.gcount() == static_cast<std::streamsize>(buffer.size()));
 	return crc;
 }
+
+#endif // !EP_MP_STANDALONE_TESTS
 
 // via https://stackoverflow.com/q/3418231/
 std::string Utils::ReplaceAll(std::string str, const std::string& search, const std::string& replace) {

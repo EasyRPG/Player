@@ -85,6 +85,8 @@
 #include "message_overlay.h"
 #include "audio_midi.h"
 #include "maniac_patch.h"
+#include "multiplayer/chat_panel.h"
+#include "multiplayer/mp_client.h"
 
 #if defined(__ANDROID__) && !defined(USE_LIBRETRO)
 #include "platform/android/android.h"
@@ -173,6 +175,8 @@ void Player::Init(std::vector<std::string> args) {
 	// First parse command line arguments
 	arguments = args;
 	auto cfg = ParseCommandLine();
+
+	MP().SetConfig(cfg.multiplayer);
 
 	// Display a nice version string
 	auto header = GetFullVersionString() + " started";
@@ -316,25 +320,26 @@ void Player::Resume() {
 }
 
 void Player::UpdateInput() {
-	// Input Logic:
-	if (Input::IsSystemTriggered(Input::TOGGLE_FPS)) {
-		DisplayUi->ToggleShowFps();
-	}
-	if (Input::IsSystemTriggered(Input::TAKE_SCREENSHOT)) {
-		Output::TakeScreenshot();
-	}
-	if (Input::IsSystemTriggered(Input::SHOW_LOG)) {
-		Output::ToggleLog();
-	}
-	if (Input::IsSystemTriggered(Input::TOGGLE_ZOOM)) {
-		DisplayUi->ToggleZoom();
-	}
 	float speed = 1.0;
-	if (Input::IsSystemPressed(Input::FAST_FORWARD_A)) {
-		speed = Input::GetInputSource()->GetConfig().speed_modifier_a.Get();
-	}
-	if (Input::IsSystemPressed(Input::FAST_FORWARD_B)) {
-		speed = Input::GetInputSource()->GetConfig().speed_modifier_b.Get();
+	if (!Input::IsOverlayActive()) {
+		if (Input::IsSystemTriggered(Input::TOGGLE_FPS)) {
+			DisplayUi->ToggleShowFps();
+		}
+		if (Input::IsSystemTriggered(Input::TAKE_SCREENSHOT)) {
+			Output::TakeScreenshot();
+		}
+		if (Input::IsSystemTriggered(Input::SHOW_LOG)) {
+			Output::ToggleLog();
+		}
+		if (Input::IsSystemTriggered(Input::TOGGLE_ZOOM)) {
+			DisplayUi->ToggleZoom();
+		}
+		if (Input::IsSystemPressed(Input::FAST_FORWARD_A)) {
+			speed = Input::GetInputSource()->GetConfig().speed_modifier_a.Get();
+		}
+		if (Input::IsSystemPressed(Input::FAST_FORWARD_B)) {
+			speed = Input::GetInputSource()->GetConfig().speed_modifier_b.Get();
+		}
 	}
 	Game_Clock::SetGameSpeedFactor(speed);
 
@@ -365,10 +370,12 @@ void Player::Update(bool update_scene) {
 
 	Audio().Update();
 	Input::Update();
+	MP().Update();
+	ChatOverlay().Update();
 
 	// Game events can query full screen status and change their behavior, so this needs to
 	// be a game key and not a system key.
-	if (Input::IsTriggered(Input::TOGGLE_FULLSCREEN)) {
+	if (Input::IsNonTypingButtonTriggered(Input::TOGGLE_FULLSCREEN)) {
 		DisplayUi->ToggleFullscreen();
 	}
 
@@ -430,7 +437,6 @@ void Player::Exit() {
 	if (player_config.settings_autosave.Get()) {
 		Scene_Settings::SaveConfig(true);
 	}
-
 	Graphics::UpdateSceneCallback();
 #ifdef __EMSCRIPTEN__
 	BitmapRef surface = DisplayUi->GetDisplaySurface();
@@ -443,6 +449,8 @@ void Player::Exit() {
 	if (ret) Output::TakeScreenshot(ret);
 #endif
 	Player::ResetGameObjects();
+	ChatOverlay().Quit();
+	MP().Quit();
 	Font::Dispose();
 	Graphics::Quit();
 	Output::Quit();
@@ -1061,6 +1069,8 @@ void Player::GuessNonStandardExtensions() {
 }
 
 void Player::LoadDatabase() {
+	MP().OnGameDatabaseLoaded();
+	Font::ResetChatFont();
 	// Load lcf::Database
 	lcf::Data::Clear();
 
@@ -1168,7 +1178,34 @@ void Player::LoadFonts() {
 			Font::SetDefault(ft, true);
 		}
 	}
+
 #endif
+	ReloadChatFont();
+}
+
+void Player::ReloadChatFont() {
+	MP().UpdateLocalGameFingerprint();
+	Font::ResetChatFont();
+#ifdef HAVE_FREETYPE
+	int chat_px = Utils::Clamp(MP().GetConfig().chat_font_size.Get(), 8, 20);
+	auto try_load = [&](FilesystemView fs, std::string_view stem) {
+		if (!fs) return false;
+		for (std::string_view ext : FileFinder::FONTS_TYPES) {
+			if (auto stream = fs.OpenInputStream(ToString(stem) + ToString(ext))) {
+				if (auto ft = Font::CreateFtFont(std::move(stream), chat_px, false, false)) {
+					Font::SetChatFont(ft);
+					return true;
+				}
+			}
+		}
+		return false;
+	};
+	if (!try_load(FileFinder::Game(), "Multiplayer/ChatFont")) {
+		try_load(Game_Config::GetFontFilesystem(), "ChatFont");
+	}
+#endif
+	ChatOverlay().Refresh();
+	MP().RefreshBadges();
 }
 
 static void OnMapSaveFileReady(FileRequestResult*, lcf::rpg::Save save) {

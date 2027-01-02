@@ -68,6 +68,7 @@ public:
 		Quit,
 		// EasyRPG extra
 		Debug = 100,
+		Multiplayer = 102,
 		Settings = 101,
 	};
 

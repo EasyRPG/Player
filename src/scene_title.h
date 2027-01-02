@@ -101,6 +101,7 @@ public:
 	 * Options the settings to configure the Player.
 	 */
 	void CommandSettings();
+	void CommandMultiplayer();
 
 	/**
 	 * Option Translation.
@@ -146,6 +147,7 @@ private:
 		int continue_game =  1;
 		int import = -1;
 		int settings = -1;
+		int multiplayer = -1;
 		int translate = -1;
 		int exit =  2;
 	};

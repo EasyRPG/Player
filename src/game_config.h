@@ -169,9 +169,54 @@ struct Game_ConfigInput {
 	void Hide();
 };
 
+#define EP_MP_CFG_DECL(type, field, name, desc, sec, key, ...) type field{name, desc, sec, key, __VA_ARGS__};
+
+#define EP_MP_CONFIG_FIELDS(X, S) \
+	X(BoolConfigParam, disable_keepalive, "DisableKeepalive", "Disable heartbeats and read timeouts", S, "DisableKeepalive", false) \
+	X(BoolConfigParam, auto_join, "AutoJoin", "Auto-connect on map entry", S, "AutoJoin", false) \
+	X(StringConfigParam, relay_servers, "RelayServers", "Relay servers CSV (default: x.easyrpg.org)", S, "RelayServers", "x.easyrpg.org") \
+	X(StringConfigParam, server_endpoint, "ServerEndpoint", "Direct connect server address", S, "ServerEndpoint", "x.easyrpg.org") \
+	X(StringConfigParam, auto_join_endpoint, "AutoJoinEndpoint", "Server to auto-connect on map entry", S, "AutoJoinEndpoint", "") \
+	X(StringConfigParam, lobby_name, "LobbyName", "Default hosted lobby name", S, "LobbyName", "") \
+	X(StringConfigParam, lobby_game_name, "LobbyGameName", "Default hosted game title", S, "LobbyGameName", "") \
+	X(BoolConfigParam, lobby_public, "LobbyPublic", "List hosted lobby publicly", S, "LobbyPublic", true) \
+	X(RangeConfigParam<int>, lobby_max_players, "LobbyMaxPlayers", "Max players in hosted lobby", S, "LobbyMaxPlayers", 10, 1, 256) \
+	X(StringConfigParam, chat_default_scope, "ChatDefaultScope", "Active chat channel", S, "ChatDefaultScope", "LOCAL") \
+	X(RangeConfigParam<int>, chat_font_size, "ChatFontSize", "Chat font size in pixels (8-20)", S, "ChatFontSize", 12, 8, 20) \
+	X(StringConfigParam, player_nickname, "PlayerNickname", "Display name", S, "PlayerNickname", "") \
+	X(RangeConfigParam<int>, badge_font, "BadgeFont", "Overhead badge font (0=Font1, 1=Font2, 2=ChatFont)", S, "BadgeFont", 2, 0, 2) \
+	X(RangeConfigParam<int>, badge_max_length, "BadgeMaxLength", "Overhead badge max length (0=Off, 64=Full)", S, "BadgeMaxLength", 12, 0, 64) \
+	X(BoolConfigParam, render_peer_pictures, "RenderPeerPictures", "Render remote pictures", S, "RenderPeerPictures", true) \
+	X(BoolConfigParam, fixed_map_pics_only, "FixedMapPicsOnly", "Only show map-anchored peer pictures (hide screen overlays)", S, "FixedMapPicsOnly", false) \
+	X(BoolConfigParam, play_peer_sounds, "PlayPeerSounds", "Play remote sounds", S, "PlayPeerSounds", true) \
+	X(BoolConfigParam, render_peer_battle_anims, "RenderPeerBattleAnims", "Render remote battle animations", S, "RenderPeerBattleAnims", true) \
+	X(StringConfigParam, server_password, "ServerPassword", "Optional server/lobby password", S, "ServerPassword", "") \
+	X(BoolConfigParam, mp_in_title, "Show multiplayer on title screen", "Display multiplayer menu item on the title screen", S, "MultiplayerInTitle", true) \
+	X(BoolConfigParam, mp_in_menu, "Show multiplayer in menu", "Display multiplayer menu item on the menu screen", S, "MultiplayerInMenu", false) \
+	X(StringConfigParam, saved_servers, "SavedServers", "Saved direct-connect server endpoints", S, "SavedServers", "") \
+	X(BoolConfigParam, servers_seeded, "ServersSeeded", "Default relay already seeded into SavedServers", S, "ServersSeeded", false) \
+	X(BoolConfigParam, accept_remote_commands, "AcceptRemoteCommands", "Execute incoming whitelisted remote commands", S, "AcceptRemoteCommands", false) \
+	X(StringConfigParam, allowed_remote_commands, "AllowedRemoteCommands", "Client-side allowed /cmd codes", S, "AllowedRemoteCommands", "10110") \
+	X(BoolConfigParam, hide_location, "HideLocation", "Hide map ID in global chat and party", S, "HideLocation", false) \
+	X(BoolConfigParam, hide_unnamed_players, "HideUnnamedPlayers", "Hide unnamed Guest players", S, "HideUnnamedPlayers", false) \
+	X(RangeConfigParam<int>, privacy_mode, "PrivacyMode", "Visibility mode (0=All, 1=Party, 2=Solo)", S, "PrivacyMode", 0, 0, 15) \
+	X(BoolConfigParam, chat_show_timestamps, "ChatShowTimestamps", "Show [HH:MM] timestamps in chat", S, "ChatShowTimestamps", true) \
+	X(RangeConfigParam<int>, chat_filter_mask, "ChatFilterMask", "Visible chat channel bitmask", S, "ChatFilterMask", 15, 0, 15) \
+	X(BoolConfigParam, chat_show_ids, "ChatShowIds", "Show player and message IDs in chat", S, "ChatShowIds", false) \
+	X(BoolConfigParam, chat_toasts_enabled, "ChatToastsEnabled", "Show unfocused chat toast notifications", S, "ChatToastsEnabled", true) \
+	X(BoolConfigParam, debug_chat_log, "DebugChatLog", "Write chat messages to easyrpg_log.txt", S, "DebugChatLog", false)
+
+struct Game_ConfigMultiplayer {
+	EP_MP_CONFIG_FIELDS(EP_MP_CFG_DECL, "EasyRPG_Multiplayer")
+
+	void FromIni(const lcf::INIReader& ini);
+	void ToIni(std::ostream& os) const;
+};
+
 struct Game_Config {
 	/** Gameplay subsystem options */
 	Game_ConfigPlayer player;
+	Game_ConfigMultiplayer multiplayer;
 
 	/** Video subsystem options */
 	Game_ConfigVideo video;

@@ -37,6 +37,7 @@ public:
 		eInputListButtonsGame,
 		eInputListButtonsEngine,
 		eInputListButtonsDeveloper,
+		eInputListButtonsMultiplayer,
 		eInputButtonOption,
 		eInputButtonAdd,
 		eInputButtonRemove,
@@ -52,6 +53,7 @@ public:
 		eEnd,
 		eAbout,
 		eLanguage,
+		eMultiplayer,
 		eLastMode
 	};
 

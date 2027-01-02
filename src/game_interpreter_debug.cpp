@@ -121,6 +121,8 @@ std::string Debug::FormatEventName(Game_Character const& ch) {
 			}
 			return fmt::format("EV{:04d} '{}'", ev.GetId(), ev.GetName());
 		}
+		case Game_Character::RemotePlayer:
+			return "RemotePlayer";
 		default:
 			assert(false);
 	}

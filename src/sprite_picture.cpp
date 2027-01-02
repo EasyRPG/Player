@@ -61,6 +61,91 @@ void Sprite_Picture::OnPictureShow() {
 	}
 }
 
+Rect Sprite_Picture::CalcSpritesheetRect(int img_w, int img_h, int cols, int rows, int frame) {
+	cols = std::max(1, cols);
+	rows = std::max(1, rows);
+	const int sw = img_w / cols;
+	const int sh = img_h / rows;
+	return Rect{ sw * (frame % cols), sh * ((frame / cols) % rows), sw, sh };
+}
+
+bool Sprite_Picture::HasBottomTransFeature() {
+	return (Player::IsRPG2k3() && !Player::IsRPG2k3E() && !Player::game_config.patch_powermode.Get());
+}
+
+bool Sprite_Picture::ApplyVisualState(Sprite& sprite, const VisualState& vs) {
+	int x = vs.x;
+	int y = vs.y;
+	if (vs.affected_by_shake && Main_Data::game_screen) {
+		x -= Main_Data::game_screen->GetShakeOffsetX();
+		y -= Main_Data::game_screen->GetShakeOffsetY();
+	}
+	if (Player::game_config.fake_resolution.Get()) {
+		if (vs.fixed_to_map) {
+			const int map_width = Game_Map::GetTilesX() * TILE_SIZE;
+			if (map_width < Player::screen_width) {
+				x += (Player::screen_width - map_width) / 2;
+			}
+			const int map_height = Game_Map::GetTilesY() * TILE_SIZE;
+			if (map_height < Player::screen_height) {
+				y += (Player::screen_height - map_height) / 2;
+			}
+		} else {
+			x += Player::menu_offset_x;
+			y += Player::menu_offset_y;
+		}
+	}
+	sprite.SetX(x);
+	sprite.SetY(y);
+
+	sprite.SetZoomX(vs.zoom_x);
+	sprite.SetZoomY(vs.zoom_y);
+
+	const Rect sr = sprite.GetSrcRect();
+	sprite.SetOx(sr.width / 2);
+	sprite.SetOy(sr.height / 2);
+
+	if (vs.effect_mode == lcf::rpg::SavePicture::Effect_maniac_fixed_angle) {
+		sprite.SetAngle(vs.rotation * (2 * M_PI) / 360);
+	} else if (vs.effect_mode != lcf::rpg::SavePicture::Effect_wave) {
+		sprite.SetAngle(vs.rotation * (2 * M_PI) / 256);
+	} else {
+		sprite.SetAngle(0.0);
+	}
+	sprite.SetWaverPhase(vs.effect_mode == lcf::rpg::SavePicture::Effect_wave ? vs.waver * (2 * M_PI) / 256 : 0.0);
+	sprite.SetWaverDepth(vs.effect_mode == lcf::rpg::SavePicture::Effect_wave ? vs.waver_depth : 0);
+
+	const int eff_top_trans = std::clamp(vs.top_trans, 0, 100);
+	const int eff_bot_trans = HasBottomTransFeature() ? std::clamp(vs.bottom_trans, 0, 100) : eff_top_trans;
+	sprite.SetOpacity(
+		static_cast<int>(255 * (100 - eff_top_trans) / 100),
+		static_cast<int>(255 * (100 - eff_bot_trans) / 100));
+	sprite.SetBushDepth(eff_bot_trans != eff_top_trans ? (sr.height / 2) : 0);
+
+	Tone tone(
+		static_cast<int>(vs.red * 128 / 100),
+		static_cast<int>(vs.green * 128 / 100),
+		static_cast<int>(vs.blue * 128 / 100),
+		static_cast<int>(vs.saturation * 128 / 100));
+	if (vs.affected_by_tint && Main_Data::game_screen) {
+		tone = Blend(tone, Main_Data::game_screen->GetTone());
+	}
+	sprite.SetTone(tone);
+
+	if (vs.affected_by_flash && Main_Data::game_screen) {
+		sprite.SetFlashEffect(Main_Data::game_screen->GetFlashColor());
+	} else {
+		sprite.SetFlashEffect(Color());
+	}
+
+	sprite.SetFlipX(vs.flip_x);
+	sprite.SetFlipY(vs.flip_y);
+	sprite.SetBlendType(vs.blend_mode);
+
+	// Don't draw anything if zoom is at zero, helps avoid a glitchy rotated sprite in the top left corner
+	return vs.zoom_x > 0.0 && vs.zoom_y > 0.0;
+}
+
 bool Sprite_Picture::RefreshPictureState() {
 	const auto& pic = Main_Data::game_pictures->GetPicture(pic_id);
 	const auto& data = pic.data;
@@ -89,108 +174,39 @@ bool Sprite_Picture::RefreshPictureState() {
 			&& last_spritesheet_frame != data.spritesheet_frame)
 	{
 		last_spritesheet_frame = data.spritesheet_frame;
-
-		const int sw = bitmap->GetWidth() / data.spritesheet_cols;
-		const int sh = bitmap->GetHeight() / data.spritesheet_rows;
-		const int sx = sw * ((data.spritesheet_frame) % data.spritesheet_cols);
-		const int sy = sh * ((data.spritesheet_frame) / data.spritesheet_cols % data.spritesheet_rows);
-
-		SetSrcRect(Rect{ sx, sy, sw, sh });
+		SetSrcRect(CalcSpritesheetRect(bitmap->GetWidth(), bitmap->GetHeight(),
+			data.spritesheet_cols, data.spritesheet_rows, data.spritesheet_frame));
 	}
-
-	int x = data.current_x;
-	int y = data.current_y;
-	if (data.flags.affected_by_shake) {
-		x -= Main_Data::game_screen->GetShakeOffsetX();
-		y -= Main_Data::game_screen->GetShakeOffsetY();
-	}
-
-	if (Player::game_config.fake_resolution.Get()) {
-		if (data.fixed_to_map) {
-			// If the picture scrolls with the map, apply the black border if the map is too small
-			int offset_x = 0;
-			int map_width = Game_Map::GetTilesX() * TILE_SIZE;
-			if (map_width < Player::screen_width) {
-				offset_x += (Player::screen_width - map_width) / 2;
-			}
-			SetX(x + offset_x);
-
-			int offset_y = 0;
-			int map_height = Game_Map::GetTilesY() * TILE_SIZE;
-			if (map_height < Player::screen_height) {
-				offset_y += (Player::screen_height - map_height) / 2;
-			}
-			SetY(y + offset_y);
-		} else {
-			// If the picture doesn't scroll with the map, simulate the 340x240 screen
-			SetX(x + Player::menu_offset_x);
-			SetY(y + Player::menu_offset_y);
-		}
-	} else {
-		SetX(x);
-		SetY(y);
-	}
-
-	SetZoomX(data.current_magnify / 100.0);
-	SetZoomY(data.current_magnify / 100.0);
-	if (Player::IsPatchManiac()) {
-		SetZoomY(data.maniac_current_magnify_height / 100.0);
-	}
-
-	auto sr = GetSrcRect();
-	SetOx(sr.width / 2);
-	SetOy(sr.height / 2);
-
-	if (data.effect_mode == lcf::rpg::SavePicture::Effect_maniac_fixed_angle) {
-		SetAngle(data.current_rotation * (2 * M_PI) / 360);
-	} else if (data.effect_mode != lcf::rpg::SavePicture::Effect_wave) {
-		SetAngle(data.current_rotation * (2 * M_PI) / 256);
-	} else {
-		SetAngle(0.0);
-	}
-	SetWaverPhase(data.effect_mode == lcf::rpg::SavePicture::Effect_wave ? data.current_waver * (2 * M_PI) / 256 : 0.0);
-	SetWaverDepth(data.effect_mode == lcf::rpg::SavePicture::Effect_wave ? data.current_effect_power * 2 : 0);
 
 	// Only older versions of RPG_RT apply the effects of current_bot_trans chunk.
-	const auto top_trans = data.current_top_trans;
-	const auto bottom_trans = feature_bottom_trans ? data.current_bot_trans : top_trans;
+	const int top_trans = data.current_top_trans;
+	const int bottom_trans = feature_bottom_trans ? data.current_bot_trans : top_trans;
 
-	SetOpacity(
-		(int)(255 * (100 - top_trans) / 100),
-		(int)(255 * (100 - bottom_trans) / 100));
+	VisualState vs;
+	vs.x = data.current_x;
+	vs.y = data.current_y;
+	vs.zoom_x = data.current_magnify / 100.0;
+	vs.zoom_y = (Player::IsPatchManiac() ? data.maniac_current_magnify_height : data.current_magnify) / 100.0;
+	vs.top_trans = top_trans;
+	vs.bottom_trans = bottom_trans;
+	vs.red = data.current_red;
+	vs.green = data.current_green;
+	vs.blue = data.current_blue;
+	vs.saturation = data.current_sat;
+	vs.effect_mode = data.effect_mode;
+	vs.rotation = data.current_rotation;
+	vs.waver = data.current_waver;
+	vs.waver_depth = data.current_effect_power * 2;
+	vs.flip_x = (data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_x) == lcf::rpg::SavePicture::EasyRpgFlip_x;
+	vs.flip_y = (data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_y) == lcf::rpg::SavePicture::EasyRpgFlip_y;
+	vs.blend_mode = data.easyrpg_blend_mode;
+	vs.affected_by_tint = data.flags.affected_by_tint;
+	vs.affected_by_flash = data.flags.affected_by_flash;
+	vs.affected_by_shake = data.flags.affected_by_shake;
+	vs.fixed_to_map = data.fixed_to_map;
 
-	if (bottom_trans != top_trans) {
-		SetBushDepth(GetHeight() / 2);
-	} else {
-		SetBushDepth(0);
-	}
-
-	auto tone = Tone((int) (data.current_red * 128 / 100),
-			(int) (data.current_green * 128 / 100),
-			(int) (data.current_blue * 128 / 100),
-			(int) (data.current_sat * 128 / 100));
-	if (data.flags.affected_by_tint) {
-		auto screen_tone = Main_Data::game_screen->GetTone();
-		tone = Blend(tone, screen_tone);
-	}
-	SetTone(tone);
-
-	if (data.flags.affected_by_flash) {
-		SetFlashEffect(Main_Data::game_screen->GetFlashColor());
-	} else {
-		SetFlashEffect(Color());
-	}
-
-	SetFlipX((data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_x) == lcf::rpg::SavePicture::EasyRpgFlip_x);
-	SetFlipY((data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_y) == lcf::rpg::SavePicture::EasyRpgFlip_y);
-	SetBlendType(data.easyrpg_blend_mode);
-
-	// Don't draw anything if zoom is at zero, helps avoid a glitchy rotated sprite in the top left corner
-	if (GetZoomX() <= 0.0 || GetZoomY() <= 0.0) {
-		return false;
-	}
-
-	return true;
+	SetBushDepth(bottom_trans != top_trans ? GetHeight() / 2 : 0);
+	return ApplyVisualState(*this, vs);
 }
 
 void Sprite_Picture::Draw(Bitmap& dst) {

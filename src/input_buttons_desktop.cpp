@@ -103,6 +103,9 @@ Input::ButtonMappingArray Input::GetDefaultButtonMappings() {
 		{FAST_FORWARD_A, Keys::F},
 		{FAST_FORWARD_B, Keys::G},
 
+		{TOGGLE_CHAT, Keys::F8},
+		{TOGGLE_NOTIFICATIONS, Keys::F6},
+
 #if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
 		{MOUSE_LEFT, Keys::MOUSE_LEFT},
 		{MOUSE_RIGHT, Keys::MOUSE_RIGHT},

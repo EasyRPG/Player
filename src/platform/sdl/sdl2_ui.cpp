@@ -20,6 +20,8 @@
 #include "game_config.h"
 #include "system.h"
 #include "sdl2_ui.h"
+#include "input.h"
+#include "sdl_overlay_input.h"
 
 #ifdef _WIN32
 #  include <windows.h>
@@ -175,6 +177,9 @@ Sdl2Ui::Sdl2Ui(long width, long height, const Game_Config& cfg) : BaseUi(cfg)
 	SDL_SetHint(SDL_HINT_EMSCRIPTEN_KEYBOARD_ELEMENT, "#canvas");
 #endif
 
+#ifdef _WIN32
+	SDL_SetHint(SDL_HINT_IME_SHOW_UI, "1");
+#endif
 	if (SDL_Init(SDL_INIT_VIDEO) < 0) {
 		Output::Error("Couldn't initialize SDL.\n{}\n", SDL_GetError());
 	}
@@ -732,6 +737,18 @@ void Sdl2Ui::ProcessEvent(SDL_Event &evnt) {
 			ProcessWindowEvent(evnt);
 			return;
 
+		case SDL_TEXTEDITING:
+			if (Input::IsOverlayActive()) SdlOverlay::SetImeEditing(evnt.edit.text);
+			return;
+
+		case SDL_TEXTINPUT:
+			if (Input::IsOverlayActive()) {
+				SdlOverlay::SetImeEditing({});
+				SdlOverlay::OnTextInput(evnt.text.text);
+				if (pending_text_input.size() < 4096u) pending_text_input += evnt.text.text;
+			}
+			return;
+
 		case SDL_QUIT:
 			Player::exit_flag = true;
 			return;
@@ -749,6 +766,11 @@ void Sdl2Ui::ProcessEvent(SDL_Event &evnt) {
 			return;
 
 		case SDL_MOUSEWHEEL:
+			if (Input::IsOverlayActive()) {
+				if (evnt.wheel.y > 0) Input::PushOverlayKey({Input::OverlayKey::ScrollUp, false, false});
+				else if (evnt.wheel.y < 0) Input::PushOverlayKey({Input::OverlayKey::ScrollDown, false, false});
+				return;
+			}
 			ProcessMouseWheelEvent(evnt);
 			return;
 
@@ -840,6 +862,10 @@ void Sdl2Ui::ProcessWindowEvent(SDL_Event &evnt) {
 }
 
 void Sdl2Ui::ProcessKeyDownEvent(SDL_Event &evnt) {
+	if (Input::IsOverlayActive() && SdlOverlay::HandleKeyDown(evnt.key.keysym.sym, evnt.key.keysym.mod, evnt.key.repeat != 0)) {
+		return;
+	}
+
 #if defined(USE_KEYBOARD) && defined(SUPPORT_KEYBOARD)
 	if (evnt.key.keysym.sym == SDLK_F4 && (evnt.key.keysym.mod & KMOD_LALT)) {
 		// Close program on LeftAlt+F4
@@ -1351,4 +1377,33 @@ bool Sdl2Ui::OpenURL(std::string_view url) {
 	}
 
 	return true;
+}
+
+std::string Sdl2Ui::ReadClipboard() { return SdlOverlay::ReadClipboard(); }
+void Sdl2Ui::WriteClipboard(const std::string& text) { SdlOverlay::WriteClipboard(text); }
+
+void Sdl2Ui::UpdateImePosition(int x, int y, int w, int h) {
+	SDL_Rect r{x, y, w, h};
+	SDL_SetTextInputRect(&r);
+}
+
+void Sdl2Ui::BeginImeInput() {
+	SDL_StartTextInput();
+}
+
+void Sdl2Ui::EndImeInput() {
+	SDL_StopTextInput();
+}
+
+void Sdl2Ui::SetOverlayClipboardActive(bool active) {
+	SdlOverlay::SetWebOverlayActive(active);
+}
+
+void Sdl2Ui::SetOverlayCopyPreview(const std::string& text) {
+	SdlOverlay::SetWebCopyPreview(text);
+}
+
+std::string Sdl2Ui::DrainTextInput() {
+	SdlOverlay::FlushWebTextInput(pending_text_input);
+	return BaseUi::DrainTextInput();
 }

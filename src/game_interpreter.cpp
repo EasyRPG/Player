@@ -26,6 +26,7 @@
 #include <string>
 #include <cassert>
 #include "game_interpreter.h"
+#include "multiplayer/mp_client.h"
 #include "async_handler.h"
 #include "game_dynrpg.h"
 #include "filefinder.h"
@@ -868,6 +869,8 @@ bool Game_Interpreter::ExecuteCommand(lcf::rpg::EventCommand const& com) {
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgCloneMapEvent, 10>(com);
 		case Cmd::EasyRpg_DestroyMapEvent:
 			return CmdSetup<&Game_Interpreter::CommandEasyRpgDestroyMapEvent, 2>(com);
+		case static_cast<Cmd>(5500):
+			return CmdSetup<&Game_Interpreter::CommandEasyRpgMultiplayerBridge, 0>(com);
 		default:
 			return true;
 	}
@@ -2136,6 +2139,9 @@ bool Game_Interpreter::CommandPlaySound(lcf::rpg::EventCommand const& com) { // 
 	sound.balance = ValueOrVariableBitfield(com, 3, 3, 2);
 
 	Main_Data::game_system->SePlay(sound, true);
+	if (!sound.name.empty() && sound.name != "(OFF)" && sound.volume > 0) {
+		MP().OnSoundEffectPlayed(sound);
+	}
 	return true;
 }
 
@@ -3014,6 +3020,7 @@ bool Game_Interpreter::CommandShowPicture(lcf::rpg::EventCommand const& com) { /
 	// version of the engine allows. We allow an arbitrary number of pictures in Player.
 
 	if (Main_Data::game_pictures->Show(pic_id, params)) {
+		MP().OnPictureShow(pic_id, params);
 		if (params.origin > 0) {
 			auto& pic = Main_Data::game_pictures->GetPicture(pic_id);
 			if (pic.IsRequestPending()) {
@@ -3021,6 +3028,8 @@ bool Game_Interpreter::CommandShowPicture(lcf::rpg::EventCommand const& com) { /
 				_async_op = AsyncOp::MakeYield();
 			}
 		}
+	} else {
+		MP().OnPictureErase(pic_id);
 	}
 
 	return true;
@@ -3166,6 +3175,7 @@ bool Game_Interpreter::CommandMovePicture(lcf::rpg::EventCommand const& com) { /
 	}
 
 	Main_Data::game_pictures->Move(pic_id, params);
+	MP().OnPictureMove(pic_id, params, params.duration);
 
 	if (params.origin > 0) {
 		auto& pic = Main_Data::game_pictures->GetPicture(pic_id);
@@ -6490,6 +6500,279 @@ bool Game_Interpreter::CommandEasyRpgDestroyMapEvent(lcf::rpg::EventCommand cons
 	_async_op = AsyncOp::MakeDestroyMapEvent(target_event);
 
 	return true;
+}
+
+bool Game_Interpreter::CommandEasyRpgMultiplayerBridge(lcf::rpg::EventCommand const& com) { // @cmd 5500
+	if (!Player::HasEasyRpgExtensions()) {
+		return true;
+	}
+#ifndef HAVE_NLOHMANN_JSON
+	(void)com;
+	Output::Warning("MultiplayerBridge: JSON support is required");
+	return true;
+#else
+	auto set_switch = [](int sw_id, bool val) {
+		if (Main_Data::game_switches && sw_id > 0) {
+			Main_Data::game_switches->Set(sw_id, val);
+			Game_Map::SetNeedRefreshForSwitchChange(sw_id);
+		}
+	};
+	auto set_var = [](int var_id, int32_t val) {
+		if (Main_Data::game_variables && var_id > 0) {
+			Main_Data::game_variables->Set(var_id, val);
+			Game_Map::SetNeedRefreshForVarChange(var_id);
+			RuntimePatches::OnVariableChanged(var_id);
+		}
+	};
+	auto json_escape = [](std::string_view raw) -> std::string {
+		std::string out;
+		out.reserve(raw.size());
+		for (unsigned char c : raw) {
+			switch (c) {
+				case '"':  out += "\\\""; break;
+				case '\\': out += "\\\\"; break;
+				case '\b': out += "\\b"; break;
+				case '\f': out += "\\f"; break;
+				case '\n': out += "\\n"; break;
+				case '\r': out += "\\r"; break;
+				case '\t': out += "\\t"; break;
+				default:
+					if (c < 0x20) {
+						static constexpr char kHex[] = "0123456789abcdef";
+						out += "\\u00";
+						out.push_back(kHex[(c >> 4) & 0x0F]);
+						out.push_back(kHex[c & 0x0F]);
+					} else {
+						out.push_back(static_cast<char>(c));
+					}
+					break;
+			}
+		}
+		return out;
+	};
+	auto expand_json_safe = [&](std::string_view raw) -> std::string {
+		std::string out;
+		out.reserve(raw.size());
+		for (size_t i = 0; i < raw.size(); ++i) {
+			if (raw[i] == '\\' && i + 2 < raw.size()) {
+				char tag = raw[i + 1];
+				if ((tag == 'v' || tag == 'V' || tag == 'n' || tag == 'N' || tag == 't' || tag == 'T') && raw[i + 2] == '[') {
+					size_t close = raw.find(']', i + 3);
+					uint32_t idx = 0;
+					if (close != std::string_view::npos && Multiplayer::ParseStrictUint32(raw.substr(i + 3, close - (i + 3)), idx)) {
+						char lt = static_cast<char>(tag | 0x20);
+						if (lt == 'v' && Main_Data::game_variables && idx > 0) {
+							out += std::to_string(Main_Data::game_variables->Get(static_cast<int>(idx)));
+						} else if (lt == 'n' && Main_Data::game_actors && idx > 0) {
+							if (auto* act = Main_Data::game_actors->GetActor(static_cast<int>(idx))) {
+								out += json_escape(act->GetName());
+							}
+						} else if (lt == 't' && Player::IsPatchManiac() && Main_Data::game_strings && idx > 0) {
+							out += json_escape(ToString(Main_Data::game_strings->Get(static_cast<int>(idx))));
+						}
+						i = close;
+						continue;
+					}
+				}
+				if (tag == '\\' || tag == '"' || tag == '/' || tag == 'b' || tag == 'f' || tag == 'n' || tag == 'r' || tag == 't' || tag == 'u') {
+					out.push_back('\\');
+					out.push_back(tag);
+					++i;
+					continue;
+				}
+			}
+			out.push_back(raw[i]);
+		}
+		return out;
+	};
+	auto pack_vars_and_str = [](int var_start, int var_count, int str_id, std::vector<uint8_t>& out) -> bool {
+		std::vector<int32_t> vals(static_cast<size_t>(var_count));
+		for (int i = 0; i < var_count; ++i) {
+			vals[static_cast<size_t>(i)] = (Main_Data::game_variables && var_start > 0)
+				? Main_Data::game_variables->Get(var_start + i) : 0;
+		}
+		std::string s = (Player::IsPatchManiac() && Main_Data::game_strings && str_id > 0)
+			? ToString(Main_Data::game_strings->Get(str_id)) : std::string();
+		return Multiplayer::EncodeVarPacket(vals, s, out);
+	};
+	auto unpack_vars_and_str = [&](const std::vector<uint8_t>& data, int out_var_start, int max_vars, int out_str_id) {
+		std::vector<int32_t> vals;
+		std::string s;
+		if (!Multiplayer::DecodeVarPacket(data.data(), data.size(), vals, &s)) return;
+		const int n = std::min(static_cast<int>(vals.size()), std::max(0, max_vars));
+		for (int i = 0; out_var_start > 0 && i < n; ++i) {
+			set_var(out_var_start + i, vals[static_cast<size_t>(i)]);
+		}
+		if (Player::IsPatchManiac() && Main_Data::game_strings && out_str_id > 0) {
+			Main_Data::game_strings->Asg({ out_str_id }, s);
+		}
+	};
+
+	int ev_id = GetOriginalEventId();
+	if (ev_id == 0) ev_id = GetThisEventId();
+
+	// Expand \v[N]/\n[N]/\t[N] with JSON escaping before parsing so player strings cannot inject JSON keys.
+	auto parsed = Json_Helper::Parse(expand_json_safe(ToString(com.string)));
+	if (!parsed || !parsed->is_object()) {
+		Output::Warning("MultiplayerBridge: Expected JSON object in cmd 5500");
+		return true;
+	}
+	auto jint = [&](const char* key, int def = 0) -> int {
+		auto it = parsed->find(key);
+		if (it == parsed->end() || !it->is_number_integer()) return def;
+		int64_t v = it->get<int64_t>();
+		return static_cast<int>(std::clamp<int64_t>(v, std::numeric_limits<int32_t>::min(), std::numeric_limits<int32_t>::max()));
+	};
+	auto jstr = [&](const char* key) -> std::string {
+		auto it = parsed->find(key);
+		if (it == parsed->end() || !it->is_string()) return {};
+		return it->get<std::string>();
+	};
+
+	const std::string op = Utils::LowerCase(jstr("op"));
+	const int ok_sw = jint("ok_sw");
+
+	if (op == "me") {
+		const bool in_lobby = MP().IsInLobby();
+		const bool excluded = MP().IsSyncBlocked();
+		set_var(jint("id_var"), in_lobby ? static_cast<int32_t>(MP().GetLocalPlayerId()) : 0);
+		set_var(jint("ev_var"), ev_id);
+		set_var(jint("peers_var"), (in_lobby && !excluded) ? static_cast<int32_t>(MP().GetPeerCount()) : 0);
+		set_var(jint("room_var"), in_lobby ? MP().GetRoomId() : -1);
+		set_switch(jint("in_lobby_sw"), in_lobby);
+		set_switch(jint("is_host_sw"), MP().IsLobbyHost());
+		set_switch(jint("host_sw"), MP().IsLobbyHost());
+		set_switch(jint("is_excluded_sw"), excluded);
+		return true;
+	}
+
+	if (op == "policy") {
+		const auto& rp = MP().GetActivePolicy().GetPolicy();
+		set_switch(jint("pics_sw"), rp.allow_pictures);
+		set_switch(jint("se_sw"), rp.allow_se);
+		set_switch(jint("events_sw"), rp.allow_custom_events);
+		set_switch(jint("kv_sw"), rp.allow_room_kv);
+		set_switch(jint("chat_sw"), rp.allow_global_chat);
+		set_var(jint("max_pics_var"), rp.max_pictures_per_player);
+		set_var(jint("max_kv_var"), rp.room_kv_max_keys);
+		return true;
+	}
+
+	if (op == "lobby") {
+		set_var(jint("id_var"), static_cast<int32_t>(MP().GetCurrentLobby().lobby_id));
+		set_var(jint("count_var"), static_cast<int32_t>(MP().GetGameOnlinePlayers()));
+		set_switch(jint("in_lobby_sw"), MP().IsInLobby());
+		set_switch(jint("is_host_sw"), MP().IsLobbyHost());
+		set_switch(jint("host_sw"), MP().IsLobbyHost());
+		if (Player::IsPatchManiac() && Main_Data::game_strings) {
+			if (int ns = jint("name_str"); ns > 0) Main_Data::game_strings->Asg({ ns }, MP().GetCurrentLobby().name);
+		}
+		return true;
+	}
+
+	if (op == "peers") {
+		set_var(jint("count_var"), static_cast<int32_t>(MP().GetPeerCount()));
+		int out_var = jint("var");
+		int max_n = std::clamp(jint("max", 32), 0, 32);
+		auto snaps = MP().GetPeerSnapshots();
+		for (int i = 0; out_var > 0 && i < std::min(max_n, static_cast<int>(snaps.size())); ++i) {
+			set_var(out_var + i, static_cast<int32_t>(snaps[static_cast<size_t>(i)].player_id));
+		}
+		return true;
+	}
+
+	if (op == "name") {
+		const int pid_raw = jint("id");
+		const int out_str_id = jint("out_str");
+		if (Player::IsPatchManiac() && Main_Data::game_strings && out_str_id > 0) {
+			std::string pname;
+			if (pid_raw < 0) pname = "Unknown";
+			else if (pid_raw == 0) pname = "Server";
+			else if (static_cast<uint32_t>(pid_raw) == MP().GetLocalPlayerId()) pname = MP().GetLocalDisplayName();
+			else {
+				pname = MP().FindLobbyMemberName(static_cast<uint32_t>(pid_raw));
+				if (pname.empty()) pname = "#" + std::to_string(pid_raw);
+			}
+			Main_Data::game_strings->Asg({ out_str_id }, pname);
+		}
+		return true;
+	}
+
+	if (op == "send") {
+		const std::string ch = jstr("ch");
+		if (ch.empty() || !Multiplayer::IsValidUtf8(ch) || (Multiplayer::IsReservedNamespace(ch) && !StartsWith(ch, "srv:"))) {
+			set_switch(ok_sw, false);
+			return true;
+		}
+		const std::string scope = Utils::LowerCase(jstr("scope"));
+		Multiplayer::Audience aud = Multiplayer::Audience::ROOM;
+		uint32_t target_id = 0;
+		if (scope == "all" || scope == "global") {
+			aud = Multiplayer::Audience::GLOBAL;
+		} else if (scope == "peer" || scope == "player") {
+			aud = Multiplayer::Audience::PLAYER;
+			int tid = jint("target");
+			if (tid <= 0) { set_switch(ok_sw, false); return true; }
+			target_id = static_cast<uint32_t>(tid);
+		}
+		std::vector<uint8_t> payload;
+		const bool ok = pack_vars_and_str(jint("var"), std::clamp(jint("count", 1), 0, 32), jint("str"), payload)
+			&& MP().SendCustomEvent(aud, target_id, ch, std::move(payload));
+		set_switch(ok_sw, ok);
+		return true;
+	}
+
+	if (op == "poll") {
+		const int got_sw = jint("got_sw");
+		const std::string ch = jstr("ch");
+		Multiplayer::IncomingCustomEvent ev;
+		if (ch.empty() || !MP().CustomEvents().PollChannel(ch, ev)) {
+			set_switch(got_sw, false);
+			return true;
+		}
+		set_switch(got_sw, true);
+		set_var(jint("sender_var"), static_cast<int32_t>(ev.sender_id));
+		unpack_vars_and_str(ev.payload, jint("var"), std::clamp(jint("max_vars", 32), 0, 32), jint("str"));
+		return true;
+	}
+
+	if (op == "kv.list") {
+		const std::string ns = jstr("ns");
+		auto keys = MP().CustomEvents().ListRoomKVKeys(ns);
+		set_var(jint("count_var"), static_cast<int32_t>(keys.size()));
+		return true;
+	}
+
+	if (op == "kv.set" || op == "kv.get" || op == "kv.del") {
+		const std::string ns = jstr("ns");
+		const std::string key = jstr("key");
+		if (ns.empty() || key.empty() || !Multiplayer::IsValidUtf8(ns) || !Multiplayer::IsValidUtf8(key)) {
+			set_switch(ok_sw, false);
+			return true;
+		}
+		if (op == "kv.del") {
+			set_switch(ok_sw, MP().DeleteRoomKV(ns, key));
+			return true;
+		}
+		if (op == "kv.set") {
+			std::vector<uint8_t> payload;
+			const bool ok = pack_vars_and_str(jint("var"), std::clamp(jint("count", 1), 0, 32), jint("str"), payload)
+				&& MP().SetRoomKV(ns, key, std::move(payload));
+			set_switch(ok_sw, ok);
+			return true;
+		}
+		const int exists_sw = jint("exists_sw");
+		auto found = MP().CustomEvents().GetRoomKV(ns, key);
+		if (!found.has_value()) {
+			set_switch(exists_sw, false);
+			return true;
+		}
+		set_switch(exists_sw, true);
+		unpack_vars_and_str(*found, jint("var"), std::clamp(jint("max_vars", 32), 0, 32), jint("str"));
+		return true;
+	}
+	return true;
+#endif
 }
 
 Game_Interpreter& Game_Interpreter::GetForegroundInterpreter() {
