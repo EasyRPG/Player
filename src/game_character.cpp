@@ -20,6 +20,7 @@
 #include "game_character.h"
 #include "game_map.h"
 #include "game_player.h"
+#include "multiplayer/mp_client.h"
 #include "game_switches.h"
 #include "game_system.h"
 #include "input.h"
@@ -423,6 +424,9 @@ void Game_Character::UpdateMoveRoute(int32_t& current_index, const lcf::rpg::Mov
 						sound.balance = move_command.parameter_c;
 
 						Main_Data::game_system->SePlay(sound);
+						if (GetType() == Player) {
+							MP().OnSoundEffectPlayed(sound);
+						}
 					}
 					break;
 				case Code::walk_everywhere_on:

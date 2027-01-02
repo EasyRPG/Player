@@ -24,6 +24,7 @@
 #include "output.h"
 #include "game_map.h"
 #include "game_pictures.h"
+#include "multiplayer/mp_client.h"
 #include "game_screen.h"
 #include "game_windows.h"
 #include "player.h"
@@ -172,6 +173,7 @@ void Game_Pictures::OnMapChange() {
 	for (auto& pic: pictures) {
 		if (pic.data.flags.erase_on_map_change) {
 			pic.Erase();
+			MP().OnPictureErase(pic.data.ID);
 		}
 	}
 }
@@ -180,6 +182,7 @@ void Game_Pictures::OnBattleEnd() {
 	for (auto& pic: pictures) {
 		if (pic.data.flags.erase_on_battle_end) {
 			pic.Erase();
+			MP().OnPictureErase(pic.data.ID);
 		}
 	}
 }
@@ -344,12 +347,14 @@ void Game_Pictures::Erase(int id) {
 	if (EP_LIKELY(pic)) {
 		pic->Erase();
 	}
+	MP().OnPictureErase(id);
 }
 
 void Game_Pictures::EraseAll() {
 	for (auto& pic: pictures) {
 		pic.Erase();
 	}
+	MP().OnAllLocalPicturesErased();
 }
 
 bool Game_Pictures::Picture::Exists() const {
@@ -407,66 +412,31 @@ void Game_Pictures::OnPictureSpriteReady(FileRequestResult*, int id) {
 	}
 }
 
+void Game_Pictures::ApplyOriginOffset(double& x, double& y, double width, double height, int origin) {
+	if (origin == 0) return;
+	switch (origin) {
+		case 1: x += width / 2.0; y += height / 2.0; break;
+		case 2: x += width / 2.0; y -= height / 2.0; break;
+		case 3: x -= width / 2.0; y += height / 2.0; break;
+		case 4: x -= width / 2.0; y -= height / 2.0; break;
+		case 5: y += height / 2.0; break;
+		case 6: y -= height / 2.0; break;
+		case 7: x += width / 2.0; break;
+		case 8: x -= width / 2.0; break;
+		default: return;
+	}
+	x = std::floor(x);
+	y = std::floor(y);
+}
+
 void Game_Pictures::Picture::ApplyOrigin(bool is_move) {
 	if (origin == 0 || !sprite || !sprite->GetBitmap()) {
 		return;
 	}
 
-	double x;
-	double y;
-
-	if (is_move) {
-		x = data.finish_x;
-		y = data.finish_y;
-	} else {
-		x = data.current_x;
-		y = data.current_y;
-	}
-
-	double width = sprite->GetFrameWidth();
-	double height = sprite->GetFrameHeight();
-
-	switch (origin) {
-		case 1:
-			// Top-Left
-			x += width / 2;
-			y += height / 2;
-			break;
-		case 2:
-			// Bottom-Left
-			x += (width / 2);
-			y -= (height / 2);
-			break;
-		case 3:
-			// Top-Right
-			x -= (width / 2);
-			y += (height / 2);
-			break;
-		case 4:
-			// Bottom-Right
-			x -= (width / 2);
-			y -= (height / 2);
-			break;
-		case 5:
-			// Top
-			y += (height / 2);
-			break;
-		case 6:
-			// Bottom
-			y -= (height / 2);
-			break;
-		case 7:
-			// Left
-			x += (width / 2);
-			break;
-		case 8:
-			// Right
-			x -= (width / 2);
-			break;
-	}
-
-	x = std::floor(x);
-	y = std::floor(y);
+	double x = is_move ? data.finish_x : data.current_x;
+	double y = is_move ? data.finish_y : data.current_y;
+	ApplyOriginOffset(x, y, sprite->GetFrameWidth(), sprite->GetFrameHeight(), origin);
 
 	if (!is_move) {
 		data.current_x = x;
@@ -744,20 +714,23 @@ void Game_Pictures::Update(bool is_battle) {
 	}
 }
 
-Game_Pictures::ShowParams Game_Pictures::Picture::GetShowParams() const {
+Game_Pictures::ShowParams Game_Pictures::Picture::GetShowParams(bool use_current) const {
 	Game_Pictures::ShowParams params;
-	params.position_x = static_cast<int>(data.finish_x);
-	params.position_y = static_cast<int>(data.finish_y);
-	params.magnify_width = data.finish_magnify;
-	params.magnify_height = data.maniac_finish_magnify_height;
-	params.top_trans = data.finish_top_trans;
-	params.bottom_trans = data.finish_bot_trans;
-	params.red = data.finish_red;
-	params.green = data.finish_green;
-	params.blue = data.finish_blue;
-	params.saturation = data.finish_sat;
+	params.position_x = static_cast<int>(use_current ? data.current_x : data.finish_x);
+	params.position_y = static_cast<int>(use_current ? data.current_y : data.finish_y);
+	params.magnify_width = static_cast<int>(use_current ? data.current_magnify : data.finish_magnify);
+	params.magnify_height = static_cast<int>(use_current ? data.maniac_current_magnify_height : data.maniac_finish_magnify_height);
+	params.top_trans = static_cast<int>(use_current ? data.current_top_trans : data.finish_top_trans);
+	params.bottom_trans = static_cast<int>(use_current ? data.current_bot_trans : data.finish_bot_trans);
+	params.red = static_cast<int>(use_current ? data.current_red : data.finish_red);
+	params.green = static_cast<int>(use_current ? data.current_green : data.finish_green);
+	params.blue = static_cast<int>(use_current ? data.current_blue : data.finish_blue);
+	params.saturation = static_cast<int>(use_current ? data.current_sat : data.finish_sat);
 	params.effect_mode = data.effect_mode;
-	params.effect_power = data.finish_effect_power;
+	params.effect_power = static_cast<int>(use_current ? data.current_effect_power : data.finish_effect_power);
+	params.flip_x = (data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_x) != 0;
+	params.flip_y = (data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_y) != 0;
+	params.blend_mode = data.easyrpg_blend_mode;
 	params.name = data.name;
 	params.spritesheet_cols = data.spritesheet_cols;
 	params.spritesheet_rows = data.spritesheet_rows;
@@ -865,4 +838,5 @@ void Game_Pictures::SwapPicture(int id1, int id2) {
 
 	// Must be last (invalidates references)
 	std::swap(*src_pic, *dst_pic);
+	MP().OnPictureIdSwapped(id1, id2);
 }

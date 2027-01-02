@@ -63,6 +63,7 @@
 #include "player.h"
 #include "util_macro.h"
 #include "game_interpreter_map.h"
+#include "multiplayer/mp_client.h"
 #include <lcf/reader_lcf.h>
 #include <lcf/reader_util.h>
 
@@ -717,6 +718,9 @@ bool Game_Interpreter_Map::CommandShowBattleAnimation(lcf::rpg::EventCommand con
 		evt_id = GetThisEventId();
 
 	int frames = Main_Data::game_screen->ShowBattleAnimation(animation_id, evt_id, global);
+	if (chara->GetType() == Game_Character::Player && !global) {
+		MP().OnBattleAnimPlayed(animation_id);
+	}
 
 	if (waiting_battle_anim) {
 		_state.wait_time = frames;
@@ -738,6 +742,9 @@ bool Game_Interpreter_Map::CommandFlashSprite(lcf::rpg::EventCommand const& com)
 
 	if (event != NULL) {
 		event->Flash(r, g, b, p, tenths * DEFAULT_FPS / 10);
+		if (event->GetType() == Game_Character::Player) {
+			MP().OnLocalFlash(r, g, b, p, tenths * DEFAULT_FPS / 10);
+		}
 
 		if (wait) {
 			SetupWait(tenths);

@@ -41,6 +41,7 @@ public:
 	void InitGraphics();
 
 	static int GetDefaultNumberOfPictures();
+	static void ApplyOriginOffset(double& x, double& y, double width, double height, int origin);
 	int GetPictureCount() const;
 
 	struct Params {
@@ -109,7 +110,7 @@ public:
 		bool IsOnBattle() const;
 		int NumSpriteSheetFrames() const;
 
-		ShowParams GetShowParams() const;
+		ShowParams GetShowParams(bool use_current = false) const;
 		void SetNonEffectParams(const Params& params, bool set_positions);
 
 		bool Show(const ShowParams& params);
