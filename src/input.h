@@ -158,6 +158,28 @@ namespace Input {
 	 * @param button button ID.
 	 * @return whether the button is being pressed.
 	 */
+	enum class OverlayKey {
+		Left, Right, Up, Down,
+		WordLeft, WordRight,
+		Home, End, Backspace, Delete,
+		WordBackspace, WordDelete,
+		Return, Escape, SelectAll, Copy, Cut, Paste,
+		Tab, ToggleEmoji, PageUp, PageDown, ScrollUp, ScrollDown,
+	};
+	struct OverlayKeyEvent {
+		OverlayKey key;
+		bool shift = false;
+		bool repeat = false;
+	};
+	uint32_t AcquireOverlay();
+	void ReleaseOverlay(uint32_t token);
+	void SetOverlayActive(bool active);
+	bool IsOverlayActive();
+	void PushOverlayKey(OverlayKeyEvent ev);
+	void DrainOverlayKeys(std::vector<OverlayKeyEvent>& out);
+	std::string ConsumeOverlayText();
+	bool IsNonTypingButtonTriggered(InputButton button);
+	bool IsOverlayClickTriggered(Point& out_pos);
 	bool IsSystemPressed(InputButton button);
 
 	/**

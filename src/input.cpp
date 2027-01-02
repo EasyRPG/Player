@@ -17,6 +17,7 @@
 
 // Headers
 #include "input.h"
+#include <deque>
 #include "game_config.h"
 #include "input_buttons.h"
 #include "input_source.h"
@@ -54,6 +55,70 @@ namespace Input {
 	std::unique_ptr<Source> source;
 
 	bool wait_input = false;
+	bool overlay_active = false;
+	bool overlay_clicked = false;
+	uint32_t next_overlay_token = 1;
+	std::vector<uint32_t> overlay_stack;
+	Input::KeyStatus raw_prev;
+	std::bitset<BUTTON_COUNT> overlay_non_typing_triggered;
+	std::deque<OverlayKeyEvent> overlay_keys;
+
+	void ClearNonSystemButtonStates() {
+		raw_pressed.reset(); raw_triggered.reset(); raw_released.reset();
+		for (unsigned i = 0; i < BUTTON_COUNT; ++i) {
+			if (!IsSystemButton(static_cast<InputButton>(i))) {
+				press_time[i] = 0;
+				triggered[i] = repeated[i] = released[i] = false;
+			}
+		}
+		dir4 = Direction::NONE; dir8 = Direction::NONE;
+	}
+
+	bool IsKeyboardTextKey(Input::Keys::InputKey k) {
+		namespace K = Input::Keys;
+		switch (k) {
+			case K::A: case K::B: case K::C: case K::D: case K::E: case K::F: case K::G:
+			case K::H: case K::I: case K::J: case K::K: case K::L: case K::M: case K::N:
+			case K::O: case K::P: case K::Q: case K::R: case K::S: case K::T: case K::U:
+			case K::V: case K::W: case K::X: case K::Y: case K::Z:
+			case K::N0: case K::N1: case K::N2: case K::N3: case K::N4:
+			case K::N5: case K::N6: case K::N7: case K::N8: case K::N9:
+			case K::KP0: case K::KP1: case K::KP2: case K::KP3: case K::KP4:
+			case K::KP5: case K::KP6: case K::KP7: case K::KP8: case K::KP9:
+			case K::KP_ADD: case K::KP_SUBTRACT: case K::KP_MULTIPLY:
+			case K::KP_DIVIDE: case K::KP_PERIOD:
+			case K::PERIOD: case K::APOSTROPH: case K::SEMICOLON:
+			case K::LEFT_BRACKET: case K::RIGHT_BRACKET: case K::SPACE:
+			case K::COMMA: case K::SLASH: case K::BACKSLASH:
+				return true;
+			default:
+				return false;
+		}
+	}
+
+	bool IsSdlHandledOverlayKey(Input::Keys::InputKey k) {
+		if (IsKeyboardTextKey(k)) return true;
+		namespace K = Input::Keys;
+		switch (k) {
+			case K::RETURN: case K::ESCAPE: case K::AC_BACK:
+			case K::HOME: case K::ENDS: case K::BACKSPACE: case K::DEL: case K::TAB:
+			case K::UP: case K::DOWN: case K::LEFT: case K::RIGHT:
+			case K::PGUP: case K::PGDN:
+			case K::LSHIFT: case K::RSHIFT:
+			case K::LCTRL: case K::RCTRL:
+			case K::LALT: case K::RALT:
+			case K::F1: case K::F2: case K::F3: case K::F4:
+			case K::F5: case K::F6: case K::F7: case K::F8:
+			case K::F9: case K::F10: case K::F11: case K::F12:
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+			case K::MOUSE_LEFT: case K::MOUSE_RIGHT: case K::MOUSE_MIDDLE:
+			case K::MOUSE_SCROLLUP: case K::MOUSE_SCROLLDOWN:
+#endif
+				return true;
+			default:
+				return false;
+		}
+	}
 }
 
 bool Input::IsWaitingInput() { return wait_input; }
@@ -168,10 +233,62 @@ void Input::Update() {
 	// Determine pressed & released keys from raw keystate
 	const auto& raw_pressed_now = source->GetPressedKeys();
 	for (unsigned i = 0; i < Input::Keys::KEYS_COUNT; ++i) {
-		raw_triggered[i] = raw_pressed_now[i] && !raw_pressed[i];
-		raw_released[i] = !raw_pressed_now[i] && raw_pressed[i];
+		raw_triggered[i] = raw_pressed_now[i] && !raw_prev[i];
+		raw_released[i] = !raw_pressed_now[i] && raw_prev[i];
 	}
-	raw_pressed = raw_pressed_now;
+	raw_prev = raw_pressed_now;
+	raw_pressed = raw_prev;
+	if (overlay_active) {
+		if (source) {
+			struct MapRule { InputButton btn; OverlayKey okey; bool allow_repeat; };
+			static constexpr MapRule kOverlayMap[] = {
+				{ CANCEL, OverlayKey::Escape, false },
+				{ DECISION, OverlayKey::Return, false },
+				{ SHIFT, OverlayKey::Tab, false },
+				{ UP, OverlayKey::Up, true },
+				{ DOWN, OverlayKey::Down, true },
+				{ LEFT, OverlayKey::Left, true },
+				{ RIGHT, OverlayKey::Right, true },
+				{ PAGE_UP, OverlayKey::PageUp, true },
+				{ PAGE_DOWN, OverlayKey::PageDown, true },
+			};
+			uint16_t pushed_mask = 0;
+			for (const auto& bm : source->GetButtonMappings()) {
+				const Keys::InputKey k = bm.second;
+				if (IsSdlHandledOverlayKey(k)) continue;
+#if defined(USE_TOUCH) && defined(SUPPORT_TOUCH)
+				if (k == Keys::ONE_FINGER || k == Keys::THREE_FINGERS) continue;
+#endif
+				const bool trig = raw_triggered[k];
+				const bool rep = repeated[bm.first] && raw_pressed[k];
+				for (size_t ri = 0; ri < sizeof(kOverlayMap) / sizeof(kOverlayMap[0]); ++ri) {
+					const auto& r = kOverlayMap[ri];
+					if (bm.first != r.btn) continue;
+					const uint16_t bit = static_cast<uint16_t>(1u << ri);
+					if (!(pushed_mask & bit) && (trig || (r.allow_repeat && rep))) {
+						PushOverlayKey({r.okey, false, !trig});
+						pushed_mask |= bit;
+					}
+					break;
+				}
+			}
+		}
+		overlay_clicked = false;
+#if defined(USE_MOUSE) && defined(SUPPORT_MOUSE)
+		if (raw_triggered[Keys::MOUSE_LEFT]) overlay_clicked = true;
+#endif
+#if defined(USE_TOUCH) && defined(SUPPORT_TOUCH)
+		if (raw_triggered[Keys::ONE_FINGER]) overlay_clicked = true;
+#endif
+		overlay_non_typing_triggered.reset();
+		if (source) {
+			for (const auto& bm : source->GetButtonMappings()) {
+				if (!IsSystemButton(bm.first) && raw_triggered[bm.second] && !IsKeyboardTextKey(bm.second))
+					overlay_non_typing_triggered[bm.first] = true;
+			}
+		}
+		ClearNonSystemButtonStates();
+	}
 }
 
 void Input::UpdateSystem() {
@@ -431,4 +548,77 @@ void Input::SimulateButtonPress(Input::InputButton button) {
 			break;
 	}
 	UpdateButton(button, true);
+}
+
+uint32_t Input::AcquireOverlay() {
+	uint32_t tok = next_overlay_token++;
+	if (next_overlay_token == 0) next_overlay_token = 1;
+	const bool was_active = !overlay_stack.empty();
+	overlay_stack.push_back(tok);
+	if (!was_active) SetOverlayActive(true);
+	return tok;
+}
+
+void Input::ReleaseOverlay(uint32_t token) {
+	if (token == 0) return;
+	auto it = std::find(overlay_stack.begin(), overlay_stack.end(), token);
+	if (it != overlay_stack.end()) overlay_stack.erase(it);
+	if (overlay_stack.empty() && overlay_active) SetOverlayActive(false);
+}
+
+void Input::SetOverlayActive(bool active) {
+	overlay_active = active;
+	overlay_keys.clear();
+	if (DisplayUi) {
+		DisplayUi->SetOverlayClipboardActive(active);
+		DisplayUi->DrainTextInput();
+	}
+	overlay_clicked = false;
+	overlay_non_typing_triggered.reset();
+	if (active) {
+		ClearNonSystemButtonStates();
+	} else {
+		ResetKeys();
+		raw_pressed = raw_prev;
+	}
+}
+
+bool Input::IsOverlayActive() {
+	return overlay_active;
+}
+
+void Input::PushOverlayKey(OverlayKeyEvent ev) {
+	if (!overlay_active) return;
+	if (overlay_keys.size() < 128) {
+		overlay_keys.push_back(ev);
+	}
+}
+
+void Input::DrainOverlayKeys(std::vector<OverlayKeyEvent>& out) {
+	out.clear();
+	if (!overlay_active) {
+		overlay_keys.clear();
+		return;
+	}
+	out.assign(overlay_keys.begin(), overlay_keys.end());
+	overlay_keys.clear();
+}
+
+std::string Input::ConsumeOverlayText() {
+	if (!overlay_active || !DisplayUi) return {};
+	return DisplayUi->DrainTextInput();
+}
+
+bool Input::IsNonTypingButtonTriggered(InputButton button) {
+	assert(!IsSystemButton(button));
+	if (overlay_active) return overlay_non_typing_triggered[button];
+	if (!triggered[button]) return false;
+	WaitInput(true);
+	return true;
+}
+
+bool Input::IsOverlayClickTriggered(Point& out_pos) {
+	if (!overlay_active || !overlay_clicked) return false;
+	out_pos = GetMousePosition();
+	return true;
 }
