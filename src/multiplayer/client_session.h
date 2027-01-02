@@ -7,7 +7,9 @@
 #include <map>
 #include <mutex>
 #include <string>
-#include <thread>
+#if defined(EP_ENABLE_MULTIPLAYER) && !defined(__EMSCRIPTEN__)
+#  include <thread>
+#endif
 #include <vector>
 #include "multiplayer/net_address.h"
 #include "multiplayer/protocol.h"
@@ -114,7 +116,8 @@ private:
 		bool probe_only,
 		SessionConnState& conn,
 		std::vector<std::vector<uint8_t>>& out_immediate);
-#ifdef __EMSCRIPTEN__
+#ifdef EP_ENABLE_MULTIPLAYER
+#  ifdef __EMSCRIPTEN__
 	void WsStartAttempt();
 	void WsCloseSocket();
 	void WsResetConnState();
@@ -125,10 +128,11 @@ private:
 	static EM_BOOL OnWsMessage(int eventType, const EmscriptenWebSocketMessageEvent* ev, void* userData);
 	static EM_BOOL OnWsError(int eventType, const EmscriptenWebSocketErrorEvent* ev, void* userData);
 	static EM_BOOL OnWsClose(int eventType, const EmscriptenWebSocketCloseEvent* ev, void* userData);
-#else
+#  else
 	void IoLoop();
 	bool FlushOutbox(NativeSocket sock, std::deque<std::vector<uint8_t>>& pending_writes, bool handshake_done);
 	void WaitWithWakeup(std::chrono::milliseconds duration);
+#  endif
 #endif
 
 	std::atomic<bool> active{false};
@@ -164,16 +168,18 @@ private:
 	std::mutex inbox_mutex;
 	std::deque<ClientEvent> inbox;
 
-#ifdef __EMSCRIPTEN__
+#ifdef EP_ENABLE_MULTIPLAYER
+#  ifdef __EMSCRIPTEN__
 	EMSCRIPTEN_WEBSOCKET_T ws_handle = 0;
 	bool ws_waiting_reconnect = false;
 	std::chrono::steady_clock::time_point ws_connect_started{};
 	std::chrono::steady_clock::time_point ws_reconnect_at{};
 	std::string ws_last_url;
 	SessionConnState ws_conn;
-#else
+#  else
 	WakeupSignal wakeup;
 	std::thread io_thread;
+#  endif
 #endif
 };
 

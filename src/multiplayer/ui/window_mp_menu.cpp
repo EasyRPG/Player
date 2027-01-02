@@ -787,7 +787,7 @@ void Window_Multiplayer::RebuildRows() {
 				MP().SendRoomMod(rm, [this](bool ok, Multiplayer::ErrCode, std::string_view msg, const std::vector<uint8_t>&) { cb.feedback(ok ? "Map mode updated." : std::string(msg)); });
 			}, nullptr, is_mod && cur_map >= 1);
 		add("Set Other Map...", "", "Toggle +m/-m on any map ID", [this]() {
-			cb.edit_num(std::max(1, MP().GetRoomId()), 1, 9999, [this](int mid) {
+			cb.edit_num(std::max<int>(1, MP().GetRoomId()), 1, 9999, [this](int mid) {
 				Multiplayer::MsgRoomMod q; q.room_id = mid; q.action = Multiplayer::ROOM_MOD_GET_MODE;
 				MP().SendRoomMod(q, [this, mid](bool ok, Multiplayer::ErrCode, std::string_view msg, const std::vector<uint8_t>& data) {
 					if (!ok) { cb.feedback(std::string(msg)); return; }

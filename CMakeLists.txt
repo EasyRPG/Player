@@ -995,6 +995,9 @@ if(PLAYER_ENABLE_MULTIPLAYER)
 		endif()
 	endif()
 	target_compile_definitions(${PROJECT_NAME} PRIVATE EP_ENABLE_MULTIPLAYER)
+else()
+	target_sources(${PROJECT_NAME} PRIVATE
+		src/multiplayer/session/client_session_stub.cpp)
 endif()
 
 # Always enable Wine registry support on non-Windows, but not for console ports
@@ -1546,7 +1549,8 @@ else() # library
 	endif()
 endif()
 
-if(BUILD_TESTING AND NOT EMSCRIPTEN AND PLAYER_ENABLE_MULTIPLAYER AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiplayer_tests.cpp")
+if(BUILD_TESTING AND NOT EMSCRIPTEN AND PLAYER_ENABLE_MULTIPLAYER
+		AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/multiplayer_tests.cpp")
 	add_executable(multiplayer_tests
 		tests/multiplayer_tests.cpp
 		${MP_SHARED_SOURCES}
@@ -1556,12 +1560,22 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND PLAYER_ENABLE_MULTIPLAYER AND EXISTS "${
 		src/string_view.cpp
 		src/utils.cpp)
 	target_include_directories(multiplayer_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
-	target_compile_definitions(multiplayer_tests PRIVATE EP_MP_STANDALONE_TESTS)
-	set(MP_GOLDEN_VECTORS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../EasyRPG-Relay/internal/protocol/testdata" CACHE PATH "Path to Go golden wire vectors")
+	target_compile_definitions(multiplayer_tests PRIVATE
+		EP_MP_STANDALONE_TESTS
+		EP_ENABLE_MULTIPLAYER)
+	set(MP_GOLDEN_VECTORS_DIR
+		"${CMAKE_CURRENT_SOURCE_DIR}/../EasyRPG-Relay/internal/protocol/testdata"
+		CACHE PATH "Path to Go golden wire vectors")
 	if(EXISTS "${MP_GOLDEN_VECTORS_DIR}/relay_limits.bin")
-		target_compile_definitions(multiplayer_tests PRIVATE MP_GOLDEN_VECTORS_DIR="${MP_GOLDEN_VECTORS_DIR}")
+		target_compile_definitions(multiplayer_tests PRIVATE
+			MP_GOLDEN_VECTORS_DIR="${MP_GOLDEN_VECTORS_DIR}"
+			EP_ENABLE_MULTIPLAYER)
 	endif()
-	target_link_libraries(multiplayer_tests PRIVATE lcf fmt::fmt Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
+	target_link_libraries(multiplayer_tests PRIVATE
+		lcf
+		fmt::fmt
+		Threads::Threads
+		$<$<PLATFORM_ID:Windows>:ws2_32>)
 	add_test(NAME multiplayer_tests COMMAND multiplayer_tests)
 endif()
 

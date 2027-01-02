@@ -307,8 +307,8 @@ void ClientManager::OnPictureShow(int pic_id, const Game_Pictures::ShowParams& p
 	}
 
 	PruneExpiredPlayOncePics();
-	const int raw_cols = pic ? std::max(1, pic->data.spritesheet_cols) : std::max(1, params.spritesheet_cols);
-	const int raw_rows = pic ? std::max(1, pic->data.spritesheet_rows) : std::max(1, params.spritesheet_rows);
+	const int raw_cols = pic ? std::max<int>(1, pic->data.spritesheet_cols) : std::max<int>(1, params.spritesheet_cols);
+	const int raw_rows = pic ? std::max<int>(1, pic->data.spritesheet_rows) : std::max<int>(1, params.spritesheet_rows);
 	if (raw_cols > static_cast<int>(MAX_SPRITESHEET_DIM) || raw_rows > static_cast<int>(MAX_SPRITESHEET_DIM)) {
 		return;
 	}
@@ -349,17 +349,17 @@ void ClientManager::OnPictureShow(int pic_id, const Game_Pictures::ShowParams& p
 		// garbage effect_power on Effect_none and resolved layer/flags/name match locally.
 		m.transform.position_x = static_cast<int32_t>(std::lround(pic->data.current_x));
 		m.transform.position_y = static_cast<int32_t>(std::lround(pic->data.current_y));
-		m.transform.effect_mode = static_cast<uint8_t>(std::clamp(pic->data.effect_mode, 0, static_cast<int>(MAX_PIC_EFFECT_MODE)));
+		m.transform.effect_mode = static_cast<uint8_t>(std::clamp<int>(pic->data.effect_mode, 0, static_cast<int>(MAX_PIC_EFFECT_MODE)));
 		m.transform.effect_power = static_cast<int32_t>(std::lround(pic->data.finish_effect_power));
 		if (m.transform.effect_mode == lcf::rpg::SavePicture::Effect_none) {
 			m.transform.effect_power = 0;
 		}
-		m.transform.map_layer = static_cast<uint8_t>(std::clamp(pic->data.map_layer, 0, static_cast<int>(MAX_PIC_MAP_LAYER)));
+		m.transform.map_layer = static_cast<uint8_t>(std::clamp<int>(pic->data.map_layer, 0, static_cast<int>(MAX_PIC_MAP_LAYER)));
 		m.transform.pic_flags = PackPictureFlags(pic->data.flags);
-		m.transform.spritesheet_cols = static_cast<uint16_t>(std::clamp(pic->data.spritesheet_cols, 1, static_cast<int>(MAX_SPRITESHEET_DIM)));
-		m.transform.spritesheet_rows = static_cast<uint16_t>(std::clamp(pic->data.spritesheet_rows, 1, static_cast<int>(MAX_SPRITESHEET_DIM)));
-		m.transform.spritesheet_frame = static_cast<uint16_t>(std::clamp(pic->data.spritesheet_frame, 0, static_cast<int>(MAX_SPRITESHEET_FRAME)));
-		m.transform.spritesheet_speed = static_cast<uint8_t>(std::clamp(pic->data.spritesheet_speed, 0, 255));
+		m.transform.spritesheet_cols = static_cast<uint16_t>(std::clamp<int>(pic->data.spritesheet_cols, 1, static_cast<int>(MAX_SPRITESHEET_DIM)));
+		m.transform.spritesheet_rows = static_cast<uint16_t>(std::clamp<int>(pic->data.spritesheet_rows, 1, static_cast<int>(MAX_SPRITESHEET_DIM)));
+		m.transform.spritesheet_frame = static_cast<uint16_t>(std::clamp<int>(pic->data.spritesheet_frame, 0, static_cast<int>(MAX_SPRITESHEET_FRAME)));
+		m.transform.spritesheet_speed = static_cast<uint8_t>(std::clamp<int>(pic->data.spritesheet_speed, 0, 255));
 		m.transform.spritesheet_play_once = pic->data.spritesheet_play_once ? 1 : 0;
 		m.transform.origin = static_cast<uint8_t>(std::clamp(pic->origin, 0, static_cast<int>(MAX_ORIGIN)));
 		m.name = pic->data.name;
@@ -408,14 +408,14 @@ void ClientManager::OnPictureMove(int pic_id, const Game_Pictures::MoveParams& p
 	if (pic && pic->Exists()) {
 		m.transform.position_x = static_cast<int32_t>(std::lround(pic->data.finish_x));
 		m.transform.position_y = static_cast<int32_t>(std::lround(pic->data.finish_y));
-		m.transform.effect_mode = static_cast<uint8_t>(std::clamp(pic->data.effect_mode, 0, static_cast<int>(MAX_PIC_EFFECT_MODE)));
+		m.transform.effect_mode = static_cast<uint8_t>(std::clamp<int>(pic->data.effect_mode, 0, static_cast<int>(MAX_PIC_EFFECT_MODE)));
 		m.transform.effect_power = static_cast<int32_t>(std::lround(pic->data.finish_effect_power));
 		if (m.transform.effect_mode == lcf::rpg::SavePicture::Effect_none && pic->data.finish_effect_power == 0.0) {
 			m.transform.effect_power = 0;
 		}
 		m.transform.flip_flags = ((pic->data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_x) ? 1u : 0u)
 			| ((pic->data.easyrpg_flip & lcf::rpg::SavePicture::EasyRpgFlip_y) ? 2u : 0u);
-		m.transform.blend_mode = static_cast<uint8_t>(std::clamp(pic->data.easyrpg_blend_mode, 0, static_cast<int>(MAX_PIC_BLEND_MODE)));
+		m.transform.blend_mode = static_cast<uint8_t>(std::clamp<int>(pic->data.easyrpg_blend_mode, 0, static_cast<int>(MAX_PIC_BLEND_MODE)));
 		// ApplyOrigin(true) already transformed finish_x/y when bitmap was ready and reset pic->origin to 0.
 		m.transform.origin = static_cast<uint8_t>(std::clamp(pic->origin, 0, static_cast<int>(MAX_ORIGIN)));
 		ClampPicTransform(m.transform);
@@ -501,7 +501,7 @@ void ClientManager::SendPictureSnapshot(int pic_id, bool bypass_rate_limit) {
 		mp.position_x = static_cast<int>(std::lround(pic->data.finish_x));
 		mp.position_y = static_cast<int>(std::lround(pic->data.finish_y));
 		mp.origin = pic->origin;
-		OnPictureMove(pic_id, mp, -std::clamp(pic->data.time_left, 1, 32767));
+		OnPictureMove(pic_id, mp, -std::clamp<int>(pic->data.time_left, 1, 32767));
 	}
 }
 
