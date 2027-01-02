@@ -19,6 +19,7 @@
 #define EP_BATTLE_ANIMATION_H
 
 // Headers
+#include <functional>
 #include "game_battler.h"
 #include "game_character.h"
 #include "system.h"
@@ -45,6 +46,8 @@ public:
 
 	/** @return the number of frames the animation will play for **/
 	int GetFrames() const;
+	using SeCallback = std::function<void(const lcf::rpg::Sound&)>;
+	void SetSeCallback(SeCallback cb) { se_callback = std::move(cb); }
 
 	/** @return the number of frames in the underlying animation **/
 	int GetRealFrames() const;
@@ -81,6 +84,7 @@ public:
 
 protected:
 	BattleAnimation(const lcf::rpg::Animation& anim, bool only_sound = false, int cutoff = -1);
+	SeCallback se_callback;
 
 	virtual void FlashTargets(int r, int g, int b, int p) = 0;
 	virtual void ShakeTargets(int str, int spd, int time) = 0;

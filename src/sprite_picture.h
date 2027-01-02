@@ -41,6 +41,33 @@ public:
 	 *
 	 * @return true when the sprite will draw something, false when e.g. not used on the current map
 	 */
+	struct VisualState {
+		int x = 0;
+		int y = 0;
+		double zoom_x = 1.0;
+		double zoom_y = 1.0;
+		int top_trans = 0;
+		int bottom_trans = 0;
+		int red = 100;
+		int green = 100;
+		int blue = 100;
+		int saturation = 100;
+		int effect_mode = 0;
+		double rotation = 0.0;
+		int waver = 0;
+		int waver_depth = 0;
+		bool flip_x = false;
+		bool flip_y = false;
+		int blend_mode = 0;
+		bool affected_by_tint = false;
+		bool affected_by_flash = false;
+		bool affected_by_shake = false;
+		bool fixed_to_map = false;
+	};
+
+	static Rect CalcSpritesheetRect(int img_w, int img_h, int cols, int rows, int frame);
+	static bool HasBottomTransFeature();
+	static bool ApplyVisualState(Sprite& sprite, const VisualState& vs);
 	bool RefreshPictureState();
 
 	void Draw(Bitmap& dst) override;

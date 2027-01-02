@@ -150,6 +150,9 @@ void BattleAnimation::ProcessAnimationFlash(const lcf::rpg::AnimationTiming& tim
 void BattleAnimation::ProcessAnimationTiming(const lcf::rpg::AnimationTiming& timing) {
 	// Play the SE.
 	Main_Data::game_system->SePlay(timing.se);
+	if (se_callback) {
+		se_callback(timing.se);
+	}
 	if (IsOnlySound()) {
 		return;
 	}

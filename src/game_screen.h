@@ -121,6 +121,7 @@ public:
 	 * @return the number of frames the animation will run.
 	 */
 	int ShowBattleAnimation(int animation_id, int target_id, bool global, int start_frame = 0);
+	void SetBattleAnimationSeCallback(BattleAnimation::SeCallback cb);
 
 	/**
 	 * Update the currently running battle animation by 1 frame.
