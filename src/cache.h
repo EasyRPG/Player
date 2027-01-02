@@ -55,6 +55,7 @@ namespace Cache {
 	BitmapRef DynRpgAsset(std::string_view filename, bool transparent = true);
 
 	BitmapRef Exfont();
+	BitmapRef MpExfont();
 	BitmapRef Faceset(std::string_view filename);
 	BitmapRef Frame(std::string_view filename, bool transparent = true);
 	BitmapRef Gameover(std::string_view filename);

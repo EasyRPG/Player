@@ -257,6 +257,9 @@ void Scene_Logo::OnIndexReady(FileRequestResult*) {
 		EASYRPG_INI_NAME, // EasyRPG specific configuration
 		"DynRPG.ini", // DynRPG plugin settings
 		"Font/ExFont", // Custom ExFont
+		"Multiplayer/ExFont", // Custom Multiplayer ExFont
+		"Multiplayer/ChatFont", // Custom Multiplayer Chat Font
+		"Multiplayer/manifest.yml", // Optional bundled multiplayer preset hints
 		"Font/Font", // Custom Gothic Font
 		"Font/Font2", // Custom Mincho Font
 		"easyrpg.soundfont", // Custom SF2 soundfont

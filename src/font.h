@@ -235,8 +235,12 @@ class Font {
 	static void SetDefault(FontRef new_default, bool use_mincho);
 	static void ResetDefault();
 	static void Dispose();
+	static FontRef ChatFont();
+	static void SetChatFont(FontRef font);
+	static void ResetChatFont();
 
 	static FontRef exfont;
+	static FontRef mp_exfont;
 
 	enum SystemColor {
 		ColorShadow = -1,
